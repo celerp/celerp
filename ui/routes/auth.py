@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urlencode, urlsplit
 
 from fasthtml.common import *
 from starlette.requests import Request
@@ -29,6 +29,7 @@ from ui.api_client import my_companies as api_my_companies
 from ui.api_client import get_company as api_get_company
 from ui.api_client import migration_staged_run as api_migration_staged_run
 from ui.components.shell import (
+    API_UNAVAILABLE_HEADER, CELERP_ANSWERS_JS,
     auth_shell, client_scripts, flash, landing_path, page_title, sign_in_fields, update_notice,
 )
 from ui.components.branding import logo
@@ -173,6 +174,8 @@ def setup_routes(app):
                     _direct_connection_gate(email, password, nxt),
                     title=page_title("btn.sign_in"),
                 )
+            if api.recovery_running(e):
+                return _api_error_page(e, _login_address(nxt))
             if e.status == 401 and e.detail == NO_COMPANY:
                 return RedirectResponse(START_COMPANY, status_code=302)
             return auth_shell(_login_form(email=email, error=_sign_in_error(e), next_url=nxt), title=page_title("btn.sign_in"))
@@ -197,6 +200,8 @@ def setup_routes(app):
         try:
             access_token, refresh_token = await api_login_force(email, password)
         except APIError as e:
+            if api.recovery_running(e):
+                return _api_error_page(e, _login_address(nxt))
             if e.status == 401 and e.detail == NO_COMPANY:
                 return RedirectResponse(START_COMPANY, status_code=302)
             return auth_shell(_login_form(email=email, error=_sign_in_error(e), next_url=nxt), title=page_title("btn.sign_in"))
@@ -1027,16 +1032,23 @@ _AWAIT_RECOVERY_JS = """
   var retry = document.getElementById("await-recovery");
   var timer = setInterval(function () {
     fetch(retry.href, { cache: "no-store", redirect: "manual" }).then(function (r) {
-      if (r.ok || r.type === "opaqueredirect") { clearInterval(timer); retry.click(); }
+      if (""" + CELERP_ANSWERS_JS + """ || r.type === "opaqueredirect") { clearInterval(timer); retry.click(); }
+      else return r.text();  // read to its end, so the request is finished
     }).catch(function () { /* restarting */ });
   }, 2000);
 })();
 """
 
 
+def _login_address(next_url: str) -> str:
+    return "/login?" + urlencode({"next": next_url})
+
+
 def _api_error_page(e: APIError, retry: str = "/login"):
     """The page shown when the API cannot answer a signed-out page: what it said, and Retry.
-    While a System Recovery runs, the page opens *retry* by itself once it ends."""
+    While a System Recovery runs, the page opens *retry* by itself once it ends. A page that
+    waits for Celerp waits on while the answer carries the header; an interrupted recovery needs
+    the person to restart Celerp, so its page is one to open."""
     waiting = api.recovery_running(e)
     title = "system_recovery.title" if waiting else "page.api_unavailable"
     page = auth_shell(
@@ -1054,7 +1066,11 @@ def _api_error_page(e: APIError, retry: str = "/login"):
         *([Script(_AWAIT_RECOVERY_JS)] if waiting else []),
         title=page_title(title),
     )
-    return html_response(page, status_code=503) if waiting else page
+    if api.recovery_interrupted(e):
+        return page
+    response = html_response(page, status_code=503 if waiting else 200)
+    response.headers[API_UNAVAILABLE_HEADER] = "1"
+    return response
 
 
 def _company_picker_panel(companies: list[dict]) -> FT:

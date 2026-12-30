@@ -15,12 +15,21 @@ import anyio
 import httpx
 from starlette.requests import Request
 
+from ui.api_client import recovery_interrupted, recovery_running, response_error
 from ui.config import get_token as _token
 from ui.streaming import ClosingStreamingResponse
 
 _RETRY_DELAYS = [1, 2, 4, 8, 16]
 # The longest the stream waits for the API to answer before trying again.
 _OPEN_SECONDS = 10
+
+
+async def _recovery_refusal(resp: httpx.Response) -> bool:
+    if resp.status_code != 503:
+        return False
+    await resp.aread()
+    refusal = response_error(resp)
+    return recovery_running(refusal) or recovery_interrupted(refusal)
 
 
 def setup_routes(app):
@@ -56,8 +65,9 @@ def setup_routes(app):
                         with anyio.CancelScope(shield=True), anyio.fail_after(_OPEN_SECONDS):
                             resp = await c.send(upstream, stream=True)
                         try:
-                            if resp.status_code == 401:
-                                # The session ended while this page had no open stream.
+                            if resp.status_code == 401 or await _recovery_refusal(resp):
+                                # The session ended while this page had no open stream, or a
+                                # System Recovery is ending it: the sign-in page says which.
                                 yield "event: evicted\ndata: {}\n\n"
                                 return
                             async for chunk in resp.aiter_bytes():

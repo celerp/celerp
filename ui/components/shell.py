@@ -46,19 +46,22 @@ _IDLE_LOGOUT_JS = """
   var KEY = 'celerp:last-activity', last = 0, shared = 0;
   function out(){ celerpGo('/logout?reason=idle&next=' + encodeURIComponent(location.pathname + location.search)); }
   function reset(){
+    // A page that only shows its result has no session of its own to keep in use.
+    if (celerpKeeping() === 'answered') return;
     last = Date.now();
     if (Math.abs(last - shared) < 1000) return;
     shared = last;
     try { localStorage.setItem(KEY, String(last)); } catch(_) {}
   }
   function check(){
-    // A page kept for a System Recovery counts as in use, for every tab of the browser.
+    // A page waiting for a System Recovery counts as in use, for every tab of the browser.
     if (celerpPageKept()) reset();
     var now = Date.now(), other = 0;
     try { other = Number(localStorage.getItem(KEY)) || 0; } catch(_) {}
     // A time ahead of the clock (the clock was set back) is no activity.
     var left = Math.max(last > now ? 0 : last, other > now ? 0 : other) + IDLE_MS - now;
-    if (left > 0) setTimeout(check, left); else out();
+    if (left <= 0) out();
+    setTimeout(check, left > 0 ? left : IDLE_MS);
   }
   // capture:true so scroll counts as activity: scroll events do not bubble, so a
   // document listener only sees them in the capture phase. Without it, scrolling an
@@ -161,8 +164,17 @@ function _isRecoveryRequest(e) {
 }
 function _recoveryAnswered(e) {
   var xhr = e.detail.xhr;
-  celerpKeepPage(xhr && xhr.getResponseHeader('X-Session-Ended') ? 'answered' : '');
+  var ended = xhr && xhr.getResponseHeader('X-Session-Ended');
+  celerpKeepPage(ended ? 'answered' : '');
+  var banner = ended && document.getElementById('backup-progress-banner');
+  if (banner) banner.style.display = 'none';
 }
+// One recovery at a time: another one asked for while the page waits is not sent.
+document.addEventListener('htmx:beforeRequest', function(e) {
+  if (!_isRecoveryRequest(e) || celerpKeeping() !== 'waiting') return;
+  e.preventDefault();
+  celerpToast(window.__shellI18n.recoveryRunning, 'error');
+});
 document.addEventListener('htmx:beforeSend', function(e) {
   if (_isRecoveryRequest(e)) celerpKeepPage('waiting');
 });
@@ -1338,7 +1350,8 @@ _BACKUP_BANNER_JS = """
   document.addEventListener('DOMContentLoaded', function() {
     var poller = window.celerpPoll('backup', '/backup/active', function(d) {
       var b = document.getElementById('backup-progress-banner');
-      if (!b) return;
+      // After a System Recovery ended the session, a poll says nothing about this page.
+      if (!b || celerpKeeping() === 'answered') return;
       // On an error/unknown state (or a request failure, d === null) hold the
       // banner's last known state and mark it as stale; never flip to inactive on
       // a failed poll, which would read as a false "no backup running".
@@ -2437,6 +2450,7 @@ def _shell_js_i18n(lang: str = "en") -> dict:
         "demoHint": t("shell.demo_hint", lang),
         "close": t("btn.close", lang),
         "tryAgain": t("btn.try_again", lang),
+        "recoveryRunning": t("error.recovery_running", lang),
     }
 
 
@@ -3450,6 +3464,11 @@ def toast_header(message: str | dict, kind: str = "success", *, persist: bool = 
     return {"HX-Trigger": json.dumps({"celerpToast": toast, **extra_triggers})}
 
 
+# The page shown while the API cannot answer carries this header (ui.routes.auth._api_error_page),
+# so a script waiting for Celerp to be back goes on only when it is.
+API_UNAVAILABLE_HEADER = "X-Api-Unavailable"
+CELERP_ANSWERS_JS = f'(r.ok && !r.headers.get("{API_UNAVAILABLE_HEADER}"))'
+
 # Reload the page once the server is reachable again after a restart. The first poll
 # waits out the graceful shutdown so a still-dying server cannot answer and trigger a
 # premature reload. On the desktop app the shell reloads the window itself when the
@@ -3459,7 +3478,8 @@ RESTART_POLL_JS = """
   setTimeout(function () {
     var timer = setInterval(function () {
       fetch("/login", { cache: "no-store" }).then(function (r) {
-        if (r.ok) { clearInterval(timer); celerpKeepPage(""); celerpGo("/"); }
+        if (""" + CELERP_ANSWERS_JS + """) { clearInterval(timer); celerpKeepPage(""); celerpGo("/"); }
+        else return r.text();  // read to its end, so the request is finished
       }).catch(function () { /* still restarting */ });
     }, 1500);
   }, 4000);

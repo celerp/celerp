@@ -500,6 +500,12 @@ def recovery_running(e: APIError) -> bool:
     return isinstance(e.data, dict) and e.data.get("message_key") == "error.recovery_running"
 
 
+def recovery_interrupted(e: APIError) -> bool:
+    """Whether the API refused because a System Recovery stopped before its end: it answers
+    again only after Celerp is restarted."""
+    return isinstance(e.data, dict) and e.data.get("message_key") == "error.recovery_incomplete"
+
+
 def typed_amount(text) -> float:
     """An amount typed in a form, read through money's one reader (money.money_number) and kept
     as typed (money.typed_float): a figure no float keeps exactly raises money's refusal naming it
@@ -540,15 +546,20 @@ def typed_count(text) -> int:
     return TypeAdapter(WholeCount).validate_python(text.strip() if isinstance(text, str) else text)
 
 
+def response_error(r: httpx.Response) -> APIError:
+    """The APIError an error response stands for, once its body is read."""
+    try:
+        body = r.json()
+    except Exception:
+        body = None
+    return _api_error(r.status_code, body, r.text)
+
+
 def _raise(r: httpx.Response) -> httpx.Response:
     if r.is_redirect:
         raise APIError(r.status_code, t("error.unexpected_redirect"))
     if r.is_error:
-        try:
-            body = r.json()
-        except Exception:
-            body = None
-        err = _api_error(r.status_code, body, r.text)
+        err = response_error(r)
         detail = err.detail
         if r.status_code == 401:
             # 401 is expected during fresh init / token expiry; not a warning

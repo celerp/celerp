@@ -38,6 +38,7 @@
   // what the person does leaves it; '' any other time.
   var keeping = '';
   function celerpKeepPage(state) { keeping = state; }
+  function celerpKeeping() { return keeping; }
 
   // Whether the page is kept from leaving because of ``ev`` (default: the event being handled).
   function celerpPageKept(ev) {
@@ -90,6 +91,7 @@
   window.celerpSafeUrl = celerpSafeUrl;
   window.celerpSetUrl = celerpSetUrl;
   window.celerpKeepPage = celerpKeepPage;
+  window.celerpKeeping = celerpKeeping;
   window.celerpPageKept = celerpPageKept;
   window.celerpGo = celerpGo;
   window.celerpReload = celerpReload;

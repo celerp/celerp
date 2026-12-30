@@ -75,13 +75,13 @@ def local_backup_buttons(
             hx_target=f"#{flash_target_id}", hx_swap="outerHTML",
             hx_disabled_elt="#backup-import-btn",
             # Confirm once a file is chosen: the import replaces the whole
-            # installation. Cancelling clears the choice so the same file can be
-            # picked again. Translated text arrives via data-* attributes (R2),
+            # installation. The choice is cleared once it is sent or cancelled, so the
+            # same file can be picked again. Translated text arrives via data-* attributes (R2),
             # never spliced into the JS source string.
             data_confirm_text=t("system_recovery.confirm"),
             data_restoring_text=t("auth.restoring"),
             data_import_text=t("btn.import_backup"),
-            hx_on__confirm="event.preventDefault();var input=this;celerpConfirm(input.dataset.confirmText).then(function(yes){if(yes)event.detail.issueRequest(true);else input.value='';});",
+            hx_on__confirm="event.preventDefault();var input=this;celerpConfirm(input.dataset.confirmText).then(function(yes){if(yes)event.detail.issueRequest(true);input.value='';});",
             hx_on__before_request="var btn=document.getElementById('backup-import-btn');if(btn){btn.disabled=true;btn.textContent=this.dataset.restoringText;}",
             hx_on__after_request="var btn=document.getElementById('backup-import-btn');if(btn)btn.textContent=this.dataset.importText;",
             style="display:none",
