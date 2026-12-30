@@ -58,7 +58,7 @@ from celerp.services.permissions import missing_permission_text, role_has_permis
 from ui.components.import_access import can_import_documents
 from ui.module_slots import connected_connector_ids, required_connectors, visible_slot_contributions
 from celerp.output.document_context import letterhead_fields, prepare_document_output
-from celerp.output.layout import list_type_label, withheld_amounts
+from celerp.output.layout import list_type_label, tax_row_label, withheld_amounts
 from ui.components.activity import EVENT_TYPE_LABELS, actor_label, format_timestamp
 from ui.components.notes import notes_tab as _shared_notes_tab, note_edit_form as _shared_note_edit_form
 from ui.components.cards import detail_view_toggle, detail_views, dismissible, empty_section, section_card, section_header
@@ -8207,13 +8207,6 @@ def _stored_doc_tax_rows(doc: dict, currency: str | None, can_edit: bool) -> FT:
     return Div(*rows, state, id="doc-stored-tax-rows")
 
 
-def _tax_with_rate(name: str, rate: float) -> str:
-    """A tax's name with its rate, once: "VAT 7%", never "VAT 7% (7%)" when the name already
-    says the rate. The page's live totals (celerpUpdateTotals, _celerpTaxLabel) follow the same rule."""
-    shown = f"{plain_number(float(rate or 0))}%"
-    return name if shown in name.replace(" ", "") else f"{name} {shown}"
-
-
 def _doc_tax_rows(doc: dict, currency: str, can_edit: bool) -> tuple[FT, FT]:
     """The tax rows of a document's totals, from the amounts the API stored: one row per tax on
     the lines and the shipping (#doc-tax-rows) and the document-level taxes (#doc-stored-tax-rows). The page renders
@@ -8227,12 +8220,7 @@ def _doc_tax_rows(doc: dict, currency: str, can_edit: bool) -> tuple[FT, FT]:
     rate_row = (Div(Span(t("label.tax_rate"), cls="total-label"),
                     _doc_display_cell(doc.get("entity_id") or doc.get("id") or "", "tax_rate", None),
                     cls="total-row") if _memo_rate_open(doc) else "")
-    def _label(row: dict) -> str:
-        # The summary's rows, labelled as the live totals label them ("VAT 7%").
-        name = row.get("name") or t("documents.tax")
-        return name if row.get("rate") is None else _tax_with_rate(name, row["rate"])
-
-    line_tax_rows = Div(*(Div(Span(f"{_label(row)}:", cls="total-label"),
+    line_tax_rows = Div(*(Div(Span(f"{tax_row_label(row)}:", cls="total-label"),
                               Span(fmt_money(row["amount"], currency), cls="total-value"), cls="total-row")
                           for row in summary if not row["document"]), rate_row, id="doc-tax-rows")
     return line_tax_rows, stored_tax_rows
@@ -10797,11 +10785,6 @@ function celerpTaxChange(sel) {
     }
     celerpUpdateTotals();
 }
-// A tax's name with its rate, once ("VAT 7%", not "VAT 7% (7%)"), as _tax_with_rate renders it.
-function _celerpTaxLabel(name, rate) {
-    const shown = (+rate) + '%';
-    return name.replace(/\\s/g, '').indexOf(shown) >= 0 ? name : name + ' ' + shown;
-}
 function _celerpTaxRate(row) {
     const sel = row.querySelector('[data-name="tax_select"]');
     if (!sel) return 0;
@@ -10949,9 +10932,9 @@ function celerpUpdateTotals() {
             const sel = row.querySelector('[data-name="tax_select"]');
             // A line's stored taxes are already labelled with their rates.
             const label = code
-                ? _celerpTaxLabel((_CELERP_TAXES.find(t => t.name === code) || {}).name || code, rate)
+                ? ((_CELERP_TAXES.find(t => t.name === code) || {}).name || code) + ' (' + rate + '%)'
                 : sel.value === '|stored' ? sel.selectedOptions[0].text
-                : _celerpTaxLabel(customLabel || 'Custom', rate);
+                : (customLabel || 'Custom') + ' (' + rate + '%)';
             if (!taxByCode[key]) taxByCode[key] = {label, amount: 0, isCustom: !code, rate};
             // Prices that include tax hold it: the tax is the part of the line total it makes up.
             const taxed = _celerpTaxedRate(row);

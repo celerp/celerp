@@ -44,13 +44,6 @@ def test_nothing_moved_reads_as_an_empty_section_and_other_types_have_none():
     assert _line_balance_section({"doc_type": "invoice", "line_items": [{"sku": "A", "quantity": 1}]}) == ""
 
 
-def test_a_tax_names_its_rate_once():
-    from ui.routes.documents import _tax_with_rate
-    assert _tax_with_rate("VAT 7%", 7) == "VAT 7%"
-    assert _tax_with_rate("VAT", 7.0) == "VAT 7%"
-    assert _tax_with_rate("GST", 7.5) == "GST 7.5%"
-
-
 def test_returned_goods_read_in_the_lines_own_unit():
     """Two boxes of 12 came in and 12 pieces went back: one box went back, one is still held."""
     doc = {"doc_type": "consignment_in", "status": "partial_returned", "line_items": [
