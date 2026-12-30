@@ -45873,5 +45873,6 @@
     "tests/test_static_assets.py::test_missing_static_file_has_no_version": 0.0034900519531220198,
     "tests/test_static_assets.py::test_script_and_stylesheet_addresses_go_through_static_url": 0.20638189231976867,
     "tests/test_static_assets.py::test_shell_heads_link_the_current_files": 0.17280612094327807,
-    "tests/test_static_assets.py::test_static_url_changes_with_content_on_restart": 0.004032782046124339
+    "tests/test_static_assets.py::test_static_url_changes_with_content_on_restart": 0.004032782046124339,
+    "tests/test_browser/test_system_recovery_browser.py::test_recovery_answer_is_scrolled_into_view_browser[chromium]": 14.292551227845252
 }
