@@ -215,7 +215,7 @@ async def test_a_started_first_sync_never_imports_another_store_than_the_one_rev
         _cloud(mock)
         await connected(store_owner.cid, "shopify", {"products": "inbound"}, first_sync="pending")
         _store_token(mock, SHOP)
-        page = await store_owner.ui.get("/settings/connectors/shopify/first-sync")
+        page = await store_owner.ui.get("/settings/connectors/shopify/first-sync", params={"fragment": "1"})
         version = re.search(r'name="preview_version" value="([0-9a-f]{64})"', page.text)
         assert version, page.text
         r = await store_owner.ui.post("/settings/connectors/shopify/first-sync", headers={"HX-Request": "true"},

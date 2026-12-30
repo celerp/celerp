@@ -6833,6 +6833,7 @@
   "connectors.preview_publish_hint": "สินค้าเหล่านี้ของ Celerp ยังไม่มีใน {service} เมื่อต้องการเพิ่มลงในร้านค้า ให้เผยแพร่จากหน้าสินค้าคงคลัง",
   "connectors.preview_none": "ไม่มีรายการ",
   "connectors.preview_nothing": "การซิงค์ครั้งแรกจะไม่อ่านข้อมูลใด ๆ เมื่อใช้ทิศทางเหล่านี้ โปรดเลือกทิศทางด้านบน",
+  "connectors.preview_reading": "กำลังอ่าน {service} และ Celerp เพื่อแสดงตัวอย่าง ร้านค้าขนาดใหญ่อาจใช้เวลาสักครู่",
   "connectors.preview_sku": "SKU",
   "connectors.preview_celerp_name": "ชื่อใน Celerp",
   "connectors.preview_store_name": "ชื่อใน {service}",

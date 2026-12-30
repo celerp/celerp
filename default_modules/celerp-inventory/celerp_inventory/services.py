@@ -1334,6 +1334,47 @@ def _select_external_anchor(rows: list[Projection], platform: str, product_id: s
     )
 
 
+class CatalogItems:
+    """A company's items read once, to look up many store products in (resolve_external_product):
+    for each product the rows its own two reads would give."""
+
+    def __init__(self, rows: Iterable[Projection]):
+        self.rows = list(rows)
+        self._claiming: dict[tuple[str, str], dict[str, Projection]] = {}
+        self._by_sku: dict[str, list[Projection]] = {}
+        for row in self.rows:
+            state = row.state or {}
+            links = state.get("external_links")
+            for platform, link in (links.items() if isinstance(links, dict) else ()):
+                if isinstance(link, dict) and link.get("product_id") is not None:
+                    self._claim(platform, str(link["product_id"]), row)
+            # A legacy connector key names its product as "<platform>:<product>[:<more>]".
+            idem = state.get("idempotency_key")
+            if isinstance(idem, str) and ":" in idem:
+                platform, rest = idem.split(":", 1)
+                parts = rest.split(":")
+                for n in range(1, len(parts) + 1):
+                    self._claim(platform, ":".join(parts[:n]), row)
+            if (key := normalize_sku(state.get("sku"))):
+                self._by_sku.setdefault(key, []).append(row)
+
+    def _claim(self, platform: str, product_id: str, row: Projection) -> None:
+        self._claiming.setdefault((platform, product_id), {})[row.entity_id] = row
+
+    def claiming(self, platform: str, product_id: str) -> list[Projection]:
+        """The rows _external_identity_candidates selects."""
+        return list(self._claiming.get((platform, product_id), {}).values())
+
+    def with_sku(self, norm_sku: str) -> list[Projection]:
+        """The rows whose SKU normalizes to ``norm_sku``."""
+        return self._by_sku.get(norm_sku, [])
+
+
+async def read_catalog_items(session: AsyncSession, company_id) -> CatalogItems:
+    return CatalogItems(await session.scalars(select(Projection).where(
+        Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == "item")))
+
+
 async def resolve_external_product(
     session: AsyncSession,
     company_id,
@@ -1341,12 +1382,15 @@ async def resolve_external_product(
     product_id: str,
     variation_id: str | None = None,
     sku: str | None = None,
+    *,
+    items: CatalogItems | None = None,
 ) -> Projection | None:
-    """Resolve external identity first, then one unambiguous catalog SKU."""
+    """Resolve external identity first, then one unambiguous catalog SKU. A caller that looks
+    up many products gives the company's ``items`` read once (read_catalog_items)."""
     from celerp.connectors.product_links import external_link_for_state
     cid = uuid.UUID(str(company_id))
     product_id = str(product_id)
-    linked_rows = (await session.execute(
+    linked_rows = items.claiming(platform, product_id) if items is not None else (await session.execute(
         _external_identity_candidates(cid, platform, product_id)
     )).scalars().all()
     linked = _select_external_anchor(linked_rows, platform, product_id, variation_id)
@@ -1356,14 +1400,17 @@ async def resolve_external_product(
     norm_sku = normalize_sku(sku)
     if not norm_sku:
         return None
-    sku_query = select(Projection).where(
-        Projection.company_id == cid,
-        Projection.entity_type == "item",
-    )
-    narrowing = _sku_narrowing({norm_sku})
-    if narrowing is not None:
-        sku_query = sku_query.where(or_(*narrowing))
-    sku_rows = (await session.execute(sku_query)).scalars().all()
+    if items is not None:
+        sku_rows = items.with_sku(norm_sku)
+    else:
+        sku_query = select(Projection).where(
+            Projection.company_id == cid,
+            Projection.entity_type == "item",
+        )
+        narrowing = _sku_narrowing({norm_sku})
+        if narrowing is not None:
+            sku_query = sku_query.where(or_(*narrowing))
+        sku_rows = (await session.execute(sku_query)).scalars().all()
     candidates = [
         r for r in sku_rows
         if _is_product_anchor_state(r.state or {})

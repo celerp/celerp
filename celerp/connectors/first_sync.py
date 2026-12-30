@@ -264,6 +264,7 @@ async def _preview_products(
     from celerp_inventory.services import (
         catalog_product_rows,
         normalize_sku,
+        read_catalog_items,
         resolve_external_product,
         sellable_quantities,
         shop_sync_unset,
@@ -279,6 +280,8 @@ async def _preview_products(
     products_go_out = entity_allowed(connector, "products_out", directions)
     async with get_session_ctx() as session:
         sellable = await sellable_quantities(session, cid)
+        items = await read_catalog_items(session, cid)
+        undecided = await shop_sync_unset(session, cid, items.rows) if connector.name == "shopify" else set()
         for remote in remote_products:
             row = {"key": remote.key, "sku": remote.sku or None, "name": remote.name or None,
                    "modified": remote.modified, "price": remote.price, "stock": remote.stock}
@@ -288,7 +291,8 @@ async def _preview_products(
             store_skus.add(normalize_sku(remote.sku))
             try:
                 found = await resolve_external_product(
-                    session, cid, connector.name, remote.product_id, remote.variation_id, sku=remote.sku)
+                    session, cid, connector.name, remote.product_id, remote.variation_id, sku=remote.sku,
+                    items=items)
             except ValueError as exc:
                 preview.problems.append({**row, "reason": stored_refusal(exc, connector.name)})
                 continue
@@ -298,7 +302,7 @@ async def _preview_products(
             state = found.state or {}
             celerp_stock = sellable.get(found.entity_id)
             if connector.name == "shopify":
-                sends = found.is_sync_to_shopify or bool(await shop_sync_unset(session, cid, [found]))
+                sends = found.is_sync_to_shopify or found.entity_id in undecided
             else:
                 sends = external_link_for_state(state, connector.name).get("sync_enabled") is not False
             # The stock push sets the store's count to Celerp's sellable quantity, for an item

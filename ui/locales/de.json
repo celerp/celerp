@@ -6833,6 +6833,7 @@
   "connectors.preview_publish_hint": "Diese Celerp-Produkte sind noch nicht in {service} vorhanden. Veröffentlichen Sie sie bei Bedarf über die Lagerverwaltung im Shop.",
   "connectors.preview_none": "Keine Einträge vorhanden.",
   "connectors.preview_nothing": "Mit diesen Richtungen werden bei der ersten Synchronisierung keine Daten gelesen. Wählen Sie oben eine Richtung aus.",
+  "connectors.preview_reading": "{service} und Celerp werden für die Vorschau gelesen. Bei einem großen Shop kann das einige Minuten dauern.",
   "connectors.preview_sku": "SKU",
   "connectors.preview_celerp_name": "Name in Celerp",
   "connectors.preview_store_name": "Name in {service}",

@@ -6833,6 +6833,7 @@
   "connectors.preview_publish_hint": "Estos productos de Celerp no están en {service}. Publíquelos desde Inventario cuando quiera incorporarlos a la tienda.",
   "connectors.preview_none": "No hay nada aquí.",
   "connectors.preview_nothing": "Con estas direcciones, la primera sincronización no leerá ningún dato. Seleccione una dirección arriba.",
+  "connectors.preview_reading": "Leyendo {service} y Celerp para la vista previa. Con una tienda grande puede tardar unos minutos.",
   "connectors.preview_sku": "SKU",
   "connectors.preview_celerp_name": "Nombre en Celerp",
   "connectors.preview_store_name": "Nombre en {service}",

@@ -6833,6 +6833,7 @@
   "connectors.preview_publish_hint": "هذه المنتجات في Celerp غير موجودة في {service}. انشرها من قسم المخزون عندما تريد إضافتها إلى المتجر.",
   "connectors.preview_none": "لا توجد عناصر هنا.",
   "connectors.preview_nothing": "لن تقرأ المزامنة الأولى أي بيانات بهذه الاتجاهات. حدّد اتجاهًا أعلاه.",
+  "connectors.preview_reading": "تجري قراءة {service} و Celerp لإعداد المعاينة. قد يستغرق المتجر الكبير بضع دقائق.",
   "connectors.preview_sku": "SKU",
   "connectors.preview_celerp_name": "الاسم في Celerp",
   "connectors.preview_store_name": "الاسم في {service}",

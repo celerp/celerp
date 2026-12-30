@@ -55,7 +55,8 @@ async def _client_get(path: str, **patches):
             stack.enter_context(p)
         async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as client:
             client.cookies.update({"celerp_token": make_test_token(role="owner")})
-            return await client.get(path)
+            # The preview is the part the page fetches once it is shown.
+            return await client.get(path + ("&" if "?" in path else "?") + "fragment=1")
 
 
 @pytest.mark.asyncio
@@ -246,6 +247,18 @@ def test_the_order_effect_counts_one_order_in_the_singular(posting, total, key, 
     from celerp.connectors.first_sync import order_effect
 
     assert order_effect(posting, total, "WooCommerce") == t(key, n=n, service="WooCommerce")
+
+
+@pytest.mark.asyncio
+async def test_a_preview_that_cannot_be_read_gives_its_reason_a_way_to_try_again_and_no_start():
+    from ui.api_client import APIError
+
+    html = (await _client_get("/settings/connectors/woocommerce/first-sync?show=new&orders_from=2026-09-01",
+                              preview=AsyncMock(side_effect=APIError(502, "The store did not answer")))).text
+    assert "The store did not answer" in html
+    assert 'href="/settings/connectors/woocommerce/first-sync?show=new&amp;orders_from=2026-09-01"' in html
+    assert t("btn.try_again") in html
+    assert 'id="first-sync-start-woocommerce"' in html and "hx-post=" not in html
 
 
 @pytest.mark.asyncio

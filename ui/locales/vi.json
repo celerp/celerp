@@ -6833,6 +6833,7 @@
   "connectors.preview_publish_hint": "Các sản phẩm Celerp này chưa có trong {service}. Khi muốn đưa lên cửa hàng, hãy đăng chúng từ mục Hàng tồn kho.",
   "connectors.preview_none": "Không có mục nào.",
   "connectors.preview_nothing": "Với các hướng hiện tại, lần đồng bộ đầu tiên sẽ không đọc dữ liệu. Hãy chọn hướng ở phía trên.",
+  "connectors.preview_reading": "Đang đọc {service} và Celerp để tạo bản xem trước. Cửa hàng lớn có thể mất vài phút.",
   "connectors.preview_sku": "SKU",
   "connectors.preview_celerp_name": "Tên trong Celerp",
   "connectors.preview_store_name": "Tên trong {service}",

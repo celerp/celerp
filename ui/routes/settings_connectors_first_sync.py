@@ -209,6 +209,24 @@ def _preview_body(platform: str, preview: dict, show: str, orders_from: str, lan
     )
 
 
+def _preview_loading(platform: str, show: str, orders_from: str, lang: str) -> FT:
+    """The preview's place while the store is read: it fetches the preview by itself."""
+    return Div(
+        P(Span(cls="btn-spinner"), " ",
+          t("connectors.preview_reading", lang, service=get_connector(platform).display_name),
+          cls="settings-hint", aria_busy="true"),
+        id=f"first-sync-preview-{platform}",
+        hx_get=_preview_url(platform, show, orders_from) + "&fragment=1",
+        hx_trigger="load",
+        hx_swap="outerHTML",
+    )
+
+
+def _start_slot(platform: str, form: FT | None = None, **attrs) -> FT:
+    """Where the Start form sits; it comes with the preview it starts."""
+    return Div(form or "", id=f"first-sync-start-{platform}", **attrs)
+
+
 def _left_out(platform: str, unread: list[dict], lang: str) -> FT:
     """The records the tables leave out, each named with its reason and what to do; apart from
     them those the platform gave no answer for."""
@@ -421,17 +439,20 @@ def setup_first_sync_routes(app) -> None:
             return RedirectResponse(f"/settings/connectors/{platform}", status_code=302)
         show = request.query_params.get("show", "")
         orders_from = request.query_params.get("orders_from", "")
-        try:
-            preview = await get_first_sync_preview(token, platform, orders_from or None)
-        except APIError as exc:
-            preview, start_date = None, orders_from
-            body = Div(Span(refusal_text(exc.detail) or str(exc.detail), cls="flash flash--warning"),
-                       id=f"first-sync-preview-{platform}")
-        else:
-            start_date = str(preview["orders_from"])[:10]
-            body = _preview_body(platform, preview, show, start_date, lang)
         if request.query_params.get("fragment"):
-            return body
+            try:
+                preview = await get_first_sync_preview(token, platform, orders_from or None)
+            except APIError as exc:
+                return (
+                    Div(Span(refusal_text(exc.detail) or str(exc.detail), cls="flash flash--warning"), " ",
+                        A(t("btn.try_again", lang), href=_preview_url(platform, show, orders_from),
+                          cls="btn btn--sm btn--outline"),
+                        id=f"first-sync-preview-{platform}"),
+                    _start_slot(platform, hx_swap_oob="true"),
+                )
+            start_date = str(preview["orders_from"])[:10]
+            return (_preview_body(platform, preview, show, start_date, lang),
+                    _start_slot(platform, _start_form(platform, start_date, lang), hx_swap_oob="true"))
         service = get_connector(platform).display_name
         tab = get_connector(platform).category.value
         return await base_shell(
@@ -444,8 +465,8 @@ def setup_first_sync_routes(app) -> None:
             P(t("connectors.preview_intro", lang, service=service), cls="settings-hint"),
             Div(sc._entity_direction_rows(platform, config.entity_directions, lang, detail=True),
                 cls="settings-card"),
-            Div(body, cls="settings-card"),
-            _start_form(platform, start_date, lang) if preview is not None else Span(),
+            Div(_preview_loading(platform, show, orders_from, lang), cls="settings-card"),
+            _start_slot(platform),
             title=f"{t('connectors.review_first_sync', lang)} - {service}",
             nav_active="settings",
             request=request,

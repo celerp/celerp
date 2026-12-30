@@ -6944,6 +6944,7 @@
   "connectors.preview_publish_hint": "These Celerp products are not in {service}. Publish them from Inventory when you want them in the store.",
   "connectors.preview_none": "Nothing here.",
   "connectors.preview_nothing": "With these directions the first sync reads nothing. Set a direction above.",
+  "connectors.preview_reading": "Reading {service} and Celerp for the preview. A large store can take a few minutes.",
   "connectors.preview_sku": "SKU",
   "connectors.preview_celerp_name": "Celerp name",
   "connectors.preview_store_name": "{service} name",

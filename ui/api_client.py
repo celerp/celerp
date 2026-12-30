@@ -5055,10 +5055,14 @@ async def resolve_product_conflict(token: str, platform: str, record_id: str, ke
         )).json()
 
 
+# Reading a store for its first sync's preview: Start reads it again, so both wait this long.
+_FIRST_SYNC_READ_TIMEOUT = 180.0
+
+
 async def get_first_sync_preview(token: str, platform: str, orders_from: str | None) -> dict:
     """What starting the connection's first sync would do (read only on both sides)."""
     params = {"orders_from": orders_from} if orders_from else None
-    async with _api_client(token, timeout=60.0) as c:
+    async with _api_client(token, timeout=_FIRST_SYNC_READ_TIMEOUT) as c:
         return _raise(await c.get(f"/connectors/{platform}/first-sync/preview", params=params)).json()
 
 
@@ -5066,7 +5070,7 @@ async def start_first_sync(token: str, platform: str, directions: dict, match: s
                            orders_from: str | None, preview_version: str) -> dict:
     """Start the connection's first sync with the choices made on its preview, naming the
     preview version the person reviewed."""
-    async with _api_client(token) as c:
+    async with _api_client(token, timeout=_FIRST_SYNC_READ_TIMEOUT) as c:
         return _raise(await c.post(f"/connectors/{platform}/first-sync", json={
             "directions": directions, "match": match, "orders_from": orders_from or None,
             "preview_version": preview_version,

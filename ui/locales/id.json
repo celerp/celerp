@@ -6833,6 +6833,7 @@
   "connectors.preview_publish_hint": "Produk Celerp ini belum ada di {service}. Terbitkan dari Inventaris saat Anda ingin memasukkannya ke toko.",
   "connectors.preview_none": "Tidak ada data.",
   "connectors.preview_nothing": "Dengan arah ini, sinkronisasi pertama tidak akan membaca data apa pun. Atur arah di atas.",
+  "connectors.preview_reading": "Membaca {service} dan Celerp untuk pratinjau. Toko yang besar bisa memerlukan beberapa menit.",
   "connectors.preview_sku": "SKU",
   "connectors.preview_celerp_name": "Nama di Celerp",
   "connectors.preview_store_name": "Nama di {service}",

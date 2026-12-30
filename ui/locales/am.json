@@ -6833,6 +6833,7 @@
   "connectors.preview_publish_hint": "እነዚህ የCelerp ምርቶች በ{service} ውስጥ የሉም። በሱቁ ለማስቀመጥ ሲፈልጉ ከክምችት ክፍል ያትሟቸው።",
   "connectors.preview_none": "እዚህ ምንም የለም።",
   "connectors.preview_nothing": "በእነዚህ አቅጣጫዎች የመጀመሪያው ማመሳሰል ምንም አያነብም። ከላይ አቅጣጫ ይምረጡ።",
+  "connectors.preview_reading": "ለቅድመ እይታው {service} እና Celerp እየተነበቡ ነው። ትልቅ መደብር ጥቂት ደቂቃዎችን ሊወስድ ይችላል።",
   "connectors.preview_sku": "SKU",
   "connectors.preview_celerp_name": "በCelerp ያለው ስም",
   "connectors.preview_store_name": "በ{service} ያለው ስም",
