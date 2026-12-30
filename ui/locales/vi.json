@@ -3354,6 +3354,8 @@
   "subscriptions_import.not_imported": "Không được nhập ({n})",
   "subscriptions_import.repeated": "Dòng {row}, {subscription}: trùng với một gói đăng ký đã có trong Celerp hoặc ở dòng trước trong tệp này, nên dòng này được bỏ qua. Để thay đổi gói đăng ký đó, hãy mở nó trong Celerp. Nếu dòng này là một thỏa thuận riêng, hãy tạo nó trong Celerp.",
   "subscriptions_import.contact_unmatched": "{name}: Celerp không khớp được {contact} với đúng một liên hệ, nên được nhập mà không liên kết liên hệ. Mở gói đăng ký để chọn liên hệ.",
+  "subscriptions_import.contact_not_vendor": "{name}: {contact} không phải là nhà cung cấp, nên gói đăng ký được nhập chỉ với tên và không có liên hệ được liên kết. Hãy đổi loại liên hệ thành nhà cung cấp hoặc cả hai, rồi mở gói đăng ký để chọn liên hệ.",
+  "subscriptions_import.contact_not_customer": "{name}: {contact} không phải là khách hàng, nên gói đăng ký được nhập chỉ với tên và không có liên hệ được liên kết. Hãy đổi loại liên hệ thành khách hàng hoặc cả hai, rồi mở gói đăng ký để chọn liên hệ.",
   "subscriptions_import.left_out_direction": "{name}: chưa chọn chiều giao dịch, bán hàng hay mua hàng",
   "subscriptions_import.left_out_frequency": "{name}: chưa chọn tần suất lập hóa đơn",
   "subscriptions_import.direction_missing": "Số dòng không có chiều giao dịch: {n}. Nhập dưới dạng",

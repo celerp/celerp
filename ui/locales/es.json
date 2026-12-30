@@ -3354,6 +3354,8 @@
   "subscriptions_import.not_imported": "No importadas ({n})",
   "subscriptions_import.repeated": "Fila {row}, {subscription}: coincide con una suscripción que ya está en Celerp o más arriba en este archivo, así que esta fila se omite. Para cambiar esa suscripción, ábrala en Celerp. Si esta fila es un acuerdo distinto, créelo en Celerp.",
   "subscriptions_import.contact_unmatched": "{name}: Celerp no pudo asociar {contact} a un único contacto, así que se importa sin contacto vinculado. Abra la suscripción para elegir uno.",
+  "subscriptions_import.contact_not_vendor": "{name}: {contact} no es un proveedor, por lo que la suscripción se importa solo con el nombre y sin contacto vinculado. Cambie el tipo del contacto a proveedor o ambos y luego abra la suscripción para elegir el contacto.",
+  "subscriptions_import.contact_not_customer": "{name}: {contact} no es un cliente, por lo que la suscripción se importa solo con el nombre y sin contacto vinculado. Cambie el tipo del contacto a cliente o ambos y luego abra la suscripción para elegir el contacto.",
   "subscriptions_import.left_out_direction": "{name}: no se eligió la dirección, ventas o compras",
   "subscriptions_import.left_out_frequency": "{name}: no se eligió la frecuencia de facturación",
   "subscriptions_import.direction_missing": "Filas sin dirección: {n}. Importarlas como",

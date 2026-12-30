@@ -3355,6 +3355,8 @@
   "subscriptions_import.not_imported": "Non importés ({n})",
   "subscriptions_import.repeated": "Ligne {row}, {subscription} : elle correspond à un abonnement déjà présent dans Celerp ou plus haut dans ce fichier, cette ligne est donc laissée de côté. Pour modifier cet abonnement, ouvrez-le dans Celerp. Si cette ligne est un accord distinct, créez-le dans Celerp.",
   "subscriptions_import.contact_unmatched": "{name} : Celerp n'a pas pu associer {contact} à un seul contact, l'abonnement est donc importé sans contact lié. Ouvrez l'abonnement pour en choisir un.",
+  "subscriptions_import.contact_not_vendor": "{name} : {contact} n'est pas un fournisseur, l'abonnement est donc importé avec le nom seul, sans contact lié. Changez le type du contact en fournisseur ou les deux, puis ouvrez l'abonnement pour choisir le contact.",
+  "subscriptions_import.contact_not_customer": "{name} : {contact} n'est pas un client, l'abonnement est donc importé avec le nom seul, sans contact lié. Changez le type du contact en client ou les deux, puis ouvrez l'abonnement pour choisir le contact.",
   "subscriptions_import.left_out_direction": "{name} : aucun sens n'a été choisi, vente ou achat",
   "subscriptions_import.left_out_frequency": "{name} : aucune fréquence de facturation n'a été choisie",
   "subscriptions_import.direction_missing": "Lignes sans sens : {n}. Les importer comme",

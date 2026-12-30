@@ -3354,6 +3354,8 @@
   "subscriptions_import.not_imported": "Não importadas ({n})",
   "subscriptions_import.repeated": "Linha {row}, {subscription}: corresponde a uma assinatura que já está no Celerp ou mais acima neste arquivo, por isso esta linha fica de fora. Para alterar essa assinatura, abra-a no Celerp. Se esta linha for um acordo separado, crie-o no Celerp.",
   "subscriptions_import.contact_unmatched": "{name}: o Celerp não conseguiu associar {contact} a um único contato, por isso é importada sem contato vinculado. Abra a assinatura para escolher um.",
+  "subscriptions_import.contact_not_vendor": "{name}: {contact} não é um fornecedor, por isso a assinatura é importada apenas com o nome e sem contato vinculado. Altere o tipo do contato para fornecedor ou ambos e depois abra a assinatura para escolher o contato.",
+  "subscriptions_import.contact_not_customer": "{name}: {contact} não é um cliente, por isso a assinatura é importada apenas com o nome e sem contato vinculado. Altere o tipo do contato para cliente ou ambos e depois abra a assinatura para escolher o contato.",
   "subscriptions_import.left_out_direction": "{name}: nenhuma direção foi escolhida, vendas ou compras",
   "subscriptions_import.left_out_frequency": "{name}: nenhuma frequência de cobrança foi escolhida",
   "subscriptions_import.direction_missing": "Linhas sem direção: {n}. Importá-las como",

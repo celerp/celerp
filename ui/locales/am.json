@@ -3599,6 +3599,8 @@
   "subscriptions_import.not_imported": "ያልገቡ ({n})",
   "subscriptions_import.repeated": "ረድፍ {row}፣ {subscription}፦ ይህ በ Celerp ውስጥ ወይም በዚህ ፋይል ቀደም ባለ ረድፍ ውስጥ ካለ የደንበኝነት ምዝገባ ጋር ይዛመዳል፣ ስለዚህ ይህ ረድፍ ተትቷል። ያንን የደንበኝነት ምዝገባ ለመቀየር በ Celerp ውስጥ ይክፈቱት። ይህ ረድፍ የተለየ ስምምነት ከሆነ በ Celerp ውስጥ ይፍጠሩት።",
   "subscriptions_import.contact_unmatched": "{name}: Celerp {contact}ን ከአንድ እውቂያ ጋር ብቻ ማዛመድ አልቻለም፣ ስለዚህ ያለተያያዘ እውቂያ ይገባል። እውቂያ ለመምረጥ ምዝገባውን ይክፈቱ።",
+  "subscriptions_import.contact_not_vendor": "{name}: {contact} አቅራቢ አይደለም፣ ስለዚህ ምዝገባው በስሙ ብቻ እና ያለተያያዘ እውቂያ ይገባል። የእውቂያውን ዓይነት ወደ አቅራቢ ወይም ሁለቱም ይለውጡ፣ ከዚያ እውቂያውን ለመምረጥ ምዝገባውን ይክፈቱ።",
+  "subscriptions_import.contact_not_customer": "{name}: {contact} ደንበኛ አይደለም፣ ስለዚህ ምዝገባው በስሙ ብቻ እና ያለተያያዘ እውቂያ ይገባል። የእውቂያውን ዓይነት ወደ ደንበኛ ወይም ሁለቱም ይለውጡ፣ ከዚያ እውቂያውን ለመምረጥ ምዝገባውን ይክፈቱ።",
   "subscriptions_import.left_out_direction": "{name}: ሽያጭ ወይም ግዢ መሆኑ አልተመረጠም",
   "subscriptions_import.left_out_frequency": "{name}: የክፍያ መጠየቂያ ድግግሞሽ አልተመረጠም",
   "subscriptions_import.direction_missing": "ሽያጭ ወይም ግዢ መሆናቸው ያልተገለጸ ረድፎች: {n}። የሚገቡት እንደ",

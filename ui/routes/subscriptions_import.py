@@ -15,6 +15,7 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse
 
 import ui.api_client as api
+from celerp.services.list_behavior import SUPPLIER_DOC_TYPES
 from ui.api_client import APIError
 from ui.components.table import display_enum
 from ui.config import get_token as _token
@@ -197,7 +198,10 @@ def _subscription_records(rows: list[dict], contacts: list[dict], agreements: li
     """The subscriptions in the spreadsheet as the import sends them, each with what is said when
     Celerp answers that it has it already; why each one left out is; the rows that repeat a
     subscription in the file or in ``agreements``; and the notes on those whose contact is not
-    linked."""
+    linked: a name that fits no single contact, or a contact who cannot be on the row's side
+    (contact_accepts), both carried as text."""
+    from celerp_contacts.references import contact_accepts
+
     find = _contact_finder(contacts)
     records: list[dict] = []
     if_there: list[str] = []
@@ -229,7 +233,14 @@ def _subscription_records(rows: list[dict], contacts: list[dict], agreements: li
             continue
         written = str(r.get("contact_id") or "").strip()
         contact = find(written)
-        if written and not contact:
+        side = "vendor" if doc_type in SUPPLIER_DOC_TYPES else "customer"
+        written_as = written
+        if contact and not contact_accepts(contact, side):
+            # A contact who cannot be on this side is carried as an unknown name is: as text.
+            written_as = contact.get("name") or written
+            notes.append(t(f"subscriptions_import.contact_not_{side}", name=name, contact=written_as))
+            contact = None
+        elif written and not contact:
             notes.append(t("subscriptions_import.contact_unmatched", name=name, contact=written))
         record = {
             "name": name,
@@ -239,7 +250,7 @@ def _subscription_records(rows: list[dict], contacts: list[dict], agreements: li
             "start_date": start_date,
             "end_date": str(r.get("end_date") or "").strip() or None,
             "contact_id": contact["id"] if contact else None,
-            "contact_name": contact.get("name") if contact else written or None,
+            "contact_name": contact.get("name") if contact else written_as or None,
             "payment_terms": str(r.get("payment_terms") or "").strip() or None,
             **figures,
             "line_items": [],

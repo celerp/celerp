@@ -3694,6 +3694,8 @@
   "subscriptions_import.not_imported": "Not imported ({n})",
   "subscriptions_import.repeated": "Row {row}, {subscription}: this matches a subscription already in Celerp or earlier in this file, so this row is left out. To change that subscription, open it in Celerp. If this row is a separate agreement, create it in Celerp.",
   "subscriptions_import.contact_unmatched": "{name}: Celerp could not match {contact} to exactly one contact, so it is imported without a linked contact. Open the subscription to choose one.",
+  "subscriptions_import.contact_not_vendor": "{name}: {contact} is not a vendor, so the subscription is imported with the name only and no linked contact. Change the contact's type to vendor or both, then open the subscription to choose the contact.",
+  "subscriptions_import.contact_not_customer": "{name}: {contact} is not a customer, so the subscription is imported with the name only and no linked contact. Change the contact's type to customer or both, then open the subscription to choose the contact.",
   "subscriptions_import.left_out_direction": "{name}: no direction was chosen, sales or purchasing",
   "subscriptions_import.left_out_frequency": "{name}: no billing frequency was chosen",
   "subscriptions_import.direction_missing": "Rows without a direction: {n}. Import them as",

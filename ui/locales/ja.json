@@ -3354,6 +3354,8 @@
   "subscriptions_import.not_imported": "インポートされなかった行 ({n})",
   "subscriptions_import.repeated": "{row} 行目、{subscription}: すでに Celerp にあるか、このファイルの前の行にあるサブスクリプションと一致するため、この行は除外されます。そのサブスクリプションを変更するには、Celerp で開いてください。この行が別の契約である場合は、Celerp で作成してください。",
   "subscriptions_import.contact_unmatched": "{name}: {contact} に一致する連絡先を1件に特定できなかったため、連絡先を関連付けずにインポートします。サブスクリプションを開いて選択してください。",
+  "subscriptions_import.contact_not_vendor": "{name}: {contact} は仕入先ではないため、サブスクリプションは名前のみで、連絡先を関連付けずにインポートします。連絡先の種類を「仕入先」または「両方」に変更してから、サブスクリプションを開いて連絡先を選択してください。",
+  "subscriptions_import.contact_not_customer": "{name}: {contact} は顧客ではないため、サブスクリプションは名前のみで、連絡先を関連付けずにインポートします。連絡先の種類を「顧客」または「両方」に変更してから、サブスクリプションを開いて連絡先を選択してください。",
   "subscriptions_import.left_out_direction": "{name}: 販売か購買かが選択されていません",
   "subscriptions_import.left_out_frequency": "{name}: 請求頻度が選択されていません",
   "subscriptions_import.direction_missing": "販売か購買かの指定がない行: {n}。インポートする種類",

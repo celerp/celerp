@@ -3355,6 +3355,8 @@
   "subscriptions_import.not_imported": "Nicht importiert ({n})",
   "subscriptions_import.repeated": "Zeile {row}, {subscription}: Diese Zeile entspricht einem Abonnement, das bereits in Celerp oder weiter oben in dieser Datei vorhanden ist, und wird daher ausgelassen. Um dieses Abonnement zu ändern, öffnen Sie es in Celerp. Wenn diese Zeile eine eigene Vereinbarung ist, legen Sie sie in Celerp an.",
   "subscriptions_import.contact_unmatched": "{name}: Celerp konnte {contact} nicht genau einem Kontakt zuordnen, daher wird es ohne verknüpften Kontakt importiert. Öffnen Sie das Abonnement, um einen auszuwählen.",
+  "subscriptions_import.contact_not_vendor": "{name}: {contact} ist kein Lieferant, daher wird das Abonnement nur mit dem Namen und ohne verknüpften Kontakt importiert. Ändern Sie den Kontakttyp in Lieferant oder Beides und öffnen Sie dann das Abonnement, um den Kontakt auszuwählen.",
+  "subscriptions_import.contact_not_customer": "{name}: {contact} ist kein Kunde, daher wird das Abonnement nur mit dem Namen und ohne verknüpften Kontakt importiert. Ändern Sie den Kontakttyp in Kunde oder Beides und öffnen Sie dann das Abonnement, um den Kontakt auszuwählen.",
   "subscriptions_import.left_out_direction": "{name}: Es wurde keine Richtung gewählt, Verkauf oder Einkauf",
   "subscriptions_import.left_out_frequency": "{name}: Es wurde kein Abrechnungsintervall gewählt",
   "subscriptions_import.direction_missing": "Zeilen ohne Richtung: {n}. Importieren als",

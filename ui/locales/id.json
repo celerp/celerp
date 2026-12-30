@@ -3354,6 +3354,8 @@
   "subscriptions_import.not_imported": "Tidak diimpor ({n})",
   "subscriptions_import.repeated": "Baris {row}, {subscription}: cocok dengan langganan yang sudah ada di Celerp atau di baris sebelumnya dalam file ini, jadi baris ini dilewati. Untuk mengubah langganan itu, buka di Celerp. Jika baris ini adalah perjanjian terpisah, buat di Celerp.",
   "subscriptions_import.contact_unmatched": "{name}: Celerp tidak dapat mencocokkan {contact} dengan tepat satu kontak, jadi diimpor tanpa kontak tertaut. Buka langganan untuk memilih kontak.",
+  "subscriptions_import.contact_not_vendor": "{name}: {contact} bukan pemasok, jadi langganan diimpor hanya dengan namanya dan tanpa kontak tertaut. Ubah jenis kontak menjadi pemasok atau keduanya, lalu buka langganan untuk memilih kontak.",
+  "subscriptions_import.contact_not_customer": "{name}: {contact} bukan pelanggan, jadi langganan diimpor hanya dengan namanya dan tanpa kontak tertaut. Ubah jenis kontak menjadi pelanggan atau keduanya, lalu buka langganan untuk memilih kontak.",
   "subscriptions_import.left_out_direction": "{name}: arah belum dipilih, penjualan atau pembelian",
   "subscriptions_import.left_out_frequency": "{name}: frekuensi penagihan belum dipilih",
   "subscriptions_import.direction_missing": "Baris tanpa arah: {n}. Impor sebagai",

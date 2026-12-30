@@ -3354,6 +3354,8 @@
   "subscriptions_import.not_imported": "لم يتم استيرادها ({n})",
   "subscriptions_import.repeated": "الصف {row}، {subscription}: يطابق اشتراكًا موجودًا بالفعل في Celerp أو في صف سابق من هذا الملف، لذلك يُستبعد هذا الصف. لتغيير ذلك الاشتراك، افتحه في Celerp. إذا كان هذا الصف اتفاقية منفصلة، فأنشئها في Celerp.",
   "subscriptions_import.contact_unmatched": "{name}: لم يتمكن Celerp من مطابقة {contact} مع جهة اتصال واحدة بالضبط، لذا يُستورد دون جهة اتصال مرتبطة. افتح الاشتراك لاختيار جهة اتصال.",
+  "subscriptions_import.contact_not_vendor": "{name}: {contact} ليس مورّدًا، لذا يُستورد الاشتراك بالاسم فقط ودون جهة اتصال مرتبطة. غيّر نوع جهة الاتصال إلى مورّد أو كلاهما، ثم افتح الاشتراك لاختيار جهة الاتصال.",
+  "subscriptions_import.contact_not_customer": "{name}: {contact} ليس عميلًا، لذا يُستورد الاشتراك بالاسم فقط ودون جهة اتصال مرتبطة. غيّر نوع جهة الاتصال إلى عميل أو كلاهما، ثم افتح الاشتراك لاختيار جهة الاتصال.",
   "subscriptions_import.left_out_direction": "{name}: لم يتم اختيار الاتجاه، مبيعات أو مشتريات",
   "subscriptions_import.left_out_frequency": "{name}: لم يتم اختيار تكرار الفوترة",
   "subscriptions_import.direction_missing": "صفوف بلا اتجاه: {n}. تُستورد باعتبارها",

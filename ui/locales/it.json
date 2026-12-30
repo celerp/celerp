@@ -3355,6 +3355,8 @@
   "subscriptions_import.not_imported": "Non importati ({n})",
   "subscriptions_import.repeated": "Riga {row}, {subscription}: corrisponde a un abbonamento già presente in Celerp o più in alto in questo file, quindi questa riga viene esclusa. Per modificare quell'abbonamento, aprilo in Celerp. Se questa riga è un accordo distinto, crealo in Celerp.",
   "subscriptions_import.contact_unmatched": "{name}: Celerp non è riuscito ad associare {contact} a un solo contatto, quindi viene importato senza contatto collegato. Apra l'abbonamento per sceglierne uno.",
+  "subscriptions_import.contact_not_vendor": "{name}: {contact} non è un fornitore, quindi l'abbonamento viene importato solo con il nome e senza contatto collegato. Cambia il tipo del contatto in fornitore o entrambi, poi apri l'abbonamento per scegliere il contatto.",
+  "subscriptions_import.contact_not_customer": "{name}: {contact} non è un cliente, quindi l'abbonamento viene importato solo con il nome e senza contatto collegato. Cambia il tipo del contatto in cliente o entrambi, poi apri l'abbonamento per scegliere il contatto.",
   "subscriptions_import.left_out_direction": "{name}: non è stata scelta la direzione, vendita o acquisto",
   "subscriptions_import.left_out_frequency": "{name}: non è stata scelta la frequenza di fatturazione",
   "subscriptions_import.direction_missing": "Righe senza direzione: {n}. Importarle come",
