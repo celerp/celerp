@@ -13,7 +13,7 @@ import re
 import sys
 import uuid
 from contextlib import contextmanager
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
@@ -197,7 +197,7 @@ async def _shown(ui, platform: str) -> str:
 
 
 @pytest_asyncio.fixture
-async def page_waits(store_owner, monkeypatch):
+async def page_waits(store_owner):
     """The page's calls to the API give up after their own time limit, as they do between two
     processes, with the time divided by ``scale``; the API goes on with what it was asked."""
     from celerp.main import app
@@ -220,8 +220,10 @@ async def page_waits(store_owner, monkeypatch):
         return httpx.AsyncClient(transport=_Api(app=app), base_url="http://test", timeout=timeout,
                                  headers={"Authorization": f"Bearer {token}"}, follow_redirects=True)
 
-    monkeypatch.setattr("ui.api_client._client", _client)
-    yield waits
+    # A patch of its own, undone before the one store_owner made on the same name. monkeypatch is
+    # undone after that one, and would leave store_owner's client in place for every later test.
+    with patch("ui.api_client._client", _client):
+        yield waits
     for answer in running:
         answer.cancel()
     await asyncio.gather(*running, return_exceptions=True)
