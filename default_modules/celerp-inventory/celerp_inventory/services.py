@@ -1598,7 +1598,10 @@ async def upsert_external_product(
     store changed it since the link last agreed on it (celerp.services.field_fingerprints);
     when Celerp changed it too, Celerp keeps its value and the conflict goes on
     ``record``. An existing item matched by SKU is linked keeping its own values
-    (``link_only``), or taking the store's. With ``create`` False a product with no
+    (``link_only``), or taking the store's. In a first sync (``record.first_sync``) that
+    choice holds for an item found by its link too: kept, each value stays Celerp's and the
+    link agrees on the store's; taken, what the store's values replaced is noted for undo.
+    With ``create`` False a product with no
     match is left alone ("skipped"). ``opening_operation`` names the operation that
     books a created item's opening stock (a first sync's import batch).
     ``expected_entity`` is the item a reviewed preview showed the product resolving to
@@ -1787,8 +1790,16 @@ async def upsert_external_product(
         fingerprints = dict(previous_link.get(LINK_KEY) or {})
         apply: dict = {}
         conflict: list[tuple[str, object, object]] = []  # (field, Celerp's value, the store's)
+        # In a first sync the person chose whose values an item found in Celerp keeps,
+        # however it was found: by its SKU, or by the link an earlier connection left.
+        first_sync = record is not None and record.first_sync is not None
+        keeps_own = first_sync and link_only
         if identity_only:
             pass
+        elif selected_by_identity and keeps_own:
+            # Each value stays Celerp's; the link agrees on the store's, so only what the
+            # store changes from here on comes in.
+            fingerprints.update(agreed)
         elif selected_by_identity:
             # A field the store changed since the link last agreed on it comes in; one
             # Celerp changed too stays Celerp's and waits on a person.
@@ -1807,16 +1818,6 @@ async def upsert_external_product(
             fingerprints = dict(agreed)
             if not link_only:
                 apply = dict(remote_fields)
-            if record is not None:
-                applied = dict(apply)
-                if "sale_price" in apply:
-                    applied["retail_price"] = apply["sale_price"]
-                restore = {key: state.get(key) for key in applied}
-                remote = {"product_id": product_id}
-                if variation_id:
-                    remote[variant_key(platform)] = variation_id
-                await record.attribute(session, linked={
-                    "entity_id": entity_id, "remote": remote, "restore": restore or None, "applied": applied or None})
         if not selected_by_identity and any(counted.values()):
             # One moment per link: the one the link being replaced held goes.
             previous_link = {k: v for k, v in previous_link.items() if k not in _COUNT_MOMENT_KEYS}
@@ -1836,7 +1837,7 @@ async def upsert_external_product(
             desired.update(apply)
             if "sale_price" in apply:
                 desired["retail_price"] = apply["sale_price"]
-        if selected_by_identity and not identity_only:
+        if selected_by_identity and not identity_only and not keeps_own:
             store_unit = {key: value for key, value in (("inventory_type", inventory_type), ("sell_by", sell_by))
                           if value is not None}
             # The item keeps its sell unit when a person kept it against this store value
@@ -1849,6 +1850,15 @@ async def upsert_external_product(
                     conflict.append(("sell_by", state.get("sell_by"), sell_by))
                 store_unit = {}
             desired.update(store_unit)
+        if record is not None and not identity_only and (first_sync or not selected_by_identity):
+            # What the store's values replaced, for the undo of this link.
+            applied = {key: value for key, value in desired.items() if key != "external_links"}
+            restore = {key: state.get(key) for key in applied}
+            remote = {"product_id": product_id}
+            if variation_id:
+                remote[variant_key(platform)] = variation_id
+            await record.attribute(session, linked={
+                "entity_id": entity_id, "remote": remote, "restore": restore or None, "applied": applied or None})
         # A field held in a conflict is not sent while it waits on a person (goes_out).
         if conflict:
             links[platform][HELD_KEY] = sorted({key for key, _, _ in conflict})

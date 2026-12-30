@@ -255,7 +255,7 @@ class ExternalImportRecord:
 
     ``created``: (entity id, ledger key of its creation) for each item it created.
     ``linked``: {"entity_id", "remote", "restore", "applied"} for each existing item it
-    newly linked by SKU: ``remote`` the store product's identity it linked to, ``restore``
+    newly linked by SKU, and in a first sync for each it found by its link: ``remote`` the store product's identity it linked to, ``restore``
     the item's values before the store's replaced them and ``applied`` the store's values
     written (both None when the item kept its own). A first sync adds ``files``, the ids
     of the files it pulled onto the item, and its undo an ``outcome``. ``conflicts``: {"entity_id", "fields"} for each linked item
@@ -310,8 +310,17 @@ class ExternalImportRecord:
         if linked is not None:
             undo = dict(row.undo or {})
             links = list(undo.get("links") or [])
-            if not any(_open_link(link, linked["entity_id"], linked.get("remote")) for link in links):
+            at = next((i for i, link in enumerate(links)
+                       if _open_link(link, linked["entity_id"], linked.get("remote"))), None)
+            if at is None:
                 undo["links"] = [*links, linked]
+                row.undo = undo
+            elif linked.get("applied"):
+                # Taken again (a retry, or a value the store changed since): the values the
+                # item had before the first take stay the ones to bring back.
+                links[at] = {**links[at], "restore": {**linked["restore"], **(links[at].get("restore") or {})},
+                             "applied": {**(links[at].get("applied") or {}), **linked["applied"]}}
+                undo["links"] = links
                 row.undo = undo
         batch = await _first_sync_batch(session, row) if created is not None else None
         if batch is not None and created[0] not in batch.entity_ids:
