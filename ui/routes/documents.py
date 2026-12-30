@@ -10333,7 +10333,7 @@ function _celerpSaveRefused(text) {
             } catch (err) { /* refresh is best-effort; codes are already acknowledged */ }
             // The bar said it was scanning until here, so "Added" never shows over a line that is
             // not on the page yet, and a refusal is not replaced by the refresh.
-            if (!shown) {
+            if (!shown && data.scanned > 0) {
                 // Saved, but the rows on the page are not the stored ones: say so, with the way out.
                 const refused = failed.map(f => f.label).join('; ');
                 _celerpShowStatus(scanStatus, 'x', (refused ? refused + '. ' : '') + _L.scan_reload_needed);

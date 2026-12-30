@@ -211,3 +211,33 @@ def test_ticking_a_line_leaves_a_refusal_in_place(page, ui_server, api):
     page.wait_for_selector(f'#line-body [data-name="sku"][value="{sku}"]', timeout=8000)
     page.locator("#line-body input[type=checkbox]").first.check()
     assert "no matching barcode or SKU" in page.locator("#scan-bar-status").inner_text()
+
+
+@pytest.mark.parametrize("width", [390, 1280])
+def test_try_again_after_a_scan_that_could_not_be_shown_is_on_screen(page, ui_server, api, width):
+    """SAL-029 (review): the way out is not cut off by the one-line status, on a phone too, and
+    with a refused code in front of it."""
+    sku = _item(api)
+    page.set_viewport_size({"width": width, "height": 900})
+    _open(page, ui_server, api, "docs", "invoice")
+    page.evaluate("window._celerpFetchLineBody = async () => null")
+    _scan(page, f"{sku}, NOPE-{uuid.uuid4().hex[:6]}, NOPE-{uuid.uuid4().hex[:6]}")
+    link = page.locator("#scan-bar-status .try-again")
+    assert link.count() == 1
+    inside = link.evaluate("""(el) => { const r = el.getBoundingClientRect(),
+        s = el.closest('#scan-bar-status').getBoundingClientRect();
+        return r.width > 0 && r.left >= s.left - 1 && r.right <= s.right + 1 && r.top >= s.top - 1
+            && r.bottom <= s.bottom + 1 && r.right <= innerWidth; }""")
+    assert inside, "Try again is cut off"
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+
+def test_a_scan_where_every_code_was_refused_does_not_say_it_was_saved(page, ui_server, api):
+    """SAL-029 (review): nothing was added, so only the refusal shows."""
+    _open(page, ui_server, api, "docs", "invoice")
+    page.evaluate("window._celerpFetchLineBody = async () => null")
+    _scan(page, f"NOPE-{uuid.uuid4().hex[:6]}")
+    text = page.locator("#scan-bar-status").inner_text()
+    assert "no matching barcode or SKU" in text
+    assert t("documents.scan_reload_needed") not in text
+    assert page.locator("#scan-bar-status .try-again").count() == 0

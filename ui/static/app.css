@@ -2412,6 +2412,8 @@ form:has(> #fa-preview:not(:empty)) ~ .empty-state-cta { display: none; }
 .scan-bar-input:focus { border-color: var(--c-accent); box-shadow: 0 0 0 2px rgba(14,165,122,0.15); }
 .scan-bar-status { flex-basis: 100%; min-width: 0; height: 16px; line-height: 16px; padding-left: 24px; font-size: 12px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A message that carries its way out is shown whole, on as many lines as it needs. */
+.scan-bar-status:has(.try-again) { height: auto; white-space: normal; overflow-wrap: anywhere; }
 .scan-bar-status .try-again { all: unset; color: var(--c-accent); text-decoration: underline; cursor: pointer; }
 .scan-bar-status--ok { color: var(--c-green-dark); font-weight: 600; }
 .scan-bar-status--err { color: var(--c-red); font-weight: 600; }
