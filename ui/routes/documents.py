@@ -10224,10 +10224,15 @@ function _celerpSaveRefused(text) {
         return (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
             : String(Date.now()) + '-' + Math.random().toString(16).slice(2);
     }
-    // One clear timer for the status line: a new scan cancels it, so an earlier notice's timer
-    // never wipes a newer message before its own time is up.
-    let _statusTimer = null;
-    function _clearStatusSoon() { clearTimeout(_statusTimer); _statusTimer = setTimeout(() => { scanStatus.textContent = ''; }, 3000); }
+    // A result or refusal stays until the next scan or edit (SAL-029): no timer clears it and a
+    // line refresh never touches it. Typing in the box or in a line clears it, except while Add
+    // is locked, when the message is the only guidance on the page.
+    document.addEventListener('input', (e) => {
+        if (!e.isTrusted || scanInput.disabled || (addBtn && addBtn.disabled)) return;
+        if (e.target !== scanInput && !(e.target.closest && e.target.closest('#' + _CELERP_CFG.lineBodyId))) return;
+        scanStatus.textContent = '';
+        scanStatus.className = 'scan-bar-status';
+    });
     async function submitList() {
         const raw = scanInput.value.trim();
         if (!raw) return;
@@ -10243,9 +10248,10 @@ function _celerpSaveRefused(text) {
         scanInput.disabled = true;
         if (addBtn) addBtn.disabled = true;
         if (plSelect) plSelect.disabled = true;
-        clearTimeout(_statusTimer);
+        // Busy until the run's lines are on the page: the result is shown only then.
         scanStatus.textContent = _L.scanning;
         scanStatus.className = 'scan-bar-status';
+        scanStatus.setAttribute('aria-busy', 'true');
         // Draft scans rewrite line_items from the persisted projection. Freeze only
         // the line tbody while this operation is queued/executing, so a user cannot
         // create a newer local edit between the canonical line save and the scan.
@@ -10282,9 +10288,8 @@ function _celerpSaveRefused(text) {
                         scanStatus.className = 'scan-bar-status scan-bar-status--err';
                         if (refreshed) {
                             // Rows are current again and Add re-enables in finally: the operator can
-                            // carry on, so let the notice clear on its own.
+                            // carry on, and the notice stays until they do.
                             _celerpShowStatus(scanStatus, 'x', _L.scan_run_committed);
-                            _clearStatusSoon();
                         } else {
                             // Refresh failed: Add stays locked (keepAddLocked) so no submission runs
                             // against stale rows. Leave the reload instruction on screen - clearing it
@@ -10300,7 +10305,6 @@ function _celerpSaveRefused(text) {
                     _celerpShowStatus(scanStatus, 'x', (typeof detail === 'string' ? detail : _L.scan_error));
                     celerpTryAgain(scanStatus);
                     scanStatus.className = 'scan-bar-status scan-bar-status--err';
-                    _clearStatusSoon();
                     return;
                 }
                 data = await resp.json();
@@ -10309,7 +10313,6 @@ function _celerpSaveRefused(text) {
                 // the run_key so a retry reuses it and the backend refuses to add the same lines twice.
                 _celerpShowStatus(scanStatus, 'x', _L.scan_error);
                 scanStatus.className = 'scan-bar-status scan-bar-status--err';
-                _clearStatusSoon();
                 return;
             }
             // JSON received = the run is acknowledged. Prune successful codes from the field IMMEDIATELY,
@@ -10317,15 +10320,7 @@ function _celerpSaveRefused(text) {
             // re-added. Only the failures stay in the field for the operator to fix.
             pendingRunKey = null;
             const failed = data.failed || [];
-            if (failed.length) {
-                scanInput.value = failed.map(f => f.code).join(', ');
-                _celerpShowStatus(scanStatus, 'x', failed.map(f => f.label).join('; '));
-                scanStatus.className = 'scan-bar-status scan-bar-status--err';
-            } else {
-                scanInput.value = '';
-                _celerpShowStatus(scanStatus, 'check', ((data.added || []).join('; ') || _L.scan_added));
-                scanStatus.className = 'scan-bar-status scan-bar-status--ok';
-            }
+            scanInput.value = failed.map(f => f.code).join(', ');
             // Best-effort: refresh the visible lines. A failure here never resurrects the pruned codes -
             // the lines are already committed and will appear on the next natural render. The version is
             // advanced only inside a successful install (see _celerpInstallLineBody).
@@ -10333,7 +10328,15 @@ function _celerpSaveRefused(text) {
             try {
                 if (await _celerpInstallLineBody(data.html || '', data.version)) _celerpMarkScanned(true);
             } catch (err) { /* refresh is best-effort; codes are already acknowledged */ }
-            _clearStatusSoon();
+            // The bar said it was scanning until here, so "Added" never shows over a line that is
+            // not on the page yet, and a refusal is not replaced by the refresh.
+            if (failed.length) {
+                _celerpShowStatus(scanStatus, 'x', failed.map(f => f.label).join('; '));
+                scanStatus.className = 'scan-bar-status scan-bar-status--err';
+            } else {
+                _celerpShowStatus(scanStatus, 'check', ((data.added || []).join('; ') || _L.scan_added));
+                scanStatus.className = 'scan-bar-status scan-bar-status--ok';
+            }
             return true;
         };
         try {
@@ -10363,6 +10366,7 @@ function _celerpSaveRefused(text) {
         } finally {
             const currentBody = lockDraftLines ? document.getElementById(_CELERP_CFG.lineBodyId) : null;
             if (currentBody) currentBody.inert = false;
+            scanStatus.removeAttribute('aria-busy');
             scanInput.disabled = false;
             if (addBtn) addBtn.disabled = keepAddLocked;
             if (plSelect) plSelect.disabled = false;

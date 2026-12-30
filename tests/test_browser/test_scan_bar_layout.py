@@ -9,6 +9,8 @@ import uuid
 
 import pytest
 
+from ui.i18n import t
+
 pytestmark = pytest.mark.browser
 
 # (kind, type): the documents whose scanned line once stayed blank until a reload, the
@@ -130,3 +132,59 @@ def test_a_scan_redraws_the_summary_total_and_leaves_the_lines_in_place(page, ui
     panel = page.locator("#doc-total").inner_text()
     assert panel != panel_before
     assert page.locator(strip_total).inner_text() == panel
+
+
+def _item(api, quantity: int = 5) -> str:
+    sku = f"SB-{uuid.uuid4().hex[:6].upper()}"
+    r = api.post("/items", json={"status": "available", "sku": sku, "name": f"Scan bar {sku}",
+                                 "sell_by": "piece", "quantity": quantity})
+    assert r.status_code in {200, 201}, r.text
+    return sku
+
+
+@pytest.mark.parametrize("doc_type", ["invoice", "production_order"])
+def test_a_scan_result_stays_until_the_next_scan_or_edit(page, ui_server, api, doc_type):
+    """SAL-029: one known and one unknown code. The refusal is still there after the new line
+    arrives and for as long as the reader leaves the bar alone; typing in the box clears it."""
+    sku, unknown = _item(api, 0 if doc_type == "production_order" else 5), f"NOPE-{uuid.uuid4().hex[:6]}"
+    _open(page, ui_server, api, "docs", doc_type)
+    _scan(page, f"{sku}, {unknown}")
+    page.wait_for_selector(f'#line-body [data-name="sku"][value="{sku}"]', timeout=8000)
+    status = page.locator("#scan-bar-status")
+    page.wait_for_timeout(3600)
+    assert "no matching barcode or SKU" in status.inner_text()
+    assert "scan-bar-status--err" in status.get_attribute("class")
+    assert page.locator("#scan-bar-input").input_value() == unknown
+
+    # A good scan's result stays too.
+    _scan(page, _item(api, 0 if doc_type == "production_order" else 5))
+    page.wait_for_timeout(3600)
+    assert "scan-bar-status--ok" in status.get_attribute("class") and status.inner_text().strip()
+
+    page.locator("#scan-bar-input").press_sequentially("X")
+    assert status.inner_text().strip() == ""
+
+
+def test_the_bar_is_busy_until_the_scanned_line_is_on_the_page(page, ui_server, api):
+    """SAL-029: with a slow line refresh the bar keeps saying it is scanning, with its box locked;
+    "Added" shows only once the line is there."""
+    sku = _item(api)
+    _open(page, ui_server, api, "docs", "invoice")
+    page.evaluate("""() => { const fetchBody = window._celerpFetchLineBody;
+      window._celerpFetchLineBody = async (...a) => { window.__refreshing = true;
+        await new Promise(r => setTimeout(r, 1500)); const got = await fetchBody(...a);
+        window.__refreshing = false; return got; }; }""")
+    page.locator("#scan-bar-input").fill(sku)
+    page.locator("#scan-bar-add").click()
+    page.wait_for_function("() => window.__refreshing === true", timeout=8000)
+    busy = page.evaluate("""() => ({text: document.getElementById('scan-bar-status').innerText.trim(),
+      icon: !!document.querySelector('#scan-bar-status svg[data-status-icon]'),
+      busy: document.getElementById('scan-bar-status').getAttribute('aria-busy'),
+      locked: document.getElementById('scan-bar-input').disabled,
+      line: !!document.querySelector('#line-body [data-name="sku"][value="%s"]')})""" % sku)
+    assert busy["text"] == t("documents.scanning") and not busy["icon"] and busy["busy"] == "true", busy
+    assert busy["locked"] and not busy["line"], busy
+    page.wait_for_function("() => document.querySelector('#scan-bar-status svg[data-status-icon=check]') !== null",
+                           timeout=8000)
+    assert page.locator(f'#line-body [data-name="sku"][value="{sku}"]').count() == 1
+    assert page.locator("#scan-bar-status").get_attribute("aria-busy") in (None, "false")
