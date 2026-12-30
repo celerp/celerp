@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import html
 import io
 import json
 import tarfile
@@ -24,7 +25,7 @@ import pytest
 from test_helpers import released_migration_history
 from ui.i18n import t
 
-from .conftest import answer_confirms, release_held_routes
+from .conftest import answer_confirms, answer_in_app, htmx_settled, release_held_routes
 
 pytestmark = pytest.mark.browser
 
@@ -197,6 +198,303 @@ def _wait_until(page, ready, timeout_ms):
     while not ready() and time.monotonic() < deadline:
         page.wait_for_timeout(20)
     return ready()
+
+
+@pytest.fixture
+def held_recoveries(page):
+    """Hold every recovery submission from this page until its answer is chosen."""
+    held = []
+    glob = "**/backup/**"
+    page.route(glob, lambda route: held.append(route) if route.request.method == "POST" else route.continue_())
+    try:
+        yield held
+    finally:
+        release_held_routes(page, glob, held)
+
+
+@pytest.fixture
+def backup_file(tmp_path):
+    return _archive(tmp_path / "whole.celerp-backup", b"database")
+
+
+def _answer(route, *, ok=True, restart=False, ended=False):
+    from celerp.services.backup import BackupResult
+    from celerp_backup.routes import _recovery_response
+
+    result = BackupResult(ok=ok, size_bytes=1, restart_scheduled=restart, session_ended=ended,
+                          error=None if ok else t("error.restore_failed_unknown", "en"))
+    response = _recovery_response(result, t("system_recovery.imported", "en"))
+    route.fulfill(headers=dict(response.headers), body=response.body)
+
+
+def _confirm_recovery(page, accept=True):
+    assert answer_in_app(page, accept) == t("system_recovery.confirm", "en")
+    page.locator("dialog.confirm-dialog").wait_for(state="detached", timeout=5000)
+
+
+def _choose_backup(page, path, *, accept=True, retry=False):
+    with page.expect_file_chooser(timeout=5000) as chooser:
+        page.click("#backup-import-btn")
+    if retry:
+        # Choosing the same file only counts as a change if the old selection is gone.
+        assert page.input_value("#backup-import-input") == ""
+    chooser.value.set_files(path)
+    _confirm_recovery(page, accept)
+
+
+def _waiting_for(page, held, path="/backup/import"):
+    assert _wait_until(page, lambda: bool(held), 5000)
+    assert [urlsplit(r.request.url).path for r in held] == [path]
+    assert page.evaluate("celerpPageKept()")
+
+
+@pytest.fixture
+def recovery_points(page, ui_server, monkeypatch, held_recoveries):
+    from ui import api_client
+
+    monkeypatch.setattr(api_client, "get_backup_status", AsyncMock(return_value={
+        "gateway_token_set": True, "subscription_tier": "cloud", "subscription_status": "active", "enc_ok": True,
+    }))
+    monkeypatch.setattr(api_client, "list_backups", AsyncMock(return_value={"items": [{"id": "one"}, {"id": "two"}]}))
+    page.goto(f"{ui_server}{_RECOVERY_PAGE}", wait_until="load")
+    first, second = [page.locator(f'button[hx-post="/backup/restore/{point}"]') for point in ("one", "two")]
+    htmx_settled(first)
+    first.click()
+    _confirm_recovery(page)
+    _waiting_for(page, held_recoveries, "/backup/restore/one")
+    return second
+
+
+def _only_first_point_sent(page, held):
+    assert not _wait_until(page, lambda: len(held) > 1, 5 * _TICK_SECONDS * 1000)
+    _waiting_for(page, held, "/backup/restore/one")
+    _answer(held.pop())
+    assert t("system_recovery.signed_out", "en") in _result(page)
+    assert not held
+
+
+def test_waiting_restore_blocks_another_recovery_point_browser(page, recovery_points, held_recoveries):
+    recovery_points.click()
+    _confirm_recovery(page)
+    _only_first_point_sent(page, held_recoveries)
+
+
+def test_waiting_restore_blocks_a_backup_file_browser(page, recovery_points, held_recoveries, backup_file):
+    _choose_backup(page, backup_file)
+    _only_first_point_sent(page, held_recoveries)
+
+
+def test_refused_restore_allows_another_recovery_point_browser(page, recovery_points, held_recoveries):
+    _answer(held_recoveries.pop(), ok=False)
+    page.locator("#backup-flash.flash--error").wait_for(timeout=5000)
+    assert not page.evaluate("celerpPageKept()")
+    recovery_points.click()
+    _confirm_recovery(page)
+    _waiting_for(page, held_recoveries, "/backup/restore/two")
+
+
+def _retry_lost_upload(page, held, backup_file):
+    _waiting_for(page, held)
+    held.pop().abort()
+    page.wait_for_function("!celerpPageKept()", timeout=5000)
+    assert page.locator("#backup-import-btn").is_enabled()
+    _choose_backup(page, backup_file, retry=True)
+    _waiting_for(page, held)
+    _answer(held.pop())
+    assert t("system_recovery.imported", "en") in _result(page)
+
+
+def test_same_file_can_be_picked_again_after_a_lost_upload_browser(
+        page, ui_server, held_recoveries, backup_file):
+    page.goto(f"{ui_server}{_RECOVERY_PAGE}", wait_until="load")
+    _choose_backup(page, backup_file)
+    _retry_lost_upload(page, held_recoveries, backup_file)
+
+
+def test_same_file_can_be_retried_after_a_refusal_then_a_lost_upload_browser(
+        page, ui_server, held_recoveries, backup_file, tmp_path):
+    page.goto(f"{ui_server}{_RECOVERY_PAGE}", wait_until="load")
+    _choose_backup(page, _archive(tmp_path / "other.celerp-backup", b"cut"))
+    _waiting_for(page, held_recoveries)
+    _answer(held_recoveries.pop(), ok=False)
+    page.locator("#backup-flash.flash--error").wait_for(timeout=5000)
+    _choose_backup(page, backup_file)
+    _retry_lost_upload(page, held_recoveries, backup_file)
+
+
+def test_same_file_can_be_picked_again_after_cancelling_the_warning_browser(
+        page, ui_server, held_recoveries, backup_file):
+    page.goto(f"{ui_server}{_RECOVERY_PAGE}", wait_until="load")
+    _choose_backup(page, backup_file, accept=False)
+    assert not held_recoveries
+    _choose_backup(page, backup_file, retry=True)
+    _waiting_for(page, held_recoveries)
+
+
+def test_reconnected_stream_cannot_take_the_upload_or_its_answer_away_browser(
+        page, ui_server, held_recoveries, backup_file):
+    streams = []
+    glob = "**/events/stream"
+    page.route(glob, lambda route: streams.append(route))
+
+    def _reconnect(event=""):
+        streams.pop().fulfill(content_type="text/event-stream", body=f"retry: {int(1000 * _TICK_SECONDS)}\n\n{event}")
+        assert _wait_until(page, lambda: bool(streams), 5000)
+        assert urlsplit(page.url).path == _RECOVERY_PAGE
+
+    try:
+        page.goto(f"{ui_server}{_RECOVERY_PAGE}", wait_until="load")
+        assert _wait_until(page, lambda: bool(streams), 5000)
+        _choose_backup(page, backup_file)
+        _waiting_for(page, held_recoveries)
+        _reconnect()
+        _reconnect("event: evicted\ndata: {}\n\n")
+        _answer(held_recoveries.pop())
+        page.locator('#backup-flash a[href="/login"]').wait_for(timeout=5000)
+        _reconnect("event: evicted\ndata: {}\n\n")
+        assert t("system_recovery.imported", "en") in _result(page)
+    finally:
+        release_held_routes(page, glob, streams)
+
+
+def _short_poll_intervals(page):
+    page.add_init_script("""(() => {
+        const interval = window.setInterval, timeout = window.setTimeout;
+        window.setInterval = (fn, ms, ...args) =>
+            interval(fn, [1500, 2000, 8000].includes(ms) ? TICK : ms, ...args);
+        window.setTimeout = (fn, ms, ...args) => timeout(fn, ms === 4000 ? TICK : ms, ...args);
+    })()""".replace("TICK", str(int(3 * _TICK_SECONDS * 1000))))
+
+
+def _watch_login_polls(page):
+    polls, navigations = [], []
+
+    def _response(response):
+        if response.request.resource_type == "fetch" and urlsplit(response.url).path == "/login":
+            polls.append(response)
+
+    page.on("response", _response)
+    page.on("request", lambda r: navigations.append(r.url) if r.is_navigation_request() else None)
+    return polls, navigations
+
+
+def _still_polling(page, polls, navigations):
+    assert _wait_until(page, lambda: navigations or len(polls) >= 2, 5000)
+    assert not navigations, navigations
+    assert t("page.api_unavailable", "en") in html.unescape(polls[0].text())
+
+
+def _api_unavailable():
+    from ui.api_client import APIError
+
+    return APIError(503, t("api.unreachable", "en"))
+
+
+def test_restart_after_restore_waits_past_the_unavailable_login_page_browser(
+        page, ui_server, held_recoveries, backup_file, monkeypatch):
+    from ui.routes import auth
+
+    _short_poll_intervals(page)
+    page.goto(f"{ui_server}{_RECOVERY_PAGE}", wait_until="load")
+    _choose_backup(page, backup_file)
+    _waiting_for(page, held_recoveries)
+    polls, navigations = _watch_login_polls(page)
+    with monkeypatch.context() as mp:
+        mp.setattr(auth, "api_get_company", AsyncMock(side_effect=_api_unavailable()))
+        _answer(held_recoveries.pop(), restart=True)
+        _still_polling(page, polls, navigations)
+        assert t("system_recovery.imported", "en") in page.locator("#backup-flash").inner_text()
+        assert page.evaluate("celerpPageKept()")
+    assert _wait_until(page, lambda: bool(navigations), 5000)
+    assert urlsplit(navigations[0]).path in ("/", "/login")
+
+
+def _open_waiting_login(page, ui_server, monkeypatch):
+    from ui.api_client import APIError
+    from ui.routes import auth
+
+    running = APIError(503, t("error.recovery_running", "en"), {"message_key": "error.recovery_running"})
+    page.context.clear_cookies()
+    _short_poll_intervals(page)
+    status = AsyncMock(side_effect=running)
+    monkeypatch.setattr(auth, "bootstrap_status", status)
+    page.goto(f"{ui_server}/login", wait_until="domcontentloaded")
+    page.locator("#await-recovery").wait_for(timeout=5000)
+    return status
+
+
+def test_waiting_login_polls_through_api_unavailability_browser(unauthed_page, ui_server, monkeypatch):
+    with monkeypatch.context() as mp:
+        status = _open_waiting_login(unauthed_page, ui_server, mp)
+        status.side_effect = _api_unavailable()
+        _still_polling(unauthed_page, *_watch_login_polls(unauthed_page))
+        assert unauthed_page.locator("#await-recovery").is_visible()
+    unauthed_page.wait_for_selector("#email", timeout=5000)
+
+
+def test_waiting_login_shows_the_restart_instruction_after_interruption_browser(
+        unauthed_page, ui_server, monkeypatch):
+    from ui.api_client import APIError
+
+    message = t("error.recovery_incomplete", "en")
+    status = _open_waiting_login(unauthed_page, ui_server, monkeypatch)
+    status.side_effect = APIError(503, message, {"message_key": "error.recovery_incomplete"})
+    unauthed_page.get_by_text(message, exact=True).wait_for(timeout=5000)
+    assert not unauthed_page.locator("#await-recovery").count()
+
+
+@pytest.fixture
+def banner_poll(page, ui_server, held_recoveries, backup_file):
+    """A poll is still in flight when the upload gets its answer."""
+    polls = []
+    glob = "**/backup/active"
+    _short_poll_intervals(page)
+    page.route(glob, lambda route: polls.append(route))
+    try:
+        page.goto(f"{ui_server}{_RECOVERY_PAGE}", wait_until="load")
+        _choose_backup(page, backup_file)
+        _waiting_for(page, held_recoveries)
+        assert _wait_until(page, lambda: bool(polls), 5000)
+        banner = page.locator("#backup-progress-banner")
+        assert banner.count() == 1 and not banner.is_visible()
+        yield banner, polls
+    finally:
+        release_held_routes(page, glob, polls)
+
+
+@pytest.fixture
+def active_banner(page, banner_poll):
+    banner, polls = banner_poll
+    polls.pop().fulfill(json={"active": True})
+    banner.wait_for(timeout=5000)
+    assert _wait_until(page, lambda: bool(polls), 5000)
+    return banner, polls
+
+
+def test_recovery_answer_clears_the_active_backup_banner_browser(page, active_banner, held_recoveries):
+    banner, polls = active_banner
+    _answer(held_recoveries.pop())
+    assert t("system_recovery.imported", "en") in _result(page)
+    assert not banner.is_visible()
+    polls.pop().fulfill(status=503, body="")
+    assert t("system_recovery.signed_out", "en") in _result(page)
+    assert not banner.is_visible()
+
+
+def test_late_active_poll_cannot_revive_the_banner_after_put_back_browser(page, banner_poll, held_recoveries):
+    banner, polls = banner_poll
+    _answer(held_recoveries.pop(), ok=False, ended=True)
+    page.locator('#backup-flash a[href="/login"]').wait_for(timeout=5000)
+    polls.pop().fulfill(json={"active": True})
+    assert t("system_recovery.failed_signed_out", "en") in _result(page)
+    assert not banner.is_visible()
+
+
+def test_failed_poll_keeps_the_banner_while_the_upload_waits_browser(page, active_banner):
+    banner, polls = active_banner
+    polls.pop().fulfill(status=503, body="")
+    page.locator('#backup-progress-banner[data-poll-stale="1"]').wait_for(timeout=5000)
+    assert banner.is_visible() and page.evaluate("celerpPageKept()")
 
 
 @pytest.fixture

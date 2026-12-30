@@ -6,6 +6,7 @@ failed safety archive stops the restore until the owner explicitly continues wit
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import errno
 import hashlib
@@ -645,6 +646,92 @@ async def test_recovery_notice_names_safety_archive(rec, tmp_path):
     assert result.safety_archive in " ".join(
         restore_outcome_parts("Restored.", notice["warnings"], notice["safety_archive"]))
     assert result.safety_archive in _restore_flash(result, "Restored.").body.decode()
+
+
+async def _cancel_during_payment_reconciliation(rec, monkeypatch, recovery):
+    """The next sign-in can already show the result when reconciliation starts."""
+    from celerp.services import backup_import, payments
+
+    path = rec.data / backup_import.RESTORE_NOTICE_FILE
+    at_start = []
+
+    async def _reconcile():
+        at_start.append(json.loads(path.read_text()) if path.exists() else None)
+        asyncio.get_running_loop().call_soon(asyncio.current_task().cancel)
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(payments, "reconcile_payments", _reconcile)
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.create_task(recovery)
+    assert rec.restored == [SOURCE_DUMP]
+    assert not backup_import.recovery_incomplete()
+    assert path.is_file()
+    notice = backup_import.take_restore_notice()
+    assert notice and at_start == [notice]
+    assert backup_import.take_restore_notice() is None
+    return notice
+
+
+async def test_restart_keeps_every_warning_when_payment_reconciliation_is_cancelled(rec, tmp_path, monkeypatch):
+    from celerp.modules import requirements
+    from celerp.services import attachments, backup_import
+
+    # The restart can run as soon as the replacement gives up control.
+    at_restart = []
+
+    def _restart():
+        path = rec.data / backup_import.RESTORE_NOTICE_FILE
+        at_restart.append(json.loads(path.read_text()) if path.exists() else None)
+
+    def _schedule():
+        asyncio.get_running_loop().call_soon(_restart)
+        return True
+
+    monkeypatch.setattr(requirements, "schedule_restart", _schedule)
+    monkeypatch.setattr(attachments, "cloud_files_left_out", AsyncMock(return_value=True))
+    monkeypatch.setattr(backup_import, "_current_connectors", AsyncMock(return_value=[
+        {"connector": "woocommerce", "revision": None, "webhook_ids": [], "company_id": str(uuid.uuid4())},
+    ]))
+    archive = _archive(tmp_path / "src.celerp-backup", modules=["celerp-inventory", "celerp-example-absent"])
+    notice = await _cancel_during_payment_reconciliation(rec, monkeypatch, backup_import.run_recovery(archive))
+    assert at_restart == [notice]
+    safety, = rec.safety_archives()
+    assert notice["safety_archive"] == str(safety)
+    assert notice["restart_scheduled"] is True
+    assert set(notice["warnings"]) == {
+        t("backup.s3_attachments_missing", "en"),
+        backup_import.missing_modules_sentence(["celerp-example-absent"]),
+        t("error.restore_disconnect_failed", "en", names="WooCommerce"),
+    }
+
+
+async def test_continued_recovery_replaces_the_old_notice_before_payment_reconciliation(rec, tmp_path, monkeypatch):
+    from celerp.services import backup_import
+
+    backup_import._write_restore_notice([], str(tmp_path / "previous.celerp-backup"), True)
+    rec.fail_safety()
+    pending = await backup_import.run_recovery(_archive(tmp_path / "src.celerp-backup"))
+    assert pending.needs_confirmation and not rec.restored
+    notice = await _cancel_during_payment_reconciliation(
+        rec, monkeypatch, backup_import.continue_recovery(pending.confirmation_id, pending.archive_digest))
+    assert notice["safety_archive"] is None
+    assert notice["restart_scheduled"] is False
+    assert notice["warnings"] == []
+
+
+async def test_completed_payment_reconciliation_leaves_one_matching_recovery_notice(rec, tmp_path, monkeypatch):
+    from celerp.services import backup_import, payments
+
+    reconcile = AsyncMock()
+    monkeypatch.setattr(payments, "reconcile_payments", reconcile)
+    result = await rec.start("cloud", _archive(tmp_path / "src.celerp-backup"), tmp_path)
+    assert result.ok, result.error
+    reconcile.assert_awaited_once()
+    notice = backup_import.take_restore_notice()
+    assert notice["safety_archive"] == result.safety_archive
+    assert notice["warnings"] == result.warnings
+    assert notice["restart_scheduled"] == result.restart_scheduled
+    assert backup_import.take_restore_notice() is None
 
 
 # ── Preparing the recovery ───────────────────────────────────────────────────

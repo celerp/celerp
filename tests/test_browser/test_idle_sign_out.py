@@ -7,6 +7,8 @@ import time
 
 import pytest
 
+from .conftest import htmx_idle
+
 pytestmark = pytest.mark.browser
 
 IDLE_SECONDS = 4
@@ -37,3 +39,46 @@ def test_work_in_one_tab_keeps_an_untouched_tab_signed_in(page, browser_context,
     finally:
         other.close()
         browser_context.unroute("**/logout?*", signed_out)
+
+
+@pytest.fixture
+def waiting_page(page, ui_server, monkeypatch):
+    monkeypatch.setattr("celerp.config.effective_idle_logout_minutes", lambda: IDLE_SECONDS / 60)
+    page.route("**/logout?*", lambda route: route.fulfill(body="signed out"))
+    page.goto(f"{ui_server}/settings/system-recovery", wait_until="load")
+    htmx_idle(page)
+    page.evaluate("celerpKeepPage('waiting')")
+    return page
+
+
+def test_an_answered_recovery_allows_another_tab_to_time_out(waiting_page, browser_context, ui_server):
+    waiting_page.evaluate("celerpKeepPage('answered')")
+    other = browser_context.new_page()
+    try:
+        other.route("**/logout?*", lambda route: route.fulfill(body="signed out"))
+        other.goto(f"{ui_server}/settings/general", wait_until="domcontentloaded")
+        other.wait_for_url("**/logout?reason=idle*", timeout=IDLE_SECONDS * 2000)
+        assert waiting_page.url == f"{ui_server}/settings/system-recovery"
+        assert waiting_page.evaluate("celerpPageKept()")
+    finally:
+        other.close()
+
+
+def test_activity_on_an_answered_recovery_is_not_shared(waiting_page):
+    # Move past the interval between updates even if the answer came straight away.
+    waiting_page.evaluate("""ms => {
+        celerpKeepPage('answered');
+        localStorage.removeItem('celerp:last-activity');
+        const now = Date.now;
+        Date.now = () => now() + ms;
+    }""", IDLE_SECONDS * 1000)
+    waiting_page.mouse.move(100, 200)
+    assert waiting_page.evaluate("localStorage.getItem('celerp:last-activity')") is None
+
+
+def test_a_waiting_recovery_still_shares_activity_on_the_idle_check(waiting_page):
+    last = waiting_page.evaluate("Number(localStorage.getItem('celerp:last-activity'))")
+    assert last > 0
+    waiting_page.wait_for_function("last => Number(localStorage.getItem('celerp:last-activity')) > last",
+                                   arg=last, timeout=IDLE_SECONDS * 2000)
+    assert waiting_page.evaluate("celerpPageKept()")
