@@ -17001,7 +17001,8 @@ class TestInventoryUXFixes:
 
         soup = BeautifulSoup(_printable_label_sheet([{"name": "A"}], None, back_url="/fixed-assets").body,
                              "html.parser")
-        assert soup.find("link", rel="stylesheet")["href"] == "/static/app.css"
+        from ui.components.encode import static_url
+        assert soup.find("link", rel="stylesheet")["href"] == static_url("app.css")
         bar = soup.find(class_="no-print")
         assert [(e.name, e["class"], e.get_text(strip=True)) for e in bar.find_all(["button", "a"])] == [
             ("button", ["btn", "btn--primary"], t("btn.print")), ("a", ["btn", "btn--secondary"], t("label.back"))]
