@@ -56,6 +56,10 @@ def setup_routes(app):
                         with anyio.CancelScope(shield=True), anyio.fail_after(_OPEN_SECONDS):
                             resp = await c.send(upstream, stream=True)
                         try:
+                            if resp.status_code == 401:
+                                # The session ended while this page had no open stream.
+                                yield "event: evicted\ndata: {}\n\n"
+                                return
                             async for chunk in resp.aiter_bytes():
                                 if await request.is_disconnected():
                                     return

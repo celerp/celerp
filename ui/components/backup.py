@@ -80,8 +80,10 @@ def local_backup_buttons(
             # never spliced into the JS source string.
             data_confirm_text=t("system_recovery.confirm"),
             data_restoring_text=t("auth.restoring"),
+            data_import_text=t("btn.import_backup"),
             hx_on__confirm="event.preventDefault();var input=this;celerpConfirm(input.dataset.confirmText).then(function(yes){if(yes)event.detail.issueRequest(true);else input.value='';});",
             hx_on__before_request="var btn=document.getElementById('backup-import-btn');if(btn){btn.disabled=true;btn.textContent=this.dataset.restoringText;}",
+            hx_on__after_request="var btn=document.getElementById('backup-import-btn');if(btn)btn.textContent=this.dataset.importText;",
             style="display:none",
         ),
     ]

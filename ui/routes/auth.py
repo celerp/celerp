@@ -98,12 +98,11 @@ def setup_routes(app):
                         return staged
                 else:
                     # Nothing said the sign-in ended: it stays, and Retry asks again.
-                    return auth_shell(_api_error_page(str(e.detail), f"/login?{request.url.query}"),
-                                      title=page_title("page.api_unavailable"))
+                    return _api_error_page(e, f"/login?{request.url.query}")
         try:
             bootstrapped = await bootstrap_status()
         except APIError as e:
-            return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
+            return _api_error_page(e)
         if not bootstrapped:
             return RedirectResponse("/setup", status_code=302)
         deactivated = request.query_params.get("deactivated")
@@ -258,7 +257,7 @@ def setup_routes(app):
         try:
             bootstrapped = await bootstrap_status()
         except APIError as e:
-            return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
+            return _api_error_page(e)
         if bootstrapped:
             return RedirectResponse(LOGIN, status_code=302)
         return await setup_code_step(request, IMPORT_BACKUP)
@@ -325,7 +324,7 @@ def setup_routes(app):
         try:
             bootstrapped = await bootstrap_status()
         except APIError as e:
-            return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
+            return _api_error_page(e)
         if bootstrapped:
             # A second submit after setup finished: the signed-in owner goes on to their
             # first page, anyone else signs in.
@@ -521,7 +520,7 @@ def setup_routes(app):
                 if handle:
                     return _recovery(_recovery_code_form(email, handle, error=e.detail))
                 return _recovery(_recovery_start(email, error=e.detail))
-            return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
+            return _api_error_page(e)
         if answer["outcome"] == "unavailable":
             return RedirectResponse(_TERMINAL_UNAVAILABLE, status_code=303)
         if answer["outcome"] == "undeliverable":
@@ -553,7 +552,7 @@ def setup_routes(app):
                 return _recovery(_recovery_code_form(email, handle, error=e.detail, terminal=_terminal_block(command)))
             if e.status in (422, 429):
                 return _recovery(_recovery_code_form(email, handle, error=e.detail))
-            return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
+            return _api_error_page(e)
         return RedirectResponse("/login?reason=password-reset", status_code=303)
 
     @app.get("/forgot-password/terminal")
@@ -561,7 +560,7 @@ def setup_routes(app):
         try:
             command = await api.recovery_terminal()
         except APIError as e:
-            return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
+            return _api_error_page(e)
         reason = request.query_params.get("reason")
         unavailable = reason == "unavailable"
         notice = {"unavailable": "recovery.unavailable", "undeliverable": "recovery.undeliverable"}.get(reason)
@@ -717,7 +716,7 @@ async def _unbootstrapped_gate(request: Request):
     try:
         bootstrapped = await bootstrap_status()
     except APIError as e:
-        return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
+        return _api_error_page(e)
     if bootstrapped:
         return RedirectResponse("/login", status_code=302)
     return None
@@ -1021,17 +1020,41 @@ def _direct_connection_gate(email: str, password: str, next_url: str) -> FT:
     )
 
 
-def _api_error_page(message: str, retry: str = "/login") -> FT:
-    return Div(
+# Asks the page's Retry address again until Celerp answers there, then opens it. It stays
+# while the server cannot be reached: Celerp may restart after a recovery.
+_AWAIT_RECOVERY_JS = """
+(function () {
+  var retry = document.getElementById("await-recovery");
+  var timer = setInterval(function () {
+    fetch(retry.href, { cache: "no-store", redirect: "manual" }).then(function (r) {
+      if (r.ok || r.type === "opaqueredirect") { clearInterval(timer); retry.click(); }
+    }).catch(function () { /* restarting */ });
+  }, 2000);
+})();
+"""
+
+
+def _api_error_page(e: APIError, retry: str = "/login"):
+    """The page shown when the API cannot answer a signed-out page: what it said, and Retry.
+    While a System Recovery runs, the page opens *retry* by itself once it ends."""
+    waiting = api.recovery_running(e)
+    title = "system_recovery.title" if waiting else "page.api_unavailable"
+    page = auth_shell(
         Div(
-            logo("auth-logo"),
-            H1(t("page.api_unavailable"), cls="auth-title"),
-            P(message, cls="auth-subtitle text-danger"),
-            A(t("btn.retry"), href=safe_url(retry), cls="btn btn--primary mt-md"),
-            cls="auth-header",
+            Div(
+                logo("auth-logo"),
+                H1(t(title), cls="auth-title"),
+                P(str(e.detail), cls="auth-subtitle" if waiting else "auth-subtitle text-danger"),
+                A(t("btn.retry"), href=safe_url(retry), id="await-recovery" if waiting else None,
+                  cls="btn btn--primary mt-md"),
+                cls="auth-header",
+            ),
+            cls="auth-card",
         ),
-        cls="auth-card",
+        *([Script(_AWAIT_RECOVERY_JS)] if waiting else []),
+        title=page_title(title),
     )
+    return html_response(page, status_code=503) if waiting else page
 
 
 def _company_picker_panel(companies: list[dict]) -> FT:

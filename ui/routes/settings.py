@@ -2903,7 +2903,9 @@ def setup_routes(app):
         failed") at HTTP 200 for the HTMX swap; it is relayed verbatim so a
         failed restore is never reported as a success. The flash was encoded by the
         backup module; it is relayed with an inert type, which htmx swaps the same way. On success every session
-        has ended, so the browser's session cookies are dropped as well. Any
+        has ended, so the browser's session cookies are dropped as well. The requests
+        behind it have no time limit: a large installation on a slow disk takes as long
+        as it takes, and its result is what the page waits for. Any
         other status (403 for anyone but the installation owner) is an error flash.
         """
         from fasthtml.common import Div
@@ -2915,6 +2917,8 @@ def setup_routes(app):
         if r.headers.get(SESSION_ENDED_HEADER):
             from ui.config import clear_session_cookies
             clear_session_cookies(resp, request)
+            # The page keeps this answer until the person goes on to sign in (shell.py).
+            resp.headers[SESSION_ENDED_HEADER] = "1"
         return resp
 
     def _recovery_error(detail: str) -> Response:
@@ -2929,7 +2933,7 @@ def setup_routes(app):
         import httpx
         token = _token(request)
         try:
-            async with api._local_client(token, timeout=900.0, follow_redirects=False, bulk=True) as c:
+            async with api._local_client(token, timeout=None, follow_redirects=False, bulk=True) as c:
                 r = await c.post(f"/backup/restore/{backup_id}")
         except httpx.HTTPError as exc:
             return _recovery_error(str(exc) or repr(exc))
@@ -2961,13 +2965,13 @@ def setup_routes(app):
             await asyncio.to_thread(shutil.copyfileobj, file_field.file, tmp)
             tmp.close()
             try:
-                async with api._local_client(token, timeout=300.0, follow_redirects=False, bulk=True) as c:
+                async with api._local_client(token, timeout=None, follow_redirects=False, bulk=True) as c:
                     with open(tmp.name, "rb") as fh:
                         r = await c.post("/backup/import", files={"file": (file_field.filename, fh, file_field.content_type or "application/octet-stream")})
             finally:
                 _Path(tmp.name).unlink(missing_ok=True)
         except httpx.HTTPError as exc:
-            return _recovery_error(str(exc))
+            return _recovery_error(str(exc) or repr(exc))
         return _recovery_result(request, r)
 
     @app.post("/backup/import/continue")
@@ -2980,7 +2984,7 @@ def setup_routes(app):
         form = await request.form()
         data = {k: str(form.get(k) or "") for k in ("confirmation_id", "digest")}
         try:
-            async with api._local_client(token, timeout=900.0, follow_redirects=False, bulk=True) as c:
+            async with api._local_client(token, timeout=None, follow_redirects=False, bulk=True) as c:
                 r = await c.post("/backup/import/continue", data=data)
         except httpx.HTTPError as exc:
             return _recovery_error(str(exc) or repr(exc))

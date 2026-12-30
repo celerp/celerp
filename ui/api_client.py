@@ -242,7 +242,7 @@ class _LocalAsyncClient(httpx.AsyncClient):
 def _local_client(
     token: str | None = None,
     *,
-    timeout: float | httpx.Timeout = 10.0,
+    timeout: float | httpx.Timeout | None = 10.0,
     follow_redirects: bool = True,
     bulk: bool = False,
     headers: dict | None = None,
@@ -492,6 +492,12 @@ def error_text(r: httpx.Response, fallback: str) -> str:
     except ValueError:
         return fallback
     return refusal_text(body.get("detail") if isinstance(body, dict) else None) or fallback
+
+
+def recovery_running(e: APIError) -> bool:
+    """Whether the API refused because a System Recovery is running: it answers again by
+    itself when the recovery ends (celerp.middleware.RecoveryMaintenanceMiddleware)."""
+    return isinstance(e.data, dict) and e.data.get("message_key") == "error.recovery_running"
 
 
 def typed_amount(text) -> float:

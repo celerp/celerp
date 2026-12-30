@@ -248,7 +248,7 @@ RECOVERY_FAILURE_FILE = "recovery-failure.json"
 
 # Response header on a whole-installation restore that ended every session, so the
 # UI drops the browser's session cookies.
-SESSION_ENDED_HEADER = "X-Session-Ended"
+SESSION_ENDED_HEADER = "X-Session-Ended"  # also read by _recoveryAnswered in ui/components/shell.py
 
 
 def missing_modules_sentence(missing: list[str]) -> str:

@@ -52,6 +52,8 @@ _IDLE_LOGOUT_JS = """
     try { localStorage.setItem(KEY, String(last)); } catch(_) {}
   }
   function check(){
+    // A page kept for a System Recovery counts as in use, for every tab of the browser.
+    if (celerpPageKept()) reset();
     var now = Date.now(), other = 0;
     try { other = Number(localStorage.getItem(KEY)) || 0; } catch(_) {}
     // A time ahead of the clock (the clock was set back) is no activity.
@@ -149,6 +151,32 @@ function celerpFetch(url, opts) {
     return new Promise(function() {});
   });
 }
+// From the moment a System Recovery request is sent until its answer is on the page, nothing
+// else leaves the page (celerpKeepPage). An answer that ended every session stays until the
+// person follows its sign-in link; after any other answer the page is as before.
+function _isRecoveryRequest(e) {
+  var c = e.detail.requestConfig;
+  return !!c && c.verb === 'post' && (['/backup/import', '/backup/import/continue'].indexOf(c.path) >= 0
+                                      || c.path.indexOf('/backup/restore/') === 0);
+}
+function _recoveryAnswered(e) {
+  var xhr = e.detail.xhr;
+  celerpKeepPage(xhr && xhr.getResponseHeader('X-Session-Ended') ? 'answered' : '');
+}
+document.addEventListener('htmx:beforeSend', function(e) {
+  if (_isRecoveryRequest(e)) celerpKeepPage('waiting');
+});
+document.addEventListener('htmx:beforeOnLoad', function(e) {
+  if (_isRecoveryRequest(e)) { _recoveryAnswered(e); return; }
+  // htmx follows these itself, whichever request they answer.
+  var xhr = e.detail.xhr;
+  var leaves = ['HX-Redirect', 'HX-Refresh', 'HX-Location'].some(function(h) { return xhr.getResponseHeader(h); });
+  if (leaves && celerpPageKept(e.detail.requestConfig.triggeringEvent)) e.preventDefault();
+});
+// Also sent when no answer came: the connection was lost, or the request was stopped.
+document.addEventListener('htmx:afterRequest', function(e) {
+  if (_isRecoveryRequest(e)) _recoveryAnswered(e);
+});
 // Post one line action for the chosen rows (their .li-select checkboxes) as ONE request.
 // Each row is named by its line id. ``fields`` are extra [name, value] pairs. The request carries
 // the operation key the page was rendered with, so the same action sent again after a lost
@@ -1477,6 +1505,7 @@ document.addEventListener('DOMContentLoaded', function() {
   // SSE for real-time updates (muxed: notifications + session-watch)
   (function initEventStream() {
     if (typeof EventSource === 'undefined') return;
+    // The browser reopens a stream that ends, so a page kept for now is told again later.
     var es = new EventSource('/events/stream');
 
     es.addEventListener('notification', function(e) {
@@ -1498,6 +1527,7 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 
     es.addEventListener('evicted', function(e) {
+      if (celerpPageKept()) return;
       es.close();
       try {
         var data = JSON.parse(e.data || '{}');
@@ -1510,12 +1540,18 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 
     es.addEventListener('drain', function(e) {
+      if (celerpPageKept()) return;
       es.close();
       celerpGo('/login?reason=expired');
     });
 
     es.onerror = function() {
-      // Auto-reconnect is built into EventSource
+      // The browser reconnects by itself, except after an answer that is no stream: Celerp
+      // was unavailable, or the session is gone, which a request of the page finds out.
+      if (es.readyState !== EventSource.CLOSED) return;
+      setTimeout(function() {
+        celerpFetch('/notifications?limit=1').catch(function() {}).then(initEventStream);
+      }, 3000);
     };
   })();
 
@@ -1547,7 +1583,7 @@ document.addEventListener('DOMContentLoaded', function() {
   if (langHidden) {
     langHidden.addEventListener('change', function() {
       document.cookie = 'celerp_lang=' + langHidden.value + ';path=/;max-age=' + (86400 * 365) + ';samesite=lax';
-      window.location.reload();
+      celerpReload();
     });
   }
 
@@ -1801,7 +1837,7 @@ document.addEventListener('DOMContentLoaded', function() {
           setTimeout(function() {
             load('GET', '/system/update').then(function(s) {
               var r = s.last_result;
-              if (!s.installing && r && r.to === target && r.at !== before) { window.location.reload(); return; }
+              if (!s.installing && r && r.to === target && r.at !== before) { celerpReload(); return; }
               poll();
             }).catch(poll);
           }, 3000);
@@ -3423,7 +3459,7 @@ RESTART_POLL_JS = """
   setTimeout(function () {
     var timer = setInterval(function () {
       fetch("/login", { cache: "no-store" }).then(function (r) {
-        if (r.ok) { clearInterval(timer); celerpGo("/"); }
+        if (r.ok) { clearInterval(timer); celerpKeepPage(""); celerpGo("/"); }
       }).catch(function () { /* still restarting */ });
     }, 1500);
   }, 4000);

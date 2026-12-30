@@ -126,7 +126,7 @@
   // The action a sign-in was started for, fired once after the signed-in panel settles.
   var RESUME_STEPS = {
     // Reload with a one-shot sessionStorage marker the reloaded page reads.
-    reloadWith: function (key) { sessionStorage.setItem(key, '1'); location.reload(); },
+    reloadWith: function (key) { sessionStorage.setItem(key, '1'); celerpReload(); },
     go: function (url) { celerpGo(url); },
     submit: function (id) { var f = byId(id); if (f) f.requestSubmit(); },
     // Close the account modal (its trigger element must stay in the DOM) and fire the
@@ -317,7 +317,7 @@
           Object.keys(keys).forEach(function (part) { localStorage.removeItem(keys[part]); });
         });
       } catch (e) { /* this browser keeps no storage */ }
-      location.reload();
+      celerpReload();
     });
   }
 

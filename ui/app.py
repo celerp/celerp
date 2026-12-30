@@ -589,7 +589,7 @@ async def ui_api_error_handler(request: Request, exc: _APIError):
     page, anything else the 500 page. A route never renders a record it could not read.
     The Connect session gate's 401 is no ended sign-in (signed_out): signing in again
     would land back on the same refusal."""
-    from ui.api_client import signed_out
+    from ui.api_client import recovery_running, signed_out
     if signed_out(exc):
         return _401_redirect(str(exc.detail or ""), request)
     if exc.status == 403:
@@ -597,6 +597,9 @@ async def ui_api_error_handler(request: Request, exc: _APIError):
         return not_permitted_redirect(request)
     if exc.status == 404:
         return await ui_404_handler(request, exc)
+    if recovery_running(exc):
+        # The page's event stream goes on to sign-in when the recovery ends.
+        return _unavailable(request, exc.detail, 503)
     raise exc
 
 
