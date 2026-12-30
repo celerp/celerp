@@ -2554,7 +2554,7 @@
   "documents.scan_checked_off_prefix": "Marcado",
   "documents.scan_error": "Essa leitura não funcionou. Escaneie novamente.",
   "documents.scan_reload_needed": "A leitura anterior foi salva, mas a lista não foi atualizada. Selecione Tentar novamente antes de escanear novamente.",
-  "documents.scan_list_stale": "A lista não foi atualizada. Selecione Tentar novamente antes de alterar uma linha.",
+  "documents.scan_list_stale": "As linhas exibidas podem estar desatualizadas. Selecione Tentar novamente antes de alterar uma linha.",
   "documents.scan_run_committed": "A leitura anterior já foi salva. Revise a lista atualizada antes de adicionar novamente.",
   "documents.scanning": "Lendo...",
   "documents.search_contacts": "Pesquisar contatos...",

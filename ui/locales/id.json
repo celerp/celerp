@@ -2554,7 +2554,7 @@
   "documents.scan_checked_off_prefix": "Ditandai",
   "documents.scan_error": "Pindaian itu gagal. Pindai lagi.",
   "documents.scan_reload_needed": "Pemindaian sebelumnya sudah disimpan, tetapi daftar tidak diperbarui. Pilih Coba lagi sebelum memindai lagi.",
-  "documents.scan_list_stale": "Daftar tidak diperbarui. Pilih Coba lagi sebelum mengubah baris.",
+  "documents.scan_list_stale": "Baris yang ditampilkan mungkin belum yang terbaru. Pilih Coba lagi sebelum mengubah baris.",
   "documents.scan_run_committed": "Pemindaian sebelumnya sudah disimpan. Tinjau daftar yang diperbarui sebelum menambahkan lagi.",
   "documents.scanning": "Sedang memindai...",
   "documents.search_contacts": "Cari kontak...",

@@ -2554,7 +2554,7 @@
   "documents.scan_checked_off_prefix": "Marcado",
   "documents.scan_error": "Ese escaneo no funcionó. Vuelva a escanear.",
   "documents.scan_reload_needed": "El escaneo anterior se guardó, pero la lista no se actualizó. Seleccione Reintentar antes de escanear de nuevo.",
-  "documents.scan_list_stale": "La lista no se actualizó. Seleccione Reintentar antes de cambiar una línea.",
+  "documents.scan_list_stale": "Las líneas mostradas pueden no estar al día. Seleccione Reintentar antes de cambiar una línea.",
   "documents.scan_run_committed": "El escaneo anterior ya se guardó. Revise la lista actualizada antes de volver a agregar.",
   "documents.scanning": "Escaneando...",
   "documents.search_contacts": "Buscar contactos...",

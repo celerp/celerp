@@ -2554,7 +2554,7 @@
   "documents.scan_checked_off_prefix": "تم وضع علامة",
   "documents.scan_error": "لم ينجح ذلك المسح. امسح مرة أخرى.",
   "documents.scan_reload_needed": "تم حفظ المسح السابق ولكن لم يتم تحديث القائمة. اختر إعادة المحاولة قبل المسح مرة أخرى.",
-  "documents.scan_list_stale": "لم يتم تحديث القائمة. اختر إعادة المحاولة قبل تغيير أي سطر.",
+  "documents.scan_list_stale": "قد لا تكون السطور المعروضة محدّثة. اختر إعادة المحاولة قبل تغيير أي سطر.",
   "documents.scan_run_committed": "تم حفظ المسح السابق بالفعل. راجع القائمة المحدثة قبل الإضافة مرة أخرى.",
   "documents.scanning": "جاري المسح الضوئي...",
   "documents.search_contacts": "البحث عن جهات الاتصال...",

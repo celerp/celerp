@@ -2554,7 +2554,7 @@
   "documents.scan_checked_off_prefix": "チェック済み",
   "documents.scan_error": "スキャンできませんでした。もう一度スキャンしてください。",
   "documents.scan_reload_needed": "前回のスキャンは保存されましたが、リストが更新されませんでした。もう一度スキャンする前に「再試行」を選んでください。",
-  "documents.scan_list_stale": "リストが更新されませんでした。行を変更する前に「再試行」を選んでください。",
+  "documents.scan_list_stale": "表示されている行は最新でない可能性があります。行を変更する前に「再試行」を選んでください。",
   "documents.scan_run_committed": "前回のスキャンはすでに保存されています。もう一度追加する前に、更新されたリストを確認してください。",
   "documents.scanning": "スキャン中...",
   "documents.search_contacts": "連絡先を検索中...",

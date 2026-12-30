@@ -2554,7 +2554,7 @@
   "documents.scan_checked_off_prefix": "Đã đánh dấu",
   "documents.scan_error": "Lần quét đó không thành công. Hãy quét lại.",
   "documents.scan_reload_needed": "Lần quét trước đã được lưu nhưng danh sách chưa được làm mới. Hãy chọn Thử lại trước khi quét lại.",
-  "documents.scan_list_stale": "Danh sách chưa được làm mới. Hãy chọn Thử lại trước khi thay đổi một dòng.",
+  "documents.scan_list_stale": "Các dòng đang hiển thị có thể chưa phải mới nhất. Hãy chọn Thử lại trước khi thay đổi một dòng.",
   "documents.scan_run_committed": "Lần quét trước đã được lưu. Hãy xem lại danh sách đã cập nhật trước khi thêm lần nữa.",
   "documents.scanning": "Đang quét...",
   "documents.search_contacts": "Tìm kiếm liên hệ...",

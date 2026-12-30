@@ -2784,7 +2784,7 @@
   "documents.scan_checked_off_prefix": "ምልክት ተደርጓል",
   "documents.scan_error": "ያ ቅኝት አልሰራም። እንደገና ይቃኙ።",
   "documents.scan_reload_needed": "ቀዳሚው ቅኝት ተቀምጧል፣ ነገር ግን ዝርዝሩ አልታደሰም። እንደገና ከመቃኘትዎ በፊት እንደገና ሞክር ይምረጡ።",
-  "documents.scan_list_stale": "ዝርዝሩ አልታደሰም። መስመር ከመቀየርዎ በፊት እንደገና ሞክር ይምረጡ።",
+  "documents.scan_list_stale": "የሚታዩት መስመሮች ወቅታዊ ላይሆኑ ይችላሉ። መስመር ከመቀየርዎ በፊት እንደገና ሞክር ይምረጡ።",
   "documents.scan_run_committed": "ቀዳሚው ቅኝት አስቀድሞ ተቀምጧል። እንደገና ከመጨመርዎ በፊት የተዘመነውን ዝርዝር ይገምግሙ።",
   "documents.scanning": "በመቃኘት ላይ...",
   "documents.search_contacts": "እውቂያዎችን ፈልግ...",
