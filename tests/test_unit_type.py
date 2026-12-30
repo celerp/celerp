@@ -207,7 +207,7 @@ class TestFieldSchemaOrdering:
         pieces = next(f for f in _BASE_FIELDS if f["key"] == "pieces")
         assert pieces["type"] == "number"
         assert pieces["editable"] is True
-        assert pieces["show_in_table"] is True
+        assert pieces["show_in_table"] is False  # offered in Columns
 
 
 # ── _inventory_cell_renderers derivation ─────────────────────────────────────
@@ -497,10 +497,10 @@ class TestPairedTablePurchase:
         from ui.routes.inventory import _PAIRED_TABLE
         assert _PAIRED_TABLE["purchase_unit"] == "purchase_conversion_factor"
 
-    def test_purchase_unit_show_in_table(self):
+    def test_purchase_unit_hidden_by_default(self):
         from celerp.services.field_schema import _BASE_FIELDS
         pu = next(f for f in _BASE_FIELDS if f["key"] == "purchase_unit")
-        assert pu["show_in_table"] is True
+        assert pu["show_in_table"] is False
 
     def test_purchase_conversion_factor_hidden(self):
         from celerp.services.field_schema import _BASE_FIELDS

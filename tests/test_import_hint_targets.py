@@ -111,6 +111,7 @@ _DE = json.loads((Path(__file__).parent.parent / "ui" / "locales" / "de.json").r
 _SEARCH_LABELS = [
     ("/inventory", "inventory.search_available", "Search available inventory"),
     ("/inventory?status=sold", "inventory.search_sold", "Search sold inventory"),
+    ("/inventory?status=disposed", "inventory.search_disposed", "Search disposed inventory"),
     ("/inventory?status=memo_out", "inventory.search_memo_out", "Search memo out inventory"),
     ("/inventory?status=nonsense", "inventory.search_any", "Search inventory"),
     ("/docs", "documents.search_all", "Search documents"),
@@ -126,8 +127,10 @@ _SEARCH_LABELS = [
 
 def _search_label(html: str) -> str:
     # The list pages on the list page kit (GEN-012) label the search box in their filters panel.
-    m = (re.search(r'<small class="search-scope-label">(.*?)</small>', html, re.S)
-         or re.search(r'<label for="search-input" class="filter-field-label">(.*?)</label>', html, re.S))
+    # A search box in the header carries its label inside it as its accessible name (GEN-075).
+    m = (re.search(r'<label for="search-input" class="filter-field-label">(.*?)</label>', html, re.S)
+         or re.search(r'<input[^>]*id="search-input"[^>]*aria-label="([^"]*)"', html, re.S)
+         or re.search(r'<input[^>]*aria-label="([^"]*)"[^>]*id="search-input"', html, re.S))
     assert m, "the page has a search label"
     return m.group(1).strip()
 

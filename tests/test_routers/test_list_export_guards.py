@@ -346,7 +346,7 @@ async def test_doc_summary_totals_are_in_the_company_currency(client, session):
     await _seed_docs(session, company_id, {
         f"doc:{uuid.uuid4()}": {"currency": base, "total": 100.0, "amount_outstanding": 100.0},
         f"doc:{uuid.uuid4()}": {"currency": foreign, "conversion_rate": 2, "total": 10.0, "amount_outstanding": 10.0},
-        f"doc:{uuid.uuid4()}": {"currency": foreign, "total": 1000.0, "amount_outstanding": 1000.0},
+        f"doc:{uuid.uuid4()}": {"status": "sent", "currency": foreign, "total": 1000.0, "amount_outstanding": 1000.0},
         f"doc:{uuid.uuid4()}": {"currency": base, "total": None, "total_amount": 7.0,
                                 "outstanding_balance": 7.0},
     })
@@ -358,6 +358,7 @@ async def test_doc_summary_totals_are_in_the_company_currency(client, session):
     assert body["ar_outstanding"] == "127.00"
     assert body["unvalued_count"] == 1
     assert body["invoice_unvalued_count"] == 1
+    assert body["awaiting_unvalued_count"] == 1
     assert body["invoice_count"] == 4
 
 
@@ -390,7 +391,8 @@ def test_summary_line_says_how_many_documents_are_left_out_of_the_totals():
     # documents of the card set they leave out, even where the summary only counts.
     cards = {"unvalued_count": 4}
     assert _doc_cards_unvalued(cards, "quotation") == 4 and _doc_cards_unvalued(cards, "invoice") == 4
-    assert _doc_cards_unvalued(cards, "memo") == 0 and _doc_cards_unvalued(cards, "receipt") == 4
+    # Memo cards total by status too (GEN-070), so they count what they leave out.
+    assert _doc_cards_unvalued(cards, "memo") == 4 and _doc_cards_unvalued(cards, "receipt") == 4
     assert "4 not in the totals" in to_xml(_doc_summary_line({"type": "quotation"}, {"unvalued_count": 3}, cards, lang="en"))
 
 

@@ -17,8 +17,8 @@ from starlette.responses import RedirectResponse, Response
 import ui.api_client as api
 from ui.api_client import APIError
 from ui.components.encode import safe_url
-from ui.components.list_page import filter_field, filter_panel, list_page_header, select_field
-from ui.components.shell import base_shell, no_access_banner, page_title
+from ui.components.list_page import filter_field, filter_panel, select_field
+from ui.components.shell import base_shell, no_access_banner, page_header, page_title
 from ui.components.table import (
     EMPTY, breadcrumbs, display_cell, display_enum, editable_cell, empty_state_cta, format_value,
     searchable_select,
@@ -344,7 +344,7 @@ def setup_routes(app):
         except APIError as e:
             content = _error(e)
         crumbs = breadcrumbs([(t("page.settings"), "/settings"), (t("page.tax_compliance"), None)])
-        return await base_shell(crumbs, list_page_header(t("page.tax_compliance"), summary=t("compliance.settings_summary")),
+        return await base_shell(crumbs, page_header(t("page.tax_compliance"), summary=t("compliance.settings_summary")),
                                 content, title=page_title("page.tax_compliance"), nav_active="settings",
                                 request=request)
 
@@ -454,7 +454,7 @@ def setup_routes(app):
             content = _error(e)
         crumbs = breadcrumbs([(t("page.settings"), "/settings"), (t("page.tax_compliance"), SETTINGS_PATH),
                               (t("page.tax_compliance_credentials"), None)])
-        return await base_shell(crumbs, list_page_header(t("page.tax_compliance_credentials"),
+        return await base_shell(crumbs, page_header(t("page.tax_compliance_credentials"),
                                                          summary=t("compliance.credentials_summary")),
                                 content, title=page_title("page.tax_compliance_credentials"),
                                 nav_active="settings", request=request)
@@ -496,7 +496,7 @@ def setup_routes(app):
             content = _error(e)
         crumbs = breadcrumbs([(t("page.settings"), "/settings"), (t("page.tax_compliance"), SETTINGS_PATH),
                               (t("page.tax_compliance_approval"), None)])
-        return await base_shell(crumbs, list_page_header(t("page.tax_compliance_approval"),
+        return await base_shell(crumbs, page_header(t("page.tax_compliance_approval"),
                                                          summary=t("compliance.approval_summary")),
                                 content, title=page_title("page.tax_compliance_approval"),
                                 nav_active="settings", request=request)
@@ -532,7 +532,7 @@ def setup_routes(app):
             content = _error(e)
         crumbs = breadcrumbs([(t("page.settings"), "/settings"), (t("page.tax_compliance"), SETTINGS_PATH),
                               (t("page.tax_compliance_operations"), None)])
-        return await base_shell(crumbs, list_page_header(t("page.tax_compliance_operations"),
+        return await base_shell(crumbs, page_header(t("page.tax_compliance_operations"),
                                                          summary=t("compliance.operations_summary")),
                                 content, title=page_title("page.tax_compliance_operations"),
                                 nav_active="settings", request=request)

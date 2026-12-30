@@ -17,6 +17,7 @@ import pytest
 from playwright.sync_api import expect
 
 from .inline_edit import set_cell
+from .inline_edit import open_item_menu
 
 pytestmark = pytest.mark.browser
 
@@ -320,10 +321,10 @@ def test_piece_sync_03_no_pieces_column_without_weight(page, ui_server, api):
 # ---------------------------------------------------------------------------
 
 def _open_item_detail_split(page, ui_server, item_id: str) -> None:
-    """Open an item's detail page and wait for the shared split table card (the Actions card
-    opens expanded)."""
+    """Open an item's detail page and the shared split table in its header's Split menu."""
     page.goto(f"{ui_server}/inventory/{item_id}", wait_until="domcontentloaded")
     _assert_no_crash(page, "item detail page")
+    open_item_menu(page, "Split")
     page.wait_for_selector(".action-card .split-preview-table", timeout=5000)
 
 
@@ -748,15 +749,32 @@ def test_toggle_allow_splitting_shows_card_no_reload(page, ui_server, api):
 
     page.goto(f"{ui_server}/inventory/{item['id']}", wait_until="domcontentloaded")
     _assert_no_crash(page, "item detail page (splitting disabled)")
-    page.wait_for_selector(".action-card--disabled", timeout=5000)
+    page.wait_for_selector("#item-advanced-panel", timeout=5000)
     assert page.locator(".action-card .split-preview-table").count() == 0, (
-        "the disabled item must not show the split table before the toggle"
+        "an item with splitting off must not offer Split before the toggle"
     )
 
     url_before = page.url
     set_cell(page, "allow_splitting", "true", scope=".doc-section", kind="select")
 
+    open_item_menu(page, "Split")
     page.wait_for_selector(".action-card .split-preview-table", timeout=5000)
     assert page.url == url_before, "the card must refresh in place with no navigation"
 
     _save_screenshot(page, "toggle-allow-splitting-no-reload")
+
+
+def test_bulk_menu_hides_split_for_an_item_with_splitting_off(page, ui_server, api):
+    ids = []
+    for sku, allow in (("BULK-SPLIT-ON", True), ("BULK-SPLIT-OFF", False)):
+        r = api.post("/items", json={"status": "available", "sku": sku, "name": sku,
+                                     "sell_by": "gram", "quantity": 10.0, "allow_splitting": allow})
+        assert r.status_code in {200, 201}, r.text
+        ids.append(r.json()["id"])
+    page.goto(f"{ui_server}/inventory?q=BULK-SPLIT", wait_until="domcontentloaded")
+    split = page.locator('#bulk-action-select option[value="split"]')
+    page.check(f'.row-select[value="{ids[0]}"]')
+    assert split.get_attribute("hidden") is None
+    page.uncheck(f'.row-select[value="{ids[0]}"]')
+    page.check(f'.row-select[value="{ids[1]}"]')
+    assert split.get_attribute("hidden") is not None

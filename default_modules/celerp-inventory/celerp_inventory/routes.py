@@ -75,8 +75,8 @@ from celerp.services.journal_accounts import require_income_account
 from celerp.services.company_lock import lock_company, lock_projections
 from celerp.services.item_erasure import depended_on, erase_items, holding_files, referrers, release_from_imports
 from celerp.services.lot_origin import (
-    DELETED, RECORDED, RETIRED, book_resulting_value, booked_value, ever_became_stock, in_stock, is_authoring_event, is_draft, is_stock_type,
-    recorded_value, refuse_draft,
+    DELETED, RECORDED, RETIRED, already_expired, book_resulting_value, booked_value, ever_became_stock, expire_refusal, held_refusal,
+    in_stock, is_authoring_event, is_draft, is_stock_type, make_available_refusal, recorded_value, refuse_draft,
 )
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
 from celerp.services.auth import AuthContext, get_auth_context, get_current_company_id, get_current_user, get_current_role, ROLE_LEVELS
@@ -619,10 +619,6 @@ async def assert_status_change_allowed(
         )
 
 
-# Statuses only a document sets and only that document releases.
-_DOCUMENT_HELD_STATUSES = frozenset({"reserved", "memo_out"})
-
-
 async def _orphaned_hold(session: AsyncSession, company_id, state: dict) -> bool:
     """True for a reservation nothing can release any more: the record holding it is gone
     or void, or the line it was held for is no longer on that record. Only such a hold
@@ -643,17 +639,10 @@ async def _orphaned_hold(session: AsyncSession, company_id, state: dict) -> bool
 
 
 def _reject_document_held(state: dict, status: str) -> None:
-    """Goods a document holds (reserved or out on memo, or any status a document
-    stamped) are settled by that document: released, returned, converted or closed
-    there. A status edit, Archive or Expire would take them from it behind its back,
-    so they wait until the document lets go."""
-    if not state.get("status_doc_id") and str(state.get("status") or "").lower() not in _DOCUMENT_HELD_STATUSES:
-        return
-    holder = state.get("status_doc_number") or state.get("status_doc_id") or "that holds it"
-    raise HTTPException(status_code=409, detail=refusal(
-        "inventory.err_held_by_document",
-        f"This item is held by document {holder}; resolve the document first (release or return the goods, "
-        f"or convert the document), then its status can change to {status}.", doc=holder, lot_status=status))
+    """Goods a document holds wait until the document lets go (held_refusal): a status edit,
+    Archive or Expire would take them from it behind its back."""
+    if detail := held_refusal(state, status):
+        raise HTTPException(status_code=409, detail=detail)
 
 
 async def reject_draft_status_change_via_generic_path(
@@ -682,37 +671,19 @@ async def reject_draft_status_change_via_generic_path(
 
 async def assert_make_available_allowed(session: AsyncSession, company_id, entity_id: str) -> None:
     """Already-available is a harmless no-op (mirrors the revert guard's own
-    already-draft no-op), so a mixed bulk selection doesn't hard-fail."""
-    current = _status_of(await lock_item(session, company_id, entity_id))
-    if current in ("draft", "available"):
-        return
-    if current == DELETED:
-        raise HTTPException(status_code=409, detail=RESTORE_ONLY)
-    raise HTTPException(
-        status_code=409,
-        detail=t("inventory.err_make_available_not_draft", status=item_status_label(current)),
-    )
+    already-draft no-op), so a mixed bulk selection doesn't hard-fail; every other lot
+    is refused as make_available_refusal says."""
+    row = await lock_item(session, company_id, entity_id)
+    if detail := make_available_refusal({"status": _status_of(row)}):
+        raise HTTPException(status_code=409, detail=detail)
 
 
 async def assert_expirable(session: AsyncSession, company_id, entity_id: str) -> None:
     """Expire retires stock the company still owns, so the lot must hold stock on the
-    books when its row lock is taken."""
-    await assert_not_draft(session, company_id, entity_id)
+    books when its row lock is taken (expire_refusal)."""
     row = await lock_item(session, company_id, entity_id)
-    state = (row.state if row else {}) or {}
-    _reject_document_held(state, "expired")
-    if row is not None and not in_stock(state):
-        raise HTTPException(
-            status_code=409,
-            detail=t("inventory.err_expire_not_on_hand", status=state.get("status") or "unknown"),
-        )
-
-
-async def assert_not_draft(session: AsyncSession, company_id, entity_id: str) -> None:
-    """A draft isn't stock yet, so stock-circulation operations (reserve, expire, ...)
-    make no sense on it until it is committed via Make Available."""
-    row = await lock_item(session, company_id, entity_id)
-    refuse_draft((row.state if row else None) or {}, entity_id)
+    if row is not None and (detail := expire_refusal(row.state or {}, entity_id)):
+        raise HTTPException(status_code=409, detail=detail)
 
 
 # ── Search grammar ─────────────────────────────────────────────────────────────
@@ -1124,6 +1095,11 @@ class ItemListFilters:
     filter: str | None = None
     on_memo_to: str | None = None
     consigned_from: str | None = None
+    # Inclusive ranges: quantity, and the price on the company's base price list.
+    min_qty: float | None = None
+    max_qty: float | None = None
+    min_price: float | None = None
+    max_price: float | None = None
     sort: str | None = None
     dir: str = "desc"
 
@@ -1234,6 +1210,13 @@ def _in_categories(result: list[dict], category: str | None) -> list[dict]:
     every row when it is empty."""
     cats = {c.strip() for c in (category or "").split(",") if c.strip()}
     return [r for r in result if str(r.get("category") or "") in cats] if cats else result
+
+
+def _within(value: float | None, low: float | None, high: float | None) -> bool:
+    """True when ``value`` exists and lies in the inclusive range (either end may be open)."""
+    if value is None:
+        return False
+    return (low is None or value >= low) and (high is None or value <= high)
 
 
 async def query_items(
@@ -1387,6 +1370,14 @@ async def query_items(
     if f.location_id:
         locs = {loc.strip() for loc in f.location_id.split(",") if loc.strip()}
         result = [r for r in result if str(r.get("location_id") or "") in locs]
+    # Ranges read the visibility-stripped dicts too: a role denied the quantity or price sees the
+    # key absent, so it never matches and the range cannot disclose it. An item with no value
+    # (an unpriced one) is outside any range.
+    if f.min_qty is not None or f.max_qty is not None:
+        result = [r for r in result if _within(to_float(r.get("quantity"), tolerant=True), f.min_qty, f.max_qty)]
+    if f.min_price is not None or f.max_price is not None:
+        base_list = (await get_price_config(session, company_id))[1]
+        result = [r for r in result if _within(stored_price(r, base_list), f.min_price, f.max_price)]
 
     # Distinct attribute values for the column-filter funnels, over the status/category/type/location
     # scope and BEFORE attribute filters are applied (so every available value stays selectable).
@@ -1581,7 +1572,7 @@ async def get_valuation(
     (query_items): total_scoped_count and count_by_status over those rows, and
     category_counts (the category tab bar) over the same rows before ?category=.
     The value totals and active_item_count cover the owned, stocked, non-draft rows
-    among them.
+    among them; cost_by_status splits the cost total by status, for a role that sees costs.
     """
     # Counts come from the list's own query builder, so the tabs and cards always
     # describe the rows the list shows for the same filters. The category tabs leave
@@ -1611,6 +1602,8 @@ async def get_valuation(
     _price_config = await get_price_config(session, company_id)
     _price_lists: list[dict] = _price_config[0]
     price_totals: dict[str, Decimal] = {pl.get("name", ""): Decimal(0) for pl in _price_lists}
+    # The stock value at cost of each status, as cost_total values the whole set (the status cards).
+    cost_by_status: dict[str, Decimal] = {}
     active_item_count = 0
     for row in rows:
         if row.entity_id not in shown_ids:
@@ -1634,6 +1627,9 @@ async def get_valuation(
             value = _list_value(flat, pl.get("name", ""), currency)
             if value is not None:
                 price_totals[pl.get("name", "")] = money_total((price_totals[pl.get("name", "")], value))
+                if pl.get("name", "") == "Cost":
+                    row_status = str(state.get("status") or "").lower()
+                    cost_by_status[row_status] = money_total((cost_by_status.get(row_status, Decimal(0)), value))
 
     _cost_pl_names = {pl.get("name", "") for pl in _price_lists if is_cost_list_name(pl.get("name", ""))}
     show_cost = role_has_permission(settings, role, "view_inventory_costs")
@@ -1658,6 +1654,7 @@ async def get_valuation(
     }
     if show_cost:
         result["cost_total"] = money_text(price_totals.get("Cost", Decimal(0)), currency)
+        result["cost_by_status"] = {k: money_text(v, currency) for k, v in cost_by_status.items()}
     return result
 
 
@@ -1926,6 +1923,7 @@ class InventoryImportRowsPreview(BaseModel):
     cost_changes: list[dict]
     decisions: dict
     preview_hash: str
+    category_warnings: list[dict] = []  # INV-014: never blockers; see _category_warnings
 
 
 async def _rows_plan(session, company_id, role: str, settings: dict, body) -> ImportPlan:
@@ -1958,7 +1956,7 @@ async def import_rows_preview(
         errors=plan.errors,
         locations_to_create=plan.locations_to_create,
         counts=plan.counts, summary_rows=plan.summary_rows, duplicate_groups=plan.duplicate_groups,
-        cost_changes=plan.cost_changes, decisions=plan.decisions,
+        cost_changes=plan.cost_changes, decisions=plan.decisions, category_warnings=plan.category_warnings,
         preview_hash=_rows_preview_hash(body.rows, body.upsert, plan),
     )
 
@@ -3172,10 +3170,12 @@ class BulkExpireBody(BaseModel):
 async def bulk_expire(payload: BulkExpireBody, company_id=Depends(get_current_company_id), _: None = require_permission("adjust_inventory"), user=Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> dict:
     if not payload.entity_ids:
         raise HTTPException(status_code=422, detail=t("inventory.err_none_selected"))
-    await _lock_selected_items(session, company_id, payload.entity_ids)
+    rows = await _lock_selected_items(session, company_id, payload.entity_ids)
     for eid in payload.entity_ids:
         await assert_expirable(session, company_id, eid)
-    for eid in payload.entity_ids:
+    # A lot already expired is skipped, as Make Available skips one already available.
+    todo = [eid for eid in dict.fromkeys(payload.entity_ids) if not already_expired(rows[eid].state)]
+    for eid in todo:
         await emit_event(
             session,
             company_id=company_id,
@@ -3190,7 +3190,7 @@ async def bulk_expire(payload: BulkExpireBody, company_id=Depends(get_current_co
             metadata_={},
         )
     await session.commit()
-    return {"expired": len(payload.entity_ids)}
+    return {"expired": len(todo)}
 
 
 
@@ -3223,6 +3223,8 @@ async def split_preview(
     parent = await session.get(Projection, {"company_id": company_id, "entity_id": entity_id})
     if parent is None or not is_item_available(parent.state):
         raise HTTPException(status_code=404, detail=t("inventory.err_split_not_in_stock"))
+    if not splitting_allowed(parent.state):
+        raise HTTPException(status_code=422, detail=t("inventory.err_allow_splitting_set_no_item_change"))
 
     parent_qty = float(parent.state.get("quantity") or 0)
     if parent_qty <= 0:
@@ -5196,6 +5198,8 @@ async def unreserve_item(entity_id: str, payload: ReserveBody, company_id=Depend
 @router.post("/{entity_id}/expire", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/inventory"}, summary="Mark an inventory item as expired.")
 async def expire_item(entity_id: str, company_id=Depends(get_current_company_id), _: None = require_permission("adjust_inventory"), user=Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> dict:
     await assert_expirable(session, company_id, entity_id)
+    if (row := await lock_item(session, company_id, entity_id)) is not None and already_expired(row.state):
+        return {"event_id": None}  # nothing to do: Expire is idempotent
     entry = await emit_event(
         session,
         company_id=company_id,

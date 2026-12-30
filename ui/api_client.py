@@ -1209,6 +1209,23 @@ async def get_commercial_state(token: str, timeout: float = 3.0) -> dict:
         return _raise(await c.get("/companies/commercial-state")).json()
 
 
+async def get_company_logo(token: str) -> tuple[bytes, str, str]:
+    """The company's own logo, its media type and its file name."""
+    async with _api_client(token) as c:
+        r = _raise(await c.get("/companies/me/logo"))
+        return r.content, r.headers["content-type"], r.headers["etag"].strip('"')
+
+
+async def set_company_logo(token: str, content: bytes, filename: str, content_type: str) -> dict:
+    async with _bulk_api_client(token) as c:
+        return _raise(await c.post("/companies/me/logo", files={"file": (filename, content, content_type)})).json()
+
+
+async def remove_company_logo(token: str) -> None:
+    async with _api_client(token) as c:
+        _raise(await c.delete("/companies/me/logo"))
+
+
 async def patch_company(token: str, data: dict) -> dict:
     """Patch company. Only the changed settings keys are sent (the API merges them),
     so keys owned by dedicated endpoints are never echoed back through this door; the
@@ -2405,6 +2422,13 @@ async def get_extended_journal(token: str, params: dict | None = None) -> dict:
         return _raise(await c.get("/accounting/extended-journal", params=params or {})).json()
 
 
+async def get_related_records(token: str, entity_id: str) -> dict:
+    """{"created_from": [...], "created_to": [...]} for a document or list."""
+    base = "/lists" if entity_id.startswith("list:") else "/docs"
+    async with _api_client(token) as c:
+        return _raise(await c.get(f"{base}/{entity_id}/related")).json()
+
+
 async def get_doc_gl_impact(token: str, doc_id: str) -> dict:
     async with _api_client(token) as c:
         return _raise(await c.get(f"/accounting/journal/by-doc/{doc_id}")).json()
@@ -3197,7 +3221,9 @@ async def set_audit_count(token: str, entity_id: str, item_id: str, counted_qty:
 # ── Inventory write-offs (a list_type=writeoff on the unified /lists lifecycle) ──
 async def create_writeoff(token: str, entity_ids: list[str]) -> dict:
     async with _api_client(token) as c:
-        return _raise(await c.post("/lists/writeoff", json={"entity_ids": entity_ids})).json()
+        # The page writes off what it shows: each line starts with its item's on-hand to write off.
+        return _raise(await c.post("/lists/writeoff", json={"entity_ids": entity_ids,
+                                                            "quantities_from_selection": True})).json()
 
 
 async def set_writeoff_line(token: str, entity_id: str, *, line_id: str | None = None, item_id: str | None = None, qty_out: float | None = None, account: str | None = None, comment: str | None = None) -> dict:

@@ -14,6 +14,7 @@ PLUGIN_MANIFEST = {
     "slots": {
         "nav": [
             {"group": "Finance", "key": "accounting", "href": "/accounting", "help": "accounting.journal-entries", "label": "Accounting", "label_key": "nav.accounting", "order": 50, "settings_href": "/settings/accounting", "settings_help": "accounting.settings", "permission": "manage_accounting"},
+            {"group": "Finance", "key": "chart_of_accounts", "href": "/settings/accounting?tab=chart", "help": "accounting.settings", "label": "Chart of Accounts", "label_key": "settings_accounting.chart_of_accounts", "order": 50.5, "permission": "manage_module_settings"},
             # The financial reports live under /reports but ship with this module,
             # so they stay reachable when the reports module is not installed.
             {"group": "Finance", "key": "reports", "href": "/reports", "help": "accounting.financial-reports", "label": "Reports", "label_key": "nav.reports", "order": 51, "permission": "view_financial_reports"},

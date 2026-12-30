@@ -189,3 +189,16 @@ def test_tap_toggles_the_tip_and_a_tap_elsewhere_closes_it(touch_page, ui_server
     _bubble_box(page)
     page.locator("h1, .page-title").first.tap()
     page.locator(_BUBBLE).wait_for(state="hidden", timeout=3000)
+
+
+def test_item_field_help_opens_on_hover(page, ui_server, api):
+    """INV-011: the ? beside an item field uses the shared tip, on hover."""
+    item = api.post("/items", json={"sku": "TIP-ITEM", "name": "Tip item", "quantity": 1, "sell_by": "piece"}).json()["id"]
+    page.set_viewport_size({"width": 1280, "height": 800})
+    _open_settled(page, f"{ui_server}/inventory/{item}?tab=details")
+    tips = page.locator(".detail-label .info-tip")
+    assert tips.count() > 0
+    tips.first.hover()
+    box = _bubble_box(page)
+    assert _inside_viewport(page, box), box
+    assert page.locator(".field-tooltip").count() == 0

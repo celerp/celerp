@@ -39,7 +39,8 @@ from ui.components.icons import import_icon
 from ui.components.preview_confirm import FORM_ATTRS, PREVIEW_ATTRS, binding_input, confirmed_binding, BINDING
 from ui.components.operation_key import FIELD, operation_key_vals, operation_key_input, required_operation_key, submitted_operation_key
 from ui.api_client import APIError, error_message
-from ui.components.list_page import filter_field, filter_panel, list_page_header
+from ui.components.list_page import (filter_field, filter_panel, list_footer, list_footer_totals,
+                                     list_page_header)
 from ui.components.shell import base_shell, module_active, page_header, refusal_fix, toast_header
 from ui.components.table import (EMPTY, breadcrumbs, display_enum, select_all_th, empty_state_cta, fmt_money, pagination, per_page_value,
                                  NUM, search_bar, searchable_select, search_results, status_cards)
@@ -336,12 +337,13 @@ def _sub_status_cards(items: list[dict], state: dict) -> FT:
     return Div(status_cards(cards, base, active_status or None, currency=None, show_all_card=False), id="sub-status-cards")
 
 
-def _data_table(*parts, compact: bool = False) -> FT:
+def _data_table(*parts, compact: bool = False, sticky: bool = False) -> FT:
     """A data table in the scroll box every data table has, so a wide row scrolls inside it
     instead of pushing the page wider than the screen. ``compact`` tightens the cell padding
-    for a matrix with a column per month."""
+    for a matrix with a column per month; ``sticky`` keeps a list's column header at the top
+    of its rows (GEN-069)."""
     cls = "data-table data-table--compact" if compact else "data-table"
-    return Div(Table(*parts, cls=cls), cls="table-scroll-wrap")
+    return Div(Table(*parts, cls=cls + (" sticky-head" if sticky else "")), cls="table-scroll-wrap")
 
 
 def _doc_links(docs) -> list:
@@ -370,7 +372,9 @@ def _sub_table(subs: list[dict], state: dict, any_exist: bool) -> FT:
         return Div(P(t("subscriptions.none_in_view"), cls="text-muted"), id="sub-table")
     if not subs:
         text = _LIST_TEXT[state["kind"]]
-        return Div(empty_state_cta(t(text["empty"]), t(text["new"]), text.get("form") or _new_url(state),
+        # The all-kinds page names the direction it is on (sales or purchasing).
+        empty = text["empty"] or f"subscriptions.empty_{state['direction']}"
+        return Div(empty_state_cta(t(empty), t(text["new"]), text.get("form") or _new_url(state),
                                    hx_post=not text.get("form")), id="sub-table")
 
     def _row(s: dict) -> FT:
@@ -392,8 +396,9 @@ def _sub_table(subs: list[dict], state: dict, any_exist: bool) -> FT:
 
     return Div(
         _data_table(
-            Thead(Tr(Th(t("th.name")), Th(t("th.contact")), Th(t("th.frequency")), Th(t("th.next_due")), Th(t("th.status"), style="text-align:center"))),
+            Thead(Tr(Th(t("th.name")), Th(t("th.contact")), Th(t("th.frequency")), Th(t("th.next_due")), Th(t("th.status"), cls="cell--center"))),
             Tbody(*[_row(s) for s in subs]),
+            sticky=True,
         ),
         id="sub-table",
     )
@@ -1330,7 +1335,7 @@ async def _all_agreements(token: str, direction: str | None = None, *, review: b
 # Subscribers makes its agreements through its New subscriber form (_subscriber_form), so its New
 # button and empty state lead there.
 _LIST_PATHS = {"": "/subscriptions", "retainer": "/retainers", "subscription": "/subscribers"}
-_LIST_TEXT = {"": {"new": "page.new_subscription", "empty": "label.no_subscription_templates_found"},
+_LIST_TEXT = {"": {"new": "page.new_subscription", "empty": None},
               "retainer": {"new": "page.new_retainer", "empty": "subscriptions.retainers_empty", "title": "nav.retainers"},
               "subscription": {"new": "page.new_subscriber", "empty": "subscriptions.subscribers_empty",
                                "title": "nav.subscribers", "form": "#new-subscriber"}}
@@ -1451,6 +1456,18 @@ def _plans_table(plans: list[dict], counts: dict[str, int], price_list: str, cur
     return _data_table(Thead(Tr(Th(t("subscriptions.plan")), Th(price_list, cls="cell--number"),
                                 Th(t("nav.subscribers"), cls="cell--number"))),
                        Tbody(*[_row(p) for p in plans]))
+
+
+def _list_title(state: dict) -> str:
+    """A list view's title: its kind's own, or the side's Subscriptions."""
+    side = "sales" if state["direction"] == "sales" else "purchasing"
+    return t(_LIST_TEXT[state["kind"]].get("title") or f"nav.subscriptions_{side}")
+
+
+def _list_count(state: dict, total: int, *, oob: bool = False) -> FT:
+    """The list footer's count of every agreement the view matches; a live search sends it again."""
+    return list_footer_totals(Span(t("label.list_count", label=_list_title(state), count=total), cls="doc-summary-item"),
+                              id="sub-count", oob=oob)
 
 
 def _listed(items: list[dict], state: dict) -> list[dict]:
@@ -1761,7 +1778,7 @@ def setup_routes(app) -> None:
         side = "sales" if direction == "sales" else "purchasing"
         nav_key = f"subscriptions_{side}" if not kind else path.lstrip("/")
         text = _LIST_TEXT[kind]
-        title = t(text.get("title") or f"nav.subscriptions_{side}")
+        title = _list_title(state)
         company = getattr(request.state, "auth_company", None)
         if company is None:
             try:
@@ -1822,8 +1839,10 @@ def setup_routes(app) -> None:
             _PANEL_ESC_JS,
             _subscriber_form(await _plans(token), state) if text.get("form") else "",
             cards,
-            table,
-            pagination(page, total, per_page, path, extra),
+            # The rows fill a tall window under a pinned footer (GEN-069): the count of every
+            # match over the rows per page, the range and the pager.
+            Div(table, list_footer(_list_count(state, total), pagination(page, total, per_page, path, extra),
+                                   totals_id="sub-count"), data_list_fill="1"),
             cls="page-content list-page",
         )
         return await base_shell(content, title=title, request=request, nav_active=nav_key)
@@ -1925,9 +1944,10 @@ def setup_routes(app) -> None:
         except APIError as exc:
             api.raise_if_signed_out(exc)
             return Div(error_message(exc), id="sub-table", cls="flash flash--warning")
-        _, table, _ = _list_views(items, state)
+        _, table, total = _list_views(items, state)
         params = {k: v for k, v in request.query_params.items() if k != "kind"}
-        return search_results(table, _LIST_PATHS[state["kind"]] + "?" + urlencode(params))
+        return search_results(table, _LIST_PATHS[state["kind"]] + "?" + urlencode(params),
+                              _list_count(state, total, oob=True))
 
     # --- Create blank draft → redirect to detail ---
 

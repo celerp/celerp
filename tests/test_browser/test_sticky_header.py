@@ -34,7 +34,9 @@ def sticky_inventory(api):
 
 # ── helpers (viewport-relative geometry; controller-agnostic scroll) ───────────────────────
 def _goto(page, ui_server):
-    page.set_viewport_size({"width": 1440, "height": 900})
+    # A window under 760 high keeps the page scroll and this pinned header; a taller one scrolls
+    # only the rows in their own box (GEN-069), which test_list_fill covers.
+    page.set_viewport_size({"width": 1440, "height": 740})
     page.goto(f"{ui_server}/inventory", wait_until="domcontentloaded")
     page.wait_for_selector("#data-table thead th[data-key]", timeout=10000)
 
@@ -56,10 +58,15 @@ def _pinned(page) -> bool:
     return page.evaluate(_PINNED_JS)
 
 
+# The top bar stays at the top of the window, so a frozen header sits just under it: its top is
+# read from the bottom of the bar (the bar is 0 high where a page has none).
+_BAR_BOTTOM_JS = "(document.querySelector('.topbar') ? document.querySelector('.topbar').getBoundingClientRect().bottom : 0)"
+
+
 def _thead_top(page):
     return page.evaluate(
         "() => { var th=document.querySelector('#data-table thead');"
-        " return th ? th.getBoundingClientRect().top : null; }"
+        f" return th ? th.getBoundingClientRect().top - {_BAR_BOTTOM_JS} : null; }}"
     )
 
 
@@ -74,7 +81,7 @@ def _phantom_h(page):
 def _phantom_top(page):
     return page.evaluate(
         "() => { var p=document.querySelector('#data-table-wrap > .table-top-scroll');"
-        " return p ? p.getBoundingClientRect().top : null; }"
+        f" return p ? p.getBoundingClientRect().top - {_BAR_BOTTOM_JS} : null; }}"
     )
 
 
@@ -332,12 +339,12 @@ def test_sideways_scroll_offset_reaches_only_the_box_and_its_shades(page, ui_ser
     page.evaluate(_SCROLL_SIDEWAYS_JS, 20)
     got = page.evaluate("""() => {
       var w = document.querySelector('#data-table-wrap .table-scroll-wrap');
-      var td = w.querySelector('tbody td');
+      var td = w.querySelector('tbody td'), shade = getComputedStyle(w, '::before');
       return {left: w.scrollLeft, box: getComputedStyle(w).getPropertyValue('--scroll-x').trim(),
-              shade: getComputedStyle(w, '::before').left,
+              shade: parseFloat(shade.left) + new DOMMatrix(shade.transform).m41,
               cell: getComputedStyle(td).getPropertyValue('--scroll-x').trim()}; }""")
     assert got["left"] > 0 and got["box"] == f"{got['left']}px", got
-    assert got["shade"] == f"{got['left']}px", f"left shade left the visible edge: {got}"
+    assert got["shade"] == got["left"], f"left shade left the visible edge: {got}"
     assert got["cell"] in ("", "0px"), f"a cell takes the box's scroll offset, so every scroll restyles the table: {got}"
 
 
@@ -676,3 +683,39 @@ def test_pinned_columns_align_with_hidden_column_after_sideways_scroll(page, ui_
             f"column '{key}' drifted from its header while pinned with '{hidden}' hidden: "
             f"header left {lefts[0]:.1f}px, body left {lefts[1]:.1f}px"
         )
+
+
+
+# ── the import "fix errors" table: its own sticky header, frozen under the top bar too ──────
+def _bad_rows_csv(n: int) -> bytes:
+    """A contact list where every credit limit is not a number, so the import stops on the
+    fix-errors table with one row per contact."""
+    lines = ["Name,Credit Limit"] + [f"Fix header contact {i},lots" for i in range(n)]
+    return ("\n".join(lines) + "\n").encode()
+
+
+@pytest.mark.parametrize("width", [1440, 1024])
+def test_import_fix_table_header_freezes_under_the_top_bar(page, ui_server, width):
+    """GEN-043: scrolled past its top, the fix-errors table's header sits just under the anchored
+    top bar, wholly visible, never slid under it. Up to 900px wide a table scrolls sideways in its
+    own box (app.css), so its header stays with the table there; that is not this check."""
+    page.set_viewport_size({"width": width, "height": 700})
+    page.goto(f"{ui_server}/crm/import/contacts", wait_until="load")
+    page.locator("input[type='file']").first.set_input_files(
+        {"name": "fix-header.csv", "mimeType": "text/csv", "buffer": _bad_rows_csv(60)})
+    page.locator("form[action='/crm/import/contacts/preview'] button[type='submit']").first.click()
+    page.wait_for_selector(".column-mapping-table")
+    with page.expect_navigation():
+        page.locator("form[action='/crm/import/contacts/mapped'] button.btn--primary").click()
+    th = page.locator(".csv-fix-panel .csv-fix-table thead th").first
+    th.wait_for()
+    assert not th.evaluate("e => !!e.closest('.table-scroll-wrap')"), "this table now scrolls in its own box"
+    page.evaluate("(y) => window.scrollTo(0, y)", th.evaluate("e => e.closest('table').getBoundingClientRect().top + scrollY + 400"))
+    page.wait_for_timeout(200)
+    geo = th.evaluate("""(e) => {
+      const bar = document.querySelector('.topbar').getBoundingClientRect(), r = e.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      return {bar: bar.bottom, top: r.top, hit: !!hit && e.contains(hit)};
+    }""")
+    assert abs(geo["top"] - geo["bar"]) <= 1.5, geo
+    assert geo["hit"], geo

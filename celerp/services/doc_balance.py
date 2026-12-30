@@ -169,6 +169,16 @@ def is_awaiting_payment(doc_type: str | None, status: str | None) -> bool:
     return status in AWAITING_PAYMENT_STATUSES.get(doc_type, ())
 
 
+def awaits_payment(state: dict) -> bool:
+    """Whether a document is in a status that awaits payment with an amount still to pay: what
+    the Awaiting Payment card, its list and the dashboard count. A balance that cannot be read
+    is not known to be settled, so the document stays in (and is named as unvalued), never
+    dropped silently."""
+    if not is_awaiting_payment(state.get("doc_type"), state.get("status")):
+        return False
+    return outstanding_balance(state) is None or is_owed(state)
+
+
 def is_paid_document(state: dict) -> bool:
     """Whether a document of a type that awaits payment (``AWAITING_PAYMENT_STATUSES``) is paid in
     full. A credit note settled by applying or refunding it also reads "paid", but nobody paid it."""

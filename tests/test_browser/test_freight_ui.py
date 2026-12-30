@@ -1,6 +1,6 @@
 # Copyright (c) 2026 Noah Severs. All rights reserved.
 # SPDX-License-Identifier: LicenseRef-Proprietary
-"""Freight inventory type (P1) renders consistently: a Freight type-tab on the inventory list and
+"""Freight inventory type (P1) renders consistently: a Freight option in the inventory list's type funnel and
 'Freight' selectable in the item-detail inventory_type dropdown."""
 from __future__ import annotations
 
@@ -31,13 +31,13 @@ def test_freight_tab_and_dropdown(page, ui_server, api):
 
     # The Freight type-tab exists and, when active, lists the freight item.
     page.goto(f"{ui_server}/inventory?inventory_type=freight", wait_until="domcontentloaded")
-    page.wait_for_selector(".inventory-type-tabs", timeout=8000)
+    page.wait_for_selector("#inventory-content", timeout=8000)
     _no_crash(page, "inventory")
-    tabs = page.locator(".inventory-type-tabs .category-tab")
-    labels = [tabs.nth(i).inner_text().strip() for i in range(tabs.count())]
-    assert "Freight" in labels, f"Freight tab missing: {labels}"
-    active = page.locator(".inventory-type-tabs .category-tab--active").inner_text().strip()
-    assert active == "Freight", f"active tab is {active!r}"
+    assert page.locator(".inventory-type-tabs").count() == 0
+    # The type is a funnel on its column now: Freight is an option and the URL value shows as applied.
+    funnel = page.locator(".colfilter[data-param=inventory_type]")
+    assert funnel.get_attribute("data-selected") == '["freight"]'
+    assert ["freight", "Freight"] in __import__("json").loads(funnel.get_attribute("data-options"))
     page.wait_for_selector(f"text=FRT-{tag}", timeout=8000)
     page.screenshot(path="context/reviews/freight/inventory-freight-tab.png", full_page=True)
 

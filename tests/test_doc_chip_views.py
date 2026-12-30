@@ -27,7 +27,7 @@ _TYPES = ("", "invoice", "quotation", "bill", "credit_note")
 _UNISSUED_VIEWS = ("view=drafts", "status=void", "status_in=draft,void")
 _VIEWS = ("", "all_issued=1", *_UNISSUED_VIEWS, "status_in=draft,sent", "converted_to_type=invoice")
 # Chips that state an amount, and the documents each one may total.
-_RECEIVABLE = {"AR": "amount_outstanding", "Billed": "total", "Paid": "amount_paid"}
+_RECEIVABLE = {"Outstanding": "amount_outstanding", "Billed": "total", "Paid": "amount_paid"}
 
 
 async def _doc(api, doc_type: str, contact: dict, total: float, steps=("finalize",), **extra) -> str:
@@ -56,6 +56,9 @@ async def _check_view(owner_ui, url: str, doc_type: str, view: str) -> tuple[str
         if label in _RECEIVABLE:
             field = _RECEIVABLE[label]
             assert value == fmt_money(sum(float(d.get(field) or 0) for d in issued), None), (url, label, chips)
+        elif label == "Overdue":
+            late = [d for d in issued if str(d.get("due_date") or _day()) < _day()]
+            assert value == fmt_money(sum(float(d.get("amount_outstanding") or 0) for d in late), None), (url, chips)
         elif label == "Total":
             # A Total sums one type's rows: never on the all-types list, never across types.
             assert doc_type, (url, chips)
@@ -113,6 +116,11 @@ async def test_the_chips_of_a_view_never_change_with_its_rows(owner_ui, monkeypa
                 query = "&".join(p for p in (f"type={doc_type}" if doc_type else "", view,
                                              f"q={_TERM}", "preset=all", "per_page=500") if p)
                 for path in ("/docs/search", "/docs"):
+                    if path == "/docs" and doc_type == "quotation":
+                        # A quotation is a list: its page is the Quotations list (GEN-095).
+                        r = await owner_ui.get(f"{path}?{query}")
+                        assert (r.status_code, r.headers["location"]) == (302, f"/lists?{query}"), r.text[:300]
+                        continue
                     labels[f"{path}?{query}"].add(await _check_view(owner_ui, f"{path}?{query}", doc_type, view))
     changed = {url: seen for url, seen in labels.items() if len(seen) != 1}
     assert not changed, changed

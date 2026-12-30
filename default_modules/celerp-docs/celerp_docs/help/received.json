@@ -6,7 +6,7 @@
   "routes": ["/docs/received", "/docs/received/{rid}"],
   "permission": "view_documents",
   "order": 4,
-  "checked": "5749e6649593f8f33096f4e442a9f6d89f1e2208802b7e61d1d5c26278a8b8f1",
+  "checked": "0e068fd1f1e56a7cebf0b34ed2bfdf320426a761980aaba3dfab2a351a425db9",
   "steps": [
     {
       "text": "Open {recv} from the sidebar. {hint}",

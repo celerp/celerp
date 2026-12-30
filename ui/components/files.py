@@ -297,8 +297,10 @@ def files_section(
     compact: bool = False,
     base_url: str | None = None,
     tags: tuple[str, ...] | None = None,
+    empty_text: str | None = None,
 ) -> FT:
-    """Render the files section for any entity.
+    """Render the files section for any entity (``empty_text``: what an empty list says,
+    "No files yet." unless the caller names the record).
 
     Args:
         entity_type:  e.g. "contact", "doc", "item"
@@ -603,7 +605,7 @@ def files_section(
     table = Table(
         Thead(Tr(*header_cells)),
         Tbody(*file_rows) if file_rows else Tbody(
-            Tr(Td(P(t("label.no_files_yet"), cls="empty-state-msg"), colspan=str(col_count)))
+            Tr(Td(P(empty_text or t("label.no_files_yet"), cls="muted"), colspan=str(col_count)))
         ),
         id=f"files-table-{sid}",
         cls="data-table data-table--compact",

@@ -403,7 +403,7 @@ def test_wip_esc_cancel_inline_edit(page, ui_server, api):
         "WIP-CAN run not found in the Work Orders table"
 
     due_cell = page.locator(
-        "#mfg-table .editable-cell[title='Double-click to set a due date']"
+        "#mfg-table .editable-cell[data-tip='Double-click to set a due date']"
     ).first
     due_cell.dblclick()
 

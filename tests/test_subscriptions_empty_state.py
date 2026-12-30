@@ -16,6 +16,6 @@ def test_empty_list_shows_the_shared_card_with_new_subscription(direction):
     i18n.set_lang("en")
     html = to_xml(_sub_table([], _list_state({"direction": direction}), False))
     assert 'class="empty-state-cta"' in html
-    assert i18n.t("label.no_subscription_templates_found") in html
+    assert i18n.t(f"subscriptions.empty_{direction}") in html
     assert f'hx-post="/subscriptions/new?direction={direction}"' in html
     assert 'class="empty-state-cta-btn"' in html and i18n.t("page.new_subscription") in html

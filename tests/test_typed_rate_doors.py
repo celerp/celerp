@@ -46,7 +46,7 @@ DOORS = {
     "payment conversion rate": ("POST", "/docs/doc:I1/payment", {"amount": "10", "idempotency_key": "k"}, {
         "record_payment": {"ok": True}}, "record_payment", lambda c: c.args[2]["conversion_rate"]),
     "manual journal line rate": ("POST", "/accounting/journal/new", {
-        "ts": "2026-01-02", "account_0": "1000", "debit_0": "10", "currency_0": "EUR",
+        "ts": "2026-01-02", "date_from": "2026-01-01", "account_0": "1000", "debit_0": "10", "currency_0": "EUR",
         "account_1": "4000", "credit_1": "10"}, {"create_journal_entry": None},
         "create_journal_entry", lambda c: c.args[1]["entries"][0]["rate"]),
     "bank answer rate": ("POST", "/accounting/reconcile/bank/b1/resolve-line", {

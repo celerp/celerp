@@ -7,6 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from .inline_edit import open_item_menu
 
 pytestmark = pytest.mark.browser
 
@@ -25,8 +26,11 @@ def test_components_filter_tab_and_split_box_layout(page, ui_server, api):
     # Item 3: a "Component" filter tab exists, between Stocked Inventory and Service.
     # Stocked/Non-Stocked spell out "Inventory" so they aren't confused with the Component type.
     page.goto(f"{ui_server}/inventory", wait_until="domcontentloaded")
-    page.wait_for_selector(".inventory-type-tabs", timeout=10000)
-    tabs = [t.strip() for t in page.locator(".inventory-type-tabs .category-tab").all_inner_texts()]
+    page.wait_for_selector("#inventory-content", timeout=10000)
+    # INV-008: no type tabs row; the type is a funnel on its column, with the same labels.
+    assert page.locator(".inventory-type-tabs").count() == 0
+    options = __import__("json").loads(page.locator(".colfilter[data-param=inventory_type]").get_attribute("data-options"))
+    tabs = [label for _, label in options]
     assert "Stocked Inventory" in tabs and "Non-Stocked Inventory" in tabs, tabs
     assert "Stocked" not in tabs and "Non-Stocked" not in tabs, tabs  # old bare labels gone
     assert tabs.index("Component") == tabs.index("Stocked Inventory") + 1, tabs
@@ -83,6 +87,7 @@ def test_components_filter_tab_and_split_box_layout(page, ui_server, api):
     # Item 4: on a splittable item, the split card renders the shared split table
     # (mother row + child row + add-child button + Confirm), the same UI as bulk split.
     page.goto(f"{ui_server}/inventory/{item}?tab=details", wait_until="domcontentloaded")
+    open_item_menu(page, "Split")
     page.wait_for_selector(".action-card .split-preview-table", timeout=10000)
     form = page.locator(".action-card form:has(.split-preview-table)")
     assert form.locator(".mother-qty-input").count() == 1, "editable mother row must render"
@@ -137,7 +142,7 @@ def test_in_production_esc_cancels_inline_edit(page, ui_server, api):
     )
 
     # Double-click the Due cell in our run row to open the inline date editor.
-    due_cell = page.locator("#mfg-table .editable-cell[title='Double-click to set a due date']").first
+    due_cell = page.locator("#mfg-table .editable-cell[data-tip='Double-click to set a due date']").first
     due_cell.dblclick()
 
     # The date input should now be visible inside the editable-cell.

@@ -396,7 +396,7 @@ class TestPerPageSelector:
         from ui.components.table import pagination
         from fasthtml.common import to_xml
         html = self._size_select(to_xml(pagination(1, 400, 100, "/inventory", "status=sold")))
-        assert "/inventory?page=1&amp;per_page=25&amp;status=sold" in html
+        assert "/inventory?page=1&amp;per_page=20&amp;status=sold" in html
 
 
 class TestMixedSelectSystemValue:

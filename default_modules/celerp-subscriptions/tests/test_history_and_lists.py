@@ -153,9 +153,9 @@ def _table_checks(html: str) -> None:
     heads = table.select("thead th")
     for th in heads:
         box = th.select_one("input[type=checkbox]")
-        assert th.get_text(strip=True) or (box and box.get("title")), str(th)
+        assert th.get_text(strip=True) or (box and box.get("aria-label")), str(th)
     select_all = table.select_one("thead input.bulk-select-all")
-    assert select_all is not None and select_all.get("title") == t("label.select_all", "en")
+    assert select_all is not None and select_all.get("aria-label") == t("label.select_all", "en")
     rows = table.select("tbody tr")
     assert rows and all(r.select_one("input.bulk-select") for r in rows)
     assert all("data-row" in (r.get("class") or []) for r in rows)

@@ -69,24 +69,25 @@ def gemstone_items(api):
 
 
 def test_category_tab_appears(page, gemstone_items):
-    """Colored Stone category tab must be visible on /inventory."""
+    """Colored Stone must be offered on /inventory, in the Category filter (GEN-069 replaced the
+    category tabs with it)."""
     page.goto("/inventory")
-    page.wait_for_selector(".category-tabs", timeout=5000)
-    tab_text = page.inner_text(".category-tabs")
+    page.wait_for_selector("select[name=category]", timeout=5000)
+    tab_text = page.inner_text("select[name=category]")
     assert _GEMSTONE_CATEGORY_LABEL in tab_text, (
-        f"Expected '{_GEMSTONE_CATEGORY_LABEL}' tab but got tabs: {tab_text!r}"
+        f"Expected '{_GEMSTONE_CATEGORY_LABEL}' category but got: {tab_text!r}"
     )
 
 
 def test_column_manager_shows_gemstone_field_labels_when_category_active(page, gemstone_items):
     """When Colored Stone tab is active, column manager must list gemstone field labels."""
     page.goto("/inventory")
-    page.wait_for_selector(".category-tabs", timeout=5000)
+    page.wait_for_selector("select[name=category]", timeout=5000)
 
-    # Click the Colored Stone tab (rendered with its display label)
-    tab = page.locator(".category-tab", has_text=_GEMSTONE_CATEGORY_LABEL).first
-    assert tab.count() > 0, f"No tab found for '{_GEMSTONE_CATEGORY_LABEL}'"
-    tab.click()
+    # Choose Colored Stone in the Category filter (listed by its display label)
+    pick = page.locator("select[name=category] option", has_text=_GEMSTONE_CATEGORY_LABEL).first
+    assert pick.count() > 0, f"No category option found for '{_GEMSTONE_CATEGORY_LABEL}'"
+    page.select_option("select[name=category]", value=pick.get_attribute("value"))
     page.wait_for_url("**/inventory**category**", timeout=5000)
 
     # Open column manager

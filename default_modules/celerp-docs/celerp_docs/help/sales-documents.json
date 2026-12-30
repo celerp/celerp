@@ -6,11 +6,11 @@
   "routes": ["/docs?type=invoice", "/docs?type=credit_note", "/docs?type=memo"],
   "permission": "view_documents",
   "order": 1,
-  "checked": "5a0df0ef8409c896ac95eacd5a794599a8faa7715df822dd431e91d8fb047b49",
+  "checked": "e5133a03c957e0d8ded38919f05da3566e89860350d76c7e9a46359bd156e917",
   "steps": [
     {
-      "text": "The sidebar groups sales documents into {inv}, {cn} and {co}. Each opens the same document list filtered to that type.",
-      "labels": {"inv": "nav.invoices", "cn": "nav.credit_notes", "co": "nav.consignment_out"},
+      "text": "The sidebar groups sales documents into {inv}, {cn} and {co}. Each opens the same document list filtered to that type. A company outside the jewelry, watch and precious-metal trades starts with {co} hidden; the owner shows it again on {menu}.",
+      "labels": {"inv": "nav.invoices", "cn": "nav.credit_notes", "co": "nav.consignment_out", "menu": "settings_menu.title"},
       "image": "img/sales-documents-1.webp",
       "capture": {"route": "/docs?type=invoice", "selector": "main", "actions": [], "evidence": ["{inv}"]}
     },

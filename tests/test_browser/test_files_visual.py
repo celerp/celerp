@@ -4,6 +4,8 @@ Visual Playwright test for file management UI - screenshot-only, no uploads.
 from __future__ import annotations
 import os
 import pytest
+
+from .conftest import open_tab
 from urllib.parse import quote
 from playwright.sync_api import Page
 
@@ -83,6 +85,7 @@ def test_doc_files_accordion(page: Page, api, ui_server):
     page.goto(f"{_UI_BASE}/docs/{doc_id}", wait_until="domcontentloaded")
     page.wait_for_timeout(2000)
 
+    open_tab(page, "files")
     # Click the Files details/summary to expand
     files_summary = page.locator("details summary").filter(has_text="Files")
     print(f"  Files summary elements: {files_summary.count()}")

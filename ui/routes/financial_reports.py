@@ -21,18 +21,20 @@ from starlette.responses import RedirectResponse
 import ui.api_client as api
 from ui.components.icons import icon
 from ui.api_client import APIError
+from ui.components.list_page import list_footer
 from ui.components.shell import base_shell, no_access_banner, page_header, page_title
 from ui.components.table import (
-    display_enum, doc_status_badge, empty_mark, empty_state_cta, fmt_money, format_value, period_empty_note, searchable_select,
+    breadcrumbs, display_enum, doc_status_badge, empty_mark, empty_state_cta, fmt_money, format_value, period_empty_note, searchable_select,
 )
 from ui.components.journal import (
     journal_bulk_toolbar, journal_csv_rows, journal_export_name, journal_filter_bar,
-    journal_filter_qs, journal_filter_words, journal_filters, journal_print_subtitle,
+    journal_filter_qs, journal_filter_words, journal_filters, journal_print_subtitle, journal_accounts,
+    journal_pager, journal_paging,
     journal_rows, journal_table, posting_money,
 )
 from ui.components.report_kit import (
-    report_action_buttons, csv_amount, csv_response, date_params, fname_date, href, journal_totals,
-    period_subtitle, plain_error_response, print_shell, report_header, totals_chips,
+    report_action_buttons, csv_amount, csv_response, date_params, fname_date, href, iso_date_input, journal_totals,
+    period_subtitle, plain_error_response, print_shell, report_header as print_header, totals_chips,
 )
 from ui.config import get_token as _token
 from ui.i18n import t, get_lang
@@ -40,6 +42,7 @@ from celerp.services.business_time import business_today
 from celerp.services.journal_accounts import funds_enabled
 from celerp.services.money import money_total, to_decimal, to_float
 from ui.routes.reports import (
+    report_header,
     OPERATIONAL_REPORTS, _date_filter_bar, _get_company, _parse_dates,
     _resolve_preset,
 )
@@ -161,7 +164,7 @@ def page_params(key: str, d_from: str, d_to: str) -> list[tuple[str, str]]:
 
 
 def report_nav(current_key: str, d_from: str, d_to: str, company: dict) -> FT:
-    """Links from any financial report to every other, carrying the period.
+    """The cards of /reports, names only, on every financial report, carrying the period.
 
     An accountant reads across these reports rather than down one of them: the
     trial balance raises a question the ledger answers, and the answer belongs two
@@ -176,14 +179,13 @@ def report_nav(current_key: str, d_from: str, d_to: str, company: dict) -> FT:
     def _entry(key: str) -> FT:
         label = t(REPORTS[key][3])
         if key == current_key:
-            return Span(label, cls="report-nav-current")
+            return Span(label, cls="quick-link-card quick-link-card--current", aria_current="page")
         return A(label, href=safe_url(href(REPORTS[key][0], page_params(key, d_from, d_to))),
-                 cls="drilldown-link")
+                 cls="quick-link-card")
 
-    return Div(
-        Span(t("acct.reports_nav"), cls="cell--muted"),
+    return Nav(
         *[_entry(key) for key, _desc in financial_cards(company)],
-        id="report-nav", cls="flex-row flex-wrap gap-sm mb-md",
+        id="report-nav", cls="quick-links-grid quick-links-grid--compact", aria_label=t("acct.reports_nav"),
     )
 
 
@@ -648,6 +650,7 @@ def _balance_sheet_view(data: dict, currency: str | None = None, as_of: str = ""
                 cls="section-total",
             ),
             Span(t("acct.balance_checks_out") if balanced else t("acct.imbalance_detected"),
+                 " " if balanced else "", icon("check") if balanced else None,
                  cls="val-chip" if balanced else "val-chip val-chip--alert"),
             cls="valuation-bar",
         ),
@@ -960,7 +963,8 @@ def setup_routes(app):
               for path, name, desc in cards],
             cls="quick-links-grid",
         )
-        return await _page(request, page_header(t("page.reports", lang)), content,
+        return await _page(request, breadcrumbs([(t("nav.dashboard", lang), "/dashboard"), (t("page.reports", lang), None)]),
+                           page_header(t("page.reports", lang)), content,
                            title=page_title("page.reports"))
 
     async def _period_report(request: Request, key: str, fetch, view, heading: str, title: str):
@@ -987,7 +991,7 @@ def setup_routes(app):
                 return RedirectResponse("/login", status_code=302)
             actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t(heading, get_lang(request)), *actions), content,
+        return await _page(request, report_header(t(heading, get_lang(request)), *actions), content,
                            title=page_title(title))
 
     @app.get("/reports/pnl")
@@ -1010,7 +1014,7 @@ def setup_routes(app):
             data = await api.get_balance_sheet(token, {"as_of": as_of} if as_of else {})
             as_of_form = Form(
                 Label(t("label.as_of_date"), cls="form-label"),
-                Input(type="date", name="as_of", value=as_of, cls="date-input"),
+                iso_date_input(name="as_of", value=as_of, cls="date-input"),
                 Button(t("btn.apply"), type="submit", cls="btn btn--secondary btn--sm"),
                 action=safe_url(_report_path("balance-sheet")), method="get", cls="date-custom-form",
             )
@@ -1025,7 +1029,7 @@ def setup_routes(app):
                 return RedirectResponse("/login", status_code=302)
             actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_balance_sheet", get_lang(request)), *actions),
+        return await _page(request, report_header(t("acct.tab_balance_sheet", get_lang(request)), *actions),
                            content, title=page_title("acct.tab_balance_sheet"))
 
     @app.get("/reports/trial-balance")
@@ -1056,7 +1060,7 @@ def setup_routes(app):
                 return RedirectResponse("/login", status_code=302)
             actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("rpt.opening_tie_out", get_lang(request)), *actions),
+        return await _page(request, report_header(t("rpt.opening_tie_out", get_lang(request)), *actions),
                            content, title=page_title("rpt.opening_tie_out"))
 
     @app.get("/reports/general-ledger")
@@ -1091,7 +1095,7 @@ def setup_routes(app):
                 return RedirectResponse("/login", status_code=302)
             actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_general_ledger", get_lang(request)), *actions),
+        return await _page(request, report_header(t("acct.tab_general_ledger", get_lang(request)), *actions),
                            content, title=page_title("acct.tab_general_ledger"))
 
     @app.get("/reports/cash-flow")
@@ -1117,7 +1121,7 @@ def setup_routes(app):
                 return RedirectResponse("/login", status_code=302)
             actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_cash_flow", get_lang(request)), *actions),
+        return await _page(request, report_header(t("acct.tab_cash_flow", get_lang(request)), *actions),
                            content, title=page_title("acct.tab_cash_flow"))
 
     @app.get("/reports/extended-journal")
@@ -1125,39 +1129,54 @@ def setup_routes(app):
         token = _token(request)
         if not token:
             return RedirectResponse("/login", status_code=302)
+        bars: list = []
         try:
             company = await _get_company(token)
             currency = company.get("currency")
             d_from, d_to, preset = await _dates(request, token)
             filters = journal_filters(request)
             params = {**date_params(d_from, d_to), **filters}
-            data = await api.get_extended_journal(token, params)
             path = _report_path("extended-journal")
             # The period as the reader set it, so applying a filter does not turn
             # their preset into a fixed range that no longer moves with the year.
             carried = ({"preset": preset} if preset and preset != "custom"
                        else {"from": d_from, "to": d_to})
             actions = _report_actions("extended-journal", params)
-            content = Div(
+            bars = [
                 report_nav("extended-journal", d_from or "", d_to or "", company),
                 _date_filter_bar(path, d_from, d_to, preset,
                                  settings_link="/settings/general?tab=company",
                                  extra_params=journal_filter_qs(filters)),
-                journal_filter_bar(path, filters, carried, get_lang(request)),
-                journal_totals(data, currency,
-                               filter_words=journal_filter_words(filters, get_lang(request)),
-                               clear_href=href(path, carried)),
-                journal_bulk_toolbar(params, carried, items=True),
-                journal_table(journal_rows(data, items=True), items=True, currency=currency,
-                              select=True, filtered=bool(data.get("filtered")),
-                              period=(d_from, d_to, f"{path}?preset=all")),
+                journal_filter_bar(path, filters, carried, await journal_accounts(token), get_lang(request)),
+            ]
+            limit, offset = journal_paging(request)
+            # Print and export (`params`) ask for every entry; the page is part of the view the
+            # toolbar and the table re-read after a void.
+            view = {**params, "limit": limit, "offset": offset}
+            data = await api.get_extended_journal(token, view)
+            content = Div(
+                *bars,
+                journal_bulk_toolbar(view, carried, items=True),
+                # The table scrolls sideways in its own box; a void swaps the table inside it. On a
+                # tall window only the rows scroll, over the pinned totals and pager (GEN-069).
+                Div(Div(journal_table(journal_rows(data, items=True), items=True, currency=currency,
+                                      select=True, filtered=bool(data.get("filtered")),
+                                      period=(d_from, d_to, f"{path}?preset=all")),
+                        cls="table-scroll-wrap"),
+                    list_footer(journal_totals(data, currency,
+                                               filter_words=journal_filter_words(filters, get_lang(request)),
+                                               clear_href=href(path, carried)),
+                                journal_pager(path, carried, filters, data, limit, offset)),
+                    data_list_fill="1"),
             )
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
             actions = ()
             content = _error_content(e)
-        return await _page(request, page_header(t("acct.tab_extended_journal", get_lang(request)), *actions),
+            if e.status == 422:
+                content = Div(*bars, content)
+        return await _page(request, report_header(t("acct.tab_extended_journal", get_lang(request)), *actions),
                            content, title=page_title("acct.tab_extended_journal"))
 
     @app.get("/reports/ledger/{account_code}")
@@ -1190,7 +1209,7 @@ def setup_routes(app):
             _ledger_view(data, currency, date_from=d_from or "", date_to=d_to or ""),
         )
         name = data.get("account_name", account_code)
-        return await _page(request, page_header(t("financial.ledger_heading", code=account_code, name=name)), content,
+        return await _page(request, report_header(t("financial.ledger_heading", code=account_code, name=name)), content,
                            title=t("financial.ledger_code_title", code=account_code) + " - Celerp")
 
     # ── Statement of account ───────────────────────────────────────────────
@@ -1332,7 +1351,7 @@ def setup_routes(app):
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
-            return await _page(request, page_header(t("acct.soa_title", get_lang(request))),
+            return await _page(request, report_header(t("acct.soa_title", get_lang(request))),
                                _error_content(e), title=page_title("acct.soa_title"))
 
         selected = [subject_token(k, i) for k, i in subjects]
@@ -1376,7 +1395,7 @@ def setup_routes(app):
             selector,
             body,
         )
-        return await _page(request, page_header(t("acct.soa_title", get_lang(request)), *actions),
+        return await _page(request, report_header(t("acct.soa_title", get_lang(request)), *actions),
                            content, title=page_title("acct.soa_title"))
 
     # ── Print ──────────────────────────────────────────────────────────────
@@ -1507,7 +1526,7 @@ def setup_routes(app):
         # One subject per printed page: these get handed out separately.
         pages = [
             Div(
-                report_header(company, t("acct.soa_title"), subtitle),
+                print_header(company, t("acct.soa_title"), subtitle),
                 _soa_section(s["kind"], s["data"], currency, d_from, d_to, merged=s["merged"]),
                 cls="soa-page",
             )

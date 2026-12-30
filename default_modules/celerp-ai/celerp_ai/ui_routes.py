@@ -24,7 +24,8 @@ from ui.components.cloud_gate import (
     is_partner_managed,
 )
 from ui.components.icons import icon
-from ui.components.shell import base_shell, load_error
+from ui.components.shell import base_shell, load_error, page_header, page_title
+from ui.components.table import breadcrumbs
 from ui.config import get_token as _token, get_role
 from ui.i18n import doc_type_label, read_kept, refusal_text, t, t_or, get_lang, tier_label
 from ui.security import not_permitted_redirect
@@ -412,13 +413,15 @@ def setup_ui_routes(app) -> None:
         if not token:
             return RedirectResponse("/login", status_code=302)
         return await base_shell(
+            breadcrumbs([(t("nav.settings"), "/settings/general"), (t("page.ai_settings"), None)]),
+            page_header(t("page.ai_settings")),
             Div(
                 id="ai-settings-content",
                 hx_get="/ai/settings-content",
                 hx_trigger="load",
                 hx_swap="innerHTML",
             ),
-            title="AI Settings - Celerp",
+            title=page_title("page.ai_settings"),
             nav_active="ai",
             request=request,
         )
@@ -454,7 +457,6 @@ def setup_ui_routes(app) -> None:
         )
 
         return Div(
-            H2(t("page.ai_settings"), cls="ai-settings__title"),
             quota_section,
             *([usage_table] if usage_table is not None else []),
             cls="ai-settings",
@@ -2036,7 +2038,8 @@ def _showcase_view(lang: str = "en", *, offer: dict | None = None, owner: bool |
     scenarios_json = json.dumps(scenarios)
     return Div(
         Div(
-            H1(t("page.meet_your_ai_operator"), cls="ai-showcase__headline"),
+            H1(t("nav.ai_assistant"), cls="page-title"),
+            H2(t("page.meet_your_ai_operator"), cls="ai-showcase__headline"),
             P(
                 t("ai.showcase_subtitle", lang),
                 cls="ai-showcase__sub",
@@ -2241,9 +2244,12 @@ def _chat_view(
         # Main chat area
         Div(
             Div(
+                H1(t("nav.ai_assistant", lang), cls="ai-chat__title"),
                 Span(badge, id="ai-quota-display", cls="ai-quota"),
                 *([A(t("msg.buy_more_credits", lang), id="ai-topup-link", href="#",
                      target="_blank", cls="ai-topup-link", style="display:none;")] if paid else []),
+                A(icon("pencil"), Span(t("ai.new_conversation", lang)), href="/ai",
+                  cls="btn btn--secondary btn--sm ai-chat__new"),
                 cls="ai-chat__header",
             ),
             # Messages + empty state
@@ -2290,7 +2296,7 @@ def _chat_view(
                         cls="ai-input__field",
                         autocomplete="off",
                         onkeydown="celerpAiComposerKey(event)",
-                        oninput="celerpAiCountPrompt()",
+                        oninput="celerpAiPromptChanged()",
                     ),
                     Button(t("btn.send", lang), type="submit", cls="btn btn--primary ai-input__send"),
                     Button(
@@ -2393,7 +2399,10 @@ function celerpAiRefreshComposer() {
     var receiptReady = ids.length > 0 && ids.every(function(id) {
         return CELERP_AI_RECEIPT_FILES[id] === true;
     });
-    if (send) send.disabled = blocked;
+    // Send waits for a question: something typed, or files to read.
+    var query = document.getElementById('ai-query-input');
+    var empty = !(query && query.value.trim()) && ids.length === 0;
+    if (send) send.disabled = blocked || empty;
     if (receipts) receipts.disabled = blocked || !receiptReady;
     if (fileInput) fileInput.disabled = blocked;
     var zone = document.getElementById('ai-chat-dropzone');
@@ -2423,6 +2432,12 @@ function celerpAiCountPrompt() {
     var limit = Number(count.dataset.limit), length = Array.from(field.value).length;
     count.textContent = length + ' / ' + limit;
     count.classList.toggle('ai-input__count--over', length > limit);
+}
+
+// The prompt was typed in or filled in: its count and the Send button follow it.
+function celerpAiPromptChanged() {
+    celerpAiCountPrompt();
+    celerpAiRefreshComposer();
 }
 
 function celerpAiOpenFilePicker() {
@@ -2455,6 +2470,10 @@ function celerpAiScrollToFoot() {
     if (m) m.scrollTop = m.scrollHeight;
 }
 
+// A thread opened or reloaded starts at its newest message.
+celerpAiScrollToFoot();
+window.addEventListener('load', celerpAiScrollToFoot);
+
 function celerpAiAtFoot() {
     var m = document.getElementById('ai-messages');
     return !m || m.scrollTop + m.clientHeight >= m.scrollHeight - 8;
@@ -2473,12 +2492,14 @@ function celerpAiFillQuery(text, needsFiles) {
             }
             var inp = document.getElementById('ai-query-input');
             inp.value = text;
+            celerpAiPromptChanged();
             inp.focus();
             return;
         }
     }
     var inp = document.getElementById('ai-query-input');
     inp.value = text;
+    celerpAiPromptChanged();
     inp.focus();
 }
 

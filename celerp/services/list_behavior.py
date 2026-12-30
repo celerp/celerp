@@ -124,6 +124,27 @@ def is_money_list(list_type: str | None) -> bool:
     return behavior(list_type).money
 
 
+# Stock lists: they move, count or take out goods, are made out to no customer and carry no money.
+STOCK_LIST_TYPES: frozenset[str] = frozenset({"transfer", "audit", "writeoff"})
+
+
+def stock_list_places(state: dict, item_locations) -> tuple[tuple[str, ...], str | None]:
+    """Where a stock list's goods are, as location ids: (where they are or leave from, where a
+    transfer moved them). A count is at its own location; a write-off's goods are where its items
+    (``item_locations``) are; a transfer's leave from where its items were when it first moved them,
+    or, while not moved, from where they are now. A transfer moved before it kept that has no known
+    source: its items are where they went, so it shows none."""
+    if state.get("list_type") == "audit":
+        return ((str(state["location_id"]),) if state.get("location_id") else ()), None
+    here = tuple(sorted({str(loc) for loc in item_locations if loc}))
+    if state.get("list_type") == "transfer":
+        to = state.get("moved_to_location_id") or None
+        if to:
+            return tuple(state.get("moved_from_location_ids") or ()), to
+        return here, None
+    return here, None
+
+
 @dataclass(frozen=True)
 class ScanBehavior:
     """What one scan does on a record, for the one scan primitive (lists and documents)."""
@@ -174,7 +195,10 @@ DOC_SCAN_BEHAVIOR: dict[str, ScanBehavior] = {
     "proforma": _DOC_SCAN_SALE,
     "subscription_invoice": _DOC_SCAN_SALE,
     "debit_note": _DOC_SCAN_SALE,
-    "production_order": _DOC_SCAN_SALE,
+    # Goods to be made: a production order names stock it will make, so nothing need be on hand,
+    # no line is held to what is, and a repeat of a lot that may not be split is another piece.
+    "production_order": ScanBehavior(finalized="noop", priced=False, lots="consolidate", unstocked="one",
+                                     repeats="append"),
     "credit_note": ScanBehavior(finalized="noop", priced=True, lots="sold"),  # a return takes the sold lot
     # A quote may offer goods not yet in stock.
     "quotation": ScanBehavior(finalized="noop", priced=True, lots="consolidate", unstocked="one", sell_qty=True),

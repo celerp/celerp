@@ -180,6 +180,12 @@
     f.submit();
   }
 
+  // Close a hint for good in this browser (ui/components/cards.py dismissible).
+  function celerpDismissHint(key) {
+    localStorage.setItem(key, '1');
+    document.getElementById(key).remove();
+  }
+
   function celerpShowModalOnAnswer(ev, id, failed) {
     if (!ev.detail.successful) { if (window.celerpToast) celerpToast(failed, 'error'); return; }
     if (ev.detail.xhr.getResponseHeader('HX-Reswap') !== 'none') celerpShowModal(id);
@@ -223,8 +229,11 @@
       get: function (part) { return columnLayouts[table][part] || null; },
       // What the page shows until the user changes it: held for the other scripts, not saved.
       hold: put,
+      // The page shows the whole change; the save leaves out what a setup cannot hold, so one
+      // column with an overlong key does not lose the others their setup (GEN-084).
       set: function (part, value) {
-        var change = {}; change[table] = put(part, value);
+        put(part, value);
+        var change = {}, kept = {}; kept[part] = columnParts[part](value); change[table] = kept;
         saveColumns(change);
       }
     };
@@ -258,7 +267,9 @@
   // values a setup can hold (a part with none left is not a setup and is cleared), then sent on
   // its own, and its copy is cleared once the server has answered it. A part the server refuses,
   // or that got no answer, stays for the next load.
-  var columnKey = function (k) { return k.length > 0 && k.length <= 100; };
+  // The keys a setup holds (celerp/routers/companies.py _ColumnKey): 1 to 100 characters, none
+  // of them a control character. Counted in characters, as the server counts them.
+  var columnKey = function (k) { var n = Array.from(k).length; return n > 0 && n <= 100 && !/[\u0000-\u001f\u007f-\u009f]/.test(k); };
   var columnParts = {
     vis: function (v) {
       var out = {};
@@ -349,6 +360,7 @@
   window.celerpConfirmDelete = celerpConfirmDelete;
   window.celerpPost = celerpPost;
   window.celerpSubmitWithout = celerpSubmitWithout;
+  window.celerpDismissHint = celerpDismissHint;
   window.celerpShowModalOnAnswer = celerpShowModalOnAnswer;
   window.celerpToastWhenReady = celerpToastWhenReady;
   window.celerpCopyField = celerpCopyField;
@@ -356,3 +368,352 @@
   window.celerpResetColumns = celerpResetColumns;
   window.celerpRemoveClosest = celerpRemoveClosest;
 })();
+
+// ---------------------------------------------------------------- detail views (GEN-065)
+// A record's sections as tabs: the server renders the tab bar and every pane; this only shows
+// one pane, moves between tabs by arrow keys, remembers the tab for the page across a reload,
+// and opens the pane an in-page link points into. Hidden panes stay in the page, so their
+// unsaved input and lazy parts are kept.
+(function () {
+  var KEY = 'celerp_detail_tab:';
+  function store(get, k, v) {
+    try { return get ? sessionStorage.getItem(k) : sessionStorage.setItem(k, v); } catch (e) { return null; }
+  }
+  function show(root, key, focus) {
+    var tab = root.querySelector('.detail-tab[data-pane="' + key + '"]');
+    if (!tab) return false;
+    root.querySelectorAll('.detail-tab').forEach(function (b) {
+      var on = b === tab;
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+      b.tabIndex = on ? 0 : -1;
+    });
+    // The tab row stays where the reader clicked it (SAL-024): when a shorter pane would end the
+    // page above the window's bottom, pulling the row down, the views keep the height the window
+    // needs and the page keeps its scroll.
+    var bar = root.querySelector('.detail-tabs'), y = window.scrollY, top = bar.getBoundingClientRect().top;
+    root.style.minHeight = '';
+    root.querySelectorAll(':scope > .detail-pane').forEach(function (p) {
+      p.hidden = p.dataset.pane !== key && !root.classList.contains('detail-views--list');
+    });
+    for (var i = 0, shift; i < 3 && (shift = bar.getBoundingClientRect().top - top) > 0.5; i++) {
+      root.style.minHeight = (root.getBoundingClientRect().height + shift) + 'px';
+      window.scrollTo(window.scrollX, y);
+    }
+    if (focus) tab.focus();
+    store(false, KEY + location.pathname, key);
+    return true;
+  }
+  function openTarget(id) {
+    var el = id && document.getElementById(id);
+    var pane = el && el.closest('.detail-pane');
+    if (!pane) return;
+    var root = pane.closest('.detail-views');
+    show(root, pane.dataset.pane);
+    if (root.classList.contains('detail-views--list')) pane.classList.remove('detail-pane--closed');
+    el.scrollIntoView({block: 'start'});
+  }
+  // List view (GEN-066): every pane shows as a card that its own header opens and closes. The
+  // choice is kept for every record in localStorage; a blocked storage just keeps tabs.
+  var VIEW = 'celerp_detail_view';
+  function viewPref() { try { return localStorage.getItem(VIEW) || 'tabs'; } catch (e) { return 'tabs'; } }
+  function setPane(p, open) {
+    p.classList.toggle('detail-pane--closed', !open);
+    var h = p.querySelector(':scope > .detail-pane-head');
+    if (h) h.setAttribute('aria-expanded', open ? 'true' : 'false');
+  }
+  function current(root) {
+    var tab = root.querySelector('.detail-tab[aria-selected="true"]');
+    return tab ? tab.dataset.pane : null;
+  }
+  function setView(root, view, keepPlace) {
+    var list = view === 'list';
+    var key = current(root);
+    if (keepPlace && !list) {
+      // Open the tab of the section nearest the top of the window.
+      var top = null;
+      root.querySelectorAll(':scope > .detail-pane').forEach(function (p) {
+        if (top === null && p.getBoundingClientRect().bottom > 80) top = p.dataset.pane;
+      });
+      key = top || key;
+    }
+    root.classList.toggle('detail-views--list', list);
+    root.style.minHeight = '';
+    root.querySelectorAll(':scope > .detail-pane').forEach(function (p) {
+      p.hidden = !list && p.dataset.pane !== key;
+    });
+    if (!list && key) show(root, key);
+    document.querySelectorAll('.detail-view-toggle').forEach(function (b) {
+      var t = list ? b.dataset.titleTabs : b.dataset.titleList;
+      b.dataset.tip = t; b.setAttribute('aria-label', t); b.setAttribute('aria-pressed', list ? 'true' : 'false');
+    });
+    // The reader's tab stays open as a card; the page does not scroll, so the header and this
+    // switch stay where they were (INV-033).
+    if (keepPlace && list && key) setPane(root.querySelector('#dv-pane-' + key), true);
+  }
+  // In list view a card's head names its section, so the section's own header saying the same
+  // (History, Files, Related records, Payments, GL impact, in any case) is marked and shows only in tab view (INV-033). A
+  // header that opens its own card (a summary) stays. Lazy sections are marked as they arrive.
+  function markRepeats(root) {
+    root.querySelectorAll(':scope > .detail-pane').forEach(function (p) {
+      var head = p.querySelector(':scope > .detail-pane-head');
+      var title = head && head.firstChild ? head.firstChild.textContent.trim().toLowerCase() : '';
+      p.querySelectorAll('.section-title').forEach(function (el) {
+        var h = el.closest('.section-header');
+        if (title && h && h.tagName !== 'SUMMARY' && el.textContent.trim().toLowerCase() === title) h.classList.add('section-header--pane-title');
+      });
+    });
+  }
+  document.addEventListener('click', function (ev) {
+    var tog = ev.target.closest && ev.target.closest('.detail-view-toggle');
+    var root = document.querySelector('[data-detail-views]');
+    if (tog && root) {
+      var next = root.classList.contains('detail-views--list') ? 'tabs' : 'list';
+      try { localStorage.setItem(VIEW, next); } catch (e) {}
+      setView(root, next, true);
+      return;
+    }
+    var head = ev.target.closest && ev.target.closest('.detail-pane-head');
+    if (head) { var p = head.parentElement; setPane(p, p.classList.contains('detail-pane--closed')); return; }
+    var all = ev.target.closest && ev.target.closest('[data-dv-all]');
+    if (all) {
+      all.closest('.detail-views').querySelectorAll(':scope > .detail-pane').forEach(function (p) {
+        setPane(p, all.dataset.dvAll === 'open');
+      });
+    }
+  });
+  function init(root) {
+    if (root._dv) return;
+    root._dv = true;
+    // A link that names its tab (?tab=) wins over the tab remembered for the page.
+    var saved = root.dataset.dvInitial || store(true, KEY + location.pathname);
+    if (saved) show(root, saved);
+    setView(root, viewPref(), false);
+    root.querySelector('.detail-tabs').addEventListener('click', function (ev) {
+      var b = ev.target.closest('.detail-tab');
+      if (b) show(root, b.dataset.pane);
+    });
+    root.querySelector('.detail-tabs').addEventListener('keydown', function (ev) {
+      var tabs = Array.prototype.slice.call(root.querySelectorAll('.detail-tab'));
+      var i = tabs.indexOf(document.activeElement);
+      if (i < 0) return;
+      var n = {ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1}[ev.key];
+      if (n === undefined) return;
+      ev.preventDefault();
+      n = (n + tabs.length) % tabs.length;
+      show(root, tabs[n].dataset.pane, true);
+    });
+  }
+  function initAll() {
+    document.querySelectorAll('[data-detail-views]').forEach(function (root) { init(root); markRepeats(root); });
+  }
+  // The address's target opens once, as the page loads: a later swap leaves the reader where they are.
+  document.addEventListener('DOMContentLoaded', function () {
+    initAll();
+    if (location.hash) openTarget(location.hash.slice(1));
+  });
+  document.addEventListener('htmx:afterSettle', function (ev) {
+    initAll();
+    // A lazy pane fills its tab's count once its content arrives.
+    var pane = ev.target.closest && ev.target.closest('.detail-pane');
+    var c = pane && pane.querySelector('[data-pane-count]');
+    if (!c) return;
+    document.querySelectorAll('.tab-count[data-count-for="' + pane.dataset.pane + '"]').forEach(function (pill) {
+      pill.textContent = c.dataset.paneCount; pill.hidden = false;
+    });
+  });
+  document.addEventListener('click', function (ev) {
+    var a = ev.target.closest && ev.target.closest('a[href^="#"]');
+    if (a && a.getAttribute('href').length > 1) openTarget(a.getAttribute('href').slice(1));
+  });
+})();
+
+// ---------------------------------------------------------------- list pages (GEN-069)
+// On a tall, wide window a list page fills it: its table box ([data-list-fill] .table-scroll-wrap)
+// is sized so the page ends at the window's bottom and only the rows scroll, under a header
+// that sticks to the top of the box (app.css .rows-scroll). A short or narrow window keeps the
+// normal page scroll and its pinned header. The footer's first row shows the totals of every
+// match, or "N selected" with the selection's own totals while rows are selected.
+(function () {
+  var MIN_ROWS_H = 240;
+  var roomy = window.matchMedia ? window.matchMedia('(min-width: 900px) and (min-height: 760px)') : null;
+  // A short page leaves the main area taller than its content (the shell keeps the page footer at
+  // the window's bottom): that empty space is the room the box grows into.
+  function slack(root) {
+    var main = root.closest('.main-content');
+    if (!main) return 0;
+    // A range over the content measures through wrappers that draw no box (display: contents).
+    var range = document.createRange();
+    range.selectNodeContents(main);
+    var end = range.getBoundingClientRect().bottom;
+    var pad = parseFloat(getComputedStyle(main).paddingBottom) || 0;
+    return Math.max(0, Math.floor(main.getBoundingClientRect().bottom - pad - end));
+  }
+  function fit() {
+    document.querySelectorAll('[data-list-fill]').forEach(function (root) {
+      var wrap = root.querySelector('.table-scroll-wrap');
+      if (!wrap) return;
+      // Measuring uncaps the box, which drops its scroll; a refit (a resize, a banner opening
+      // above, a swap) puts it back, so the reader stays on the rows they were looking at.
+      var scrolled = wrap.scrollTop;
+      wrap.classList.remove('rows-scroll');
+      wrap.style.removeProperty('--rows-h');
+      if (!roomy || !roomy.matches) return;
+      var box = wrap.getBoundingClientRect();
+      var top = box.top + window.scrollY;
+      // Everything after the box (footer, pager, the page's own bottom space) stays as it is.
+      var after = document.documentElement.scrollHeight - (box.bottom + window.scrollY);
+      var h = Math.floor(window.innerHeight - top - after + slack(root));
+      // The box takes all of that height, with few rows too, so the card ends at the same place
+      // on every list and its footer is pinned at the card's foot (GEN-094).
+      if (h < MIN_ROWS_H) return;
+      wrap.style.setProperty('--rows-h', h + 'px');
+      wrap.classList.add('rows-scroll');
+      wrap.scrollTop = scrolled;
+    });
+  }
+  // The journal entry just posted (ACC-013) can sit deep in its page, or be its very last row when
+  // a back-dated entry widened the range. Its fragment scrolls the window before the box is
+  // capped, and never the box itself. Keeping the box's scroll keeps its top edge, not the row:
+  // a shrink can cut the row off, and a window too short for the box hands the scrolling back to
+  // the page. So after every refit, bring the row into view in whichever of them scrolls now,
+  // until the reader scrolls themselves. Only their own input lets it go: a scroll event cannot
+  // tell theirs from one the resize or the refit caused.
+  var anchored = true;
+  ['wheel', 'touchmove', 'keydown', 'pointerdown'].forEach(function (type) {
+    window.addEventListener(type, function () { anchored = false; }, {capture: true, passive: true});
+  });
+  function showPosted() {
+    if (!anchored) return;
+    var row = document.getElementById('journal-posted-entry');
+    if (row) row.scrollIntoView({block: 'center'});
+  }
+  var queued = false;
+  function later() {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(function () { queued = false; fit(); showPosted(); });
+  }
+  document.addEventListener('DOMContentLoaded', later);
+  window.addEventListener('resize', later);
+  // A search's results start at their first row, also where the box outlives the swap (the
+  // planning board and the work orders swap the table inside it).
+  document.addEventListener('htmx:afterSwap', function (ev) {
+    var by = ev.detail.requestConfig && ev.detail.requestConfig.elt;
+    if (!by || !by.matches('.search-input')) return;
+    document.querySelectorAll('[data-list-fill] .table-scroll-wrap').forEach(function (w) { w.scrollTop = 0; });
+  });
+  document.addEventListener('htmx:afterSettle', later);
+  if (roomy && roomy.addEventListener) roomy.addEventListener('change', later);
+
+  // "N selected": the selected rows' own totals in place of the totals of every match.
+  // As fmt_money: sign, the currency's symbol, then the amount at its decimal places.
+  function money(n, sel) {
+    var dp = parseInt(sel.dataset.dp || '2', 10);
+    var s = Math.abs(n).toLocaleString('en-US', {minimumFractionDigits: dp, maximumFractionDigits: dp});
+    return (n < 0 ? '-' : '') + (sel.dataset.symbol || '') + s;
+  }
+  function amount(n) { return (Math.round(n * 1000) / 1000).toLocaleString('en-US'); }
+  function entries(root) {
+    // The inventory keeps its selection across pages (CelerpSelection); other lists select
+    // the rows on the page, ticked by their own box or by a bulk toolbar's (.bulk-select).
+    if (root.querySelector('.row-select') && window.CelerpSelection) {
+      var all = window.CelerpSelection.all();
+      return Object.keys(all).map(function (k) { return all[k] || {}; });
+    }
+    return Array.prototype.map.call(root.querySelectorAll('[data-list-row]:checked, tr:not(.dp-row-hidden) .bulk-select:checked'), function (cb) {
+      return cb.dataset;
+    });
+  }
+  function showSelection(root) {
+    var sel = root.querySelector('.list-footer-selected');
+    var totals = root.querySelector('.list-footer-totals');
+    if (!sel) return;
+    var rows = entries(root);
+    var sums = JSON.parse(sel.dataset.sums || '[]');
+    if (!rows.length) { sel.hidden = true; if (totals) totals.hidden = false; return; }
+    var parts = [sel.dataset.n.replace('{n}', rows.length)];
+    sums.forEach(function (s) {
+      var by = {};
+      rows.forEach(function (r) {
+        var v = parseFloat(r[s.field]);
+        if (!isFinite(v) || !v) return;
+        var unit = s.unit ? (r[s.unit] || '') : '';
+        by[unit] = (by[unit] || 0) + v;
+      });
+      Object.keys(by).forEach(function (unit) {
+        var label = unit ? s.label + ' (' + ((s.units || {})[unit] || unit) + ')' : s.label;
+        parts.push(label + ': ' + (s.money ? money(by[unit], sel) : amount(by[unit])));
+      });
+    });
+    var unvalued = rows.filter(function (r) { return r.unvalued; }).length;
+    if (unvalued && sel.dataset.unvalued) parts.push(sel.dataset.unvalued.replace('{n}', unvalued));
+    sel.replaceChildren.apply(sel, parts.map(function (p) {
+      var s = document.createElement('span'); s.className = 'doc-summary-item'; s.textContent = p; return s;
+    }));
+    sel.hidden = false;
+    if (totals) totals.hidden = true;
+  }
+  function refresh() { document.querySelectorAll('[data-list-fill]').forEach(showSelection); }
+  document.addEventListener('change', function (ev) {
+    var root = ev.target.closest && ev.target.closest('[data-list-fill]');
+    if (root && ev.target.type === 'checkbox') setTimeout(function () { showSelection(root); }, 0);
+  });
+  document.addEventListener('DOMContentLoaded', refresh);
+  document.addEventListener('htmx:afterSettle', refresh);
+  // A cleared selection (the inventory's Clear, or a bulk action's HX-Trigger) unticks rows
+  // without a change event.
+  document.addEventListener('celerpSelectionClear', function () { setTimeout(refresh, 0); });
+  document.addEventListener('click', function (ev) {
+    if (ev.target.closest && ev.target.closest('#bulk-clear-btn, .bulk-clear')) setTimeout(refresh, 0);
+  });
+})();
+
+// ---------------------------------------------------------------- document More menu (GEN-064)
+// The header's More (<details class="doc-more">): one open at a time, closed by a click outside it
+// or by Escape (which hands focus back to its button). On open, a menu that would run past the
+// window's right edge lines up with the button's right edge instead. A list's Columns menu
+// (.column-manager: a button and its menu) closes on the same Escape (INV-037).
+(function () {
+  function closeColumns(m) {
+    m.style.display = 'none';
+    var b = m.parentNode.querySelector(':scope > button');
+    if (b) b.focus();
+  }
+  function close(d, focus) {
+    d.open = false;
+    // A step opened inside the menu (Void, Delete) folds with it: reopened, More lists its actions.
+    d.querySelectorAll('details[open]').forEach(function (n) { n.open = false; });
+    var s = focus && d.querySelector(':scope > summary');
+    if (s) s.focus();
+  }
+  // toggle does not bubble: listen in the capture phase.
+  document.addEventListener('toggle', function (ev) {
+    var d = ev.target;
+    if (!d.classList || !d.classList.contains('doc-more') || !d.open) return;
+    document.querySelectorAll('.doc-more[open]').forEach(function (o) { if (o !== d) close(o); });
+    var menu = d.querySelector(':scope > .doc-more-menu');
+    if (!menu) return;
+    menu.classList.remove('doc-more-menu--end');
+    if (menu.getBoundingClientRect().right > document.documentElement.clientWidth) menu.classList.add('doc-more-menu--end');
+  }, true);
+  document.addEventListener('click', function (ev) {
+    // The path as it was when clicked: the click may have redrawn its own button. Answering a
+    // dialog the menu opened leaves the menu as it is.
+    if (ev.target.closest && ev.target.closest('dialog')) return;
+    var path = ev.composedPath();
+    document.querySelectorAll('.doc-more[open]').forEach(function (d) { if (!path.includes(d)) close(d); });
+  });
+  document.addEventListener('keydown', function (ev) {
+    // A dialog opened from the menu takes Escape first, and so does a field that handles it
+    // itself (a reason field backs out of its own step only).
+    if (ev.key !== 'Escape' || ev.defaultPrevented || document.querySelector('dialog[open]')) return;
+    document.querySelectorAll('.doc-more[open]').forEach(function (d) { close(d, true); });
+    document.querySelectorAll('.column-manager > .column-menu').forEach(function (m) { if (m.style.display !== 'none') closeColumns(m); });
+  });
+})();
+
+// A list's Columns menu, as it opens: its height is held to the room left below it in the window,
+// so a long one scrolls inside instead of running past the bottom edge (INV-037).
+function celerpFitMenu(menu) {
+  menu.style.maxHeight = Math.max(160, document.documentElement.clientHeight - menu.getBoundingClientRect().top - 8) + 'px';
+}

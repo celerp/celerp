@@ -181,6 +181,19 @@ def test_reload_keeps_thread(page: Page, ui_server):
     expect(page.locator(".ai-msg--ai")).to_contain_text("Revenue was 12,000.")
 
 
+def test_a_markdown_reply_shows_as_a_table_live_and_after_reload(page: Page, ui_server):
+    _SCRIPT.append(_answer("**Totals**\n\n| Item | Qty |\n|---|---|\n| Ring | 3 |"))
+    _open_chat(page, ui_server)
+    _send(page, "table please")
+    reply = page.locator(".ai-msg--ai").last
+    for _ in range(2):
+        expect(reply.locator("table td").first).to_have_text("Ring")
+        expect(reply.locator("strong")).to_have_text("Totals")
+        expect(reply).not_to_contain_text("|")
+        page.wait_for_url("**/ai?conversation=*")
+        page.reload(wait_until="domcontentloaded")
+
+
 def test_sidebar_link_opens_thread(page: Page, ui_server):
     _SCRIPT.append(_answer("Stock looks healthy."))
     _open_chat(page, ui_server)
@@ -514,3 +527,177 @@ def test_bulk_confirm_updates_only_the_selected_row_whatever_the_call_ids_hold(p
         if n != 1:
             expect(rows.nth(n).locator(".bulk-select")).to_have_count(1)
             expect(rows.nth(n).locator(".ai-action-table__status")).not_to_contain_text("Applied")
+
+
+# ── Chat layout (GEN-057) ──────────────────────────────────────────────────────
+
+def _page_overflow(page: Page) -> int:
+    return page.evaluate("() => document.documentElement.scrollWidth - document.documentElement.clientWidth")
+
+
+_THREAD_AT_END = ("() => { const m = document.getElementById('ai-messages'); "
+                  "return m.scrollHeight - m.scrollTop - m.clientHeight < 2; }")
+
+
+def _add_bubbles(page: Page, n: int) -> None:
+    """Messages arriving in the thread, as a polled reply or a job's progress adds them."""
+    page.evaluate("""n => { const m = document.getElementById('ai-messages');
+        for (let i = 0; i < n; i++) { const d = document.createElement('div');
+          d.className = 'ai-msg ai-msg--ai'; d.textContent = 'line ' + i; m.appendChild(d); } }""", n)
+
+
+def _scroll_thread(page: Page, to: str) -> None:
+    page.locator("#ai-messages").evaluate(
+        "(m, to) => { m.scrollTop = to === 'top' ? 0 : m.scrollHeight; m.dispatchEvent(new Event('scroll')); }", to)
+
+
+@pytest.mark.parametrize("width,height", _VIEWPORTS)
+def test_the_header_starts_a_new_chat(page: Page, ui_server, width, height):
+    page.set_viewport_size({"width": width, "height": height})
+    _SCRIPT.append(_answer("First thread."))
+    _open_chat(page, ui_server)
+    _send(page, "first question")
+    page.wait_for_url("**/ai?conversation=*")
+    new = page.locator(".ai-chat__header .ai-chat__new")
+    expect(new).to_be_visible()
+    expect(new).to_have_attribute("href", "/ai")
+    box = new.bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= width
+    new.click()
+    page.wait_for_url("**/ai")
+    expect(page.locator("#ai-empty-state")).to_be_visible()
+
+
+@pytest.mark.parametrize("width,height", _VIEWPORTS)
+def test_sending_a_question_brings_the_thread_to_its_end(page: Page, ui_server, width, height):
+    page.set_viewport_size({"width": width, "height": height})
+    _open_chat(page, ui_server)
+    _add_bubbles(page, 60)
+    # Sending a question goes to the end, whatever the reader was looking at.
+    _scroll_thread(page, "top")
+    _SCRIPT.append(_answer("A reply to what I asked."))
+    _send(page, "my question")
+    expect(page.locator(".ai-msg--ai").last).to_contain_text("A reply to what I asked.")
+    page.wait_for_function(_THREAD_AT_END)
+    form = page.locator("#ai-chat-form").bounding_box()
+    assert form["y"] + form["height"] <= height
+    assert _page_overflow(page) <= 0
+
+
+def test_a_reloaded_long_thread_opens_at_its_newest_message(page: Page, ui_server):
+    page.set_viewport_size({"width": 1440, "height": 900})
+    _SCRIPT.extend(_answer("Answer %d.\n\n" % i + "A paragraph of reply text. " * 30) for i in range(5))
+    _open_chat(page, ui_server)
+    for i in range(5):
+        _send(page, f"question {i}")
+        expect(page.locator(".ai-msg--ai").last).to_contain_text(f"Answer {i}.")
+    page.wait_for_url("**/ai?conversation=*")
+    page.reload(wait_until="load")
+    assert page.locator("#ai-messages").evaluate("m => m.scrollHeight > m.clientHeight")
+    page.wait_for_function(_THREAD_AT_END)
+
+
+def test_send_waits_for_a_question(page: Page, ui_server):
+    """Send is off while the box is empty or blank and on once a question is typed;
+    Enter on an empty box sends nothing."""
+    _open_chat(page, ui_server)
+    sent = []
+    page.on("request", lambda r: sent.append(r.url) if r.method == "POST" and "/ai/chat" in r.url else None)
+    send = page.locator(".ai-input__send")
+    box = page.locator("#ai-query-input")
+    expect(send).to_be_disabled()
+    box.press("Enter")
+    box.fill("   ")
+    expect(send).to_be_disabled()
+    box.fill("how is stock")
+    expect(send).to_be_enabled()
+    box.fill("")
+    expect(send).to_be_disabled()
+    page.wait_for_timeout(300)
+    assert sent == []
+
+
+def test_an_empty_state_suggestion_enables_send(page: Page, ui_server):
+    _open_chat(page, ui_server)
+    expect(page.locator(".ai-input__send")).to_be_disabled()
+    card = page.locator(".ai-empty-state__card").filter(has_not_text="receipt").first
+    card.click()
+    expect(page.locator("#ai-query-input")).not_to_have_value("")
+    expect(page.locator(".ai-input__send")).to_be_enabled()
+
+
+@pytest.mark.parametrize("width,height", _VIEWPORTS)
+def test_a_long_paste_scrolls_inside_the_box(page: Page, ui_server, width, height):
+    page.set_viewport_size({"width": width, "height": height})
+    _open_chat(page, ui_server)
+    box = page.locator("#ai-query-input")
+    box.fill("\n".join(f"line {i} " + "word " * 40 for i in range(200)))
+    assert box.evaluate("e => e.scrollHeight > e.clientHeight")
+    assert box.evaluate("e => e.getBoundingClientRect().height <= parseFloat(getComputedStyle(e).maxHeight) + 1")
+    expect(page.locator(".ai-input__send")).to_be_enabled()
+    form = page.locator("#ai-chat-form").bounding_box()
+    assert form["y"] + form["height"] <= height
+    assert _page_overflow(page) <= 0
+
+
+@pytest.mark.parametrize("width,height", _VIEWPORTS)
+def test_wide_tables_and_code_scroll_inside_the_reply(page: Page, ui_server, width, height):
+    page.set_viewport_size({"width": width, "height": height})
+    head = " | ".join(f"Head {i}" for i in range(14))
+    rule = " | ".join("---" for _ in range(14))
+    row = " | ".join(f"column {i} value" for i in range(14))
+    _SCRIPT.append(_answer(
+        "A long sentence " + "that keeps going " * 40 + "\n\n"
+        f"| {head} |\n| {rule} |\n| {row} |\n\n"
+        "```\nselect " + ", ".join(f"column_{i}" for i in range(40)) + " from items\n```\n\n"
+        "- one\n- two\n\n1. first\n2. second"
+    ))
+    _open_chat(page, ui_server)
+    _send(page, "wide reply")
+    reply = page.locator(".ai-msg--ai").last
+    expect(reply.locator("table")).to_be_visible()
+    thread = page.locator("#ai-messages").bounding_box()
+    bubble = reply.bounding_box()
+    assert bubble["x"] + bubble["width"] <= thread["x"] + thread["width"] + 1
+    for scroller in ("table", "pre"):
+        assert reply.locator(scroller).evaluate("e => e.scrollWidth > e.clientWidth"), scroller
+        assert reply.locator(scroller).evaluate("e => getComputedStyle(e).overflowX") == "auto", scroller
+    expect(reply.locator("ul li")).to_have_count(2)
+    expect(reply.locator("ol li")).to_have_count(2)
+    assert _page_overflow(page) <= 0
+
+
+def test_a_reply_starts_at_the_top_of_its_bubble(page: Page, ui_server):
+    """The bubble's own layout whitespace is not shown as blank lines above or below the reply."""
+    _SCRIPT.append(_answer("Revenue is **12,400.00**.\n\n- Invoices: 14"))
+    _open_chat(page, ui_server)
+    _send(page, "revenue")
+    reply = page.locator(".ai-msg--ai").last
+    expect(reply.locator("li")).to_have_text("Invoices: 14")
+    gaps = reply.evaluate("""b => { const md = b.querySelector('.ai-msg__md').getBoundingClientRect();
+        const box = b.getBoundingClientRect(); const s = getComputedStyle(b);
+        return [md.top - box.top - parseFloat(s.paddingTop) - parseFloat(s.borderTopWidth),
+                box.bottom - md.bottom - parseFloat(s.paddingBottom) - parseFloat(s.borderBottomWidth)]; }""")
+    assert all(abs(g) <= 1 for g in gaps), gaps
+
+
+def test_markup_in_a_reply_never_runs(page: Page, ui_server):
+    _SCRIPT.append(_answer(
+        "<script>window.__aiInjected = 1</script>\n\n"
+        "<img src=x onerror=\"window.__aiInjected = 2\">\n\n"
+        "| a |\n|---|\n| <script>window.__aiInjected = 3</script> |\n\n"
+        "```\n<script>window.__aiInjected = 4</script>\n```"
+    ))
+    _open_chat(page, ui_server)
+    _send(page, "markup")
+    reply = page.locator(".ai-msg--ai").last
+    expect(reply).to_contain_text("<script>window.__aiInjected = 1</script>")
+    page.wait_for_url("**/ai?conversation=*")
+    for reloaded in (False, True):
+        if reloaded:
+            page.reload(wait_until="load")
+            reply = page.locator(".ai-msg--ai").last
+            expect(reply).to_contain_text("<img src=x")
+        page.wait_for_timeout(300)
+        assert reply.locator("script, img").count() == 0
+        assert page.evaluate("() => window.__aiInjected") is None

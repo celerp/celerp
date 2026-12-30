@@ -84,3 +84,14 @@ def test_extended_journal_shows_item_rows(page, ui_server, sold_item):
     # document, so it carries no item. It says so rather than going blank.
     receivable = page.locator("tr", has_text="1120").first
     assert _cell(receivable, page, "Item") == "--"
+
+
+def test_extended_journal_scrolls_in_its_own_box(page, ui_server, sold_item):
+    """A desktop window never scrolls sideways: the wide table scrolls inside its own box."""
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.goto(f"{ui_server}/reports/extended-journal"
+              f"?from=2026-01-01&to=2026-12-31", wait_until="load")
+    page.wait_for_selector("#journal-table", timeout=10000)
+    assert page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+    assert page.locator("#journal-table").evaluate(
+        "t => t.parentElement.classList.contains('table-scroll-wrap')")

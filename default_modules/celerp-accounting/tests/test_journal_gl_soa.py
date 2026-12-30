@@ -3009,3 +3009,53 @@ async def test_an_applied_note_moves_each_party_by_the_balance_it_moves(
     after = (await closing(party), await unattributed())
     assert after[0] - before[0] == expected[party], (after, before)
     assert after[1] - before[1] == expected[""], (after, before)
+
+
+@pytest.mark.asyncio
+async def test_journal_filters_by_account_amount_status_and_type(client):
+    tok = await _reg(client)
+    seeded = {e["je_id"] for e in (await _journal(client, tok, date_from="2026-01-01"))["entries"]}
+    sale, bank = await _two_entries(client, tok)
+    invoice = await _invoice(client, tok, total=300.0)
+    assert (await client.post(f"/docs/{invoice}/finalize", headers=_h(tok))).status_code == 200
+    assert (await client.post(f"/accounting/journal-entries/{bank}/void", headers=_h(tok),
+                              json={"reason": "entered twice"})).status_code == 200
+
+    async def ids(**params):
+        data = await _journal(client, tok, date_from="2026-01-01", **params)
+        assert data["filtered"] is True
+        return {e["je_id"] for e in data["entries"]} - seeded
+
+    everything = {e["je_id"] for e in (await _journal(client, tok, date_from="2026-01-01"))["entries"]} - seeded
+    posted_by_invoice = everything - {sale, bank}
+    assert posted_by_invoice
+    assert await ids(account="2110") == {bank}
+    assert await ids(status="voided") == {bank}
+    assert await ids(status="posted") == everything - {bank}
+    assert await ids(doc_type="manual") == {sale, bank}
+    assert await ids(doc_type="invoice") == posted_by_invoice
+    assert await ids(doc_type="bill") == set()
+    assert await ids(min_amount="100") == posted_by_invoice
+    assert await ids(max_amount="30") == {bank}
+    assert await ids(min_amount="25", max_amount="40") == {sale, bank}
+    # Amounts measure the chosen account's postings, and every filter narrows the others.
+    assert await ids(account="1120", min_amount="100") == posted_by_invoice
+    assert await ids(account="1120", max_amount="100") == {sale}
+    assert await ids(q="retainer", doc_type="manual", status="posted", account="4100",
+                     min_amount="40", max_amount="40") == {sale}
+    extended = await client.get("/accounting/extended-journal", headers=_h(tok), params={"account": "2110"})
+    assert [e["je_id"] for e in extended.json()["entries"]] == [bank]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("params,key", [
+    ({"min_amount": "abc"}, "acct.err_filter_amount"),
+    ({"max_amount": "-5"}, "acct.err_filter_amount"),
+    ({"min_amount": "10", "max_amount": "5"}, "acct.err_filter_amount_range"),
+])
+async def test_journal_refuses_an_amount_it_cannot_read(client, params, key):
+    tok = await _reg(client)
+    r = await client.get("/accounting/journal", headers=_h(tok), params=params)
+    assert r.status_code == 422
+    field = t("acct.filter_max_amount" if "max_amount" in params and len(params) == 1 else "acct.filter_min_amount")
+    assert r.json()["detail"]["message"] == t(key, field=field)

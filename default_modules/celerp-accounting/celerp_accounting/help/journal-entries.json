@@ -6,7 +6,7 @@
   "routes": ["/accounting", "/accounting/journal/new"],
   "permission": "manage_accounting",
   "order": 1,
-  "checked": "7ab241720340ff9de1d6a9aba4a0aa5c525732e4db5b3aecbc06ab261e55cb23",
+  "checked": "048f3b33d9ca8bb4f7345e8b3a519c84b6e48fce4b2c3b5f9de8a94ae738dd48",
   "steps": [
     {
       "text": "Open {acct} from the sidebar to see every posted entry for the period.",
@@ -15,7 +15,7 @@
       "capture": {"route": "/accounting", "selector": "main", "actions": [], "evidence": ["{acct}"]}
     },
     {
-      "text": "Click {new} to post a manual entry: pick an account for each line, enter a debit or credit, and save.",
+      "text": "Click {new} to post a manual entry: pick an account for each line, enter a debit or credit, and save. Saving opens the journal on the page that holds the entry, with its row highlighted, even when it is dated in the past.",
       "labels": {"new": "btn.new_entry"},
       "image": "img/journal-entries-2.webp",
       "capture": {"route": "/accounting", "selector": "main", "actions": [], "evidence": ["{new}"]}

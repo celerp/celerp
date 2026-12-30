@@ -16,6 +16,7 @@ from starlette.responses import RedirectResponse
 
 import ui.api_client as api
 from ui.security import attachment_sender, upload_sender_of
+from ui.components.branding import sidebar_logos
 from ui.components.icons import icon, import_icon
 from ui.components.module_off import can_open
 from ui.components.report_kit import date_params
@@ -23,8 +24,8 @@ from ui.api_client import APIError
 from ui.components.attrs import hx_vals
 from ui.components.pack_fields import add_pack_field_routes, pack_fields_card, pack_fields_state
 from ui.components.shell import base_shell, info_tip, page_header, page_title, toast_header
-from ui.components.list_page import filter_field, filter_panel, list_page_header
-from ui.components.table import search_bar, search_results, pagination, per_page_value, EMPTY, breadcrumbs, status_cards, empty_state_cta, fmt_money, format_value, add_new_option, data_table, column_manager, display_enum, doc_status_badge
+from ui.components.list_page import filter_field, filter_panel, list_footer, list_page_header, list_toolbar
+from ui.components.table import selection_view, search_bar, search_results, pagination, per_page_value, EMPTY, breadcrumbs, status_cards, empty_state_cta, not_set_mark, fmt_money, format_cell, format_value, add_new_option, data_table, column_manager, display_enum, doc_status_badge
 from ui.components.notes import notes_tab as _shared_notes_tab, note_edit_form as _shared_note_edit_form
 from ui.components.files import files_error, files_error_block, files_section as _shared_files_section, files_session_expired, linked_files, _DOCUMENT_TAGS
 from celerp.services.doc_balance import doc_value, settled_on
@@ -97,7 +98,7 @@ def _contact_schema(contact_type: str) -> list[dict]:
 # A contact's fields open for editing on one click; Esc cancels, blur or Enter saves.
 def _contact_display_cell(contact_id: str, field: str, value, *, read_only: bool = False) -> FT:
     if field == "credit_limit":
-        display = format_value(value, "money")
+        display = format_cell(value, "money")
     elif field == "contact_type":
         display = format_value(value, "badge", domain="contact_type")
     elif field == "price_list":
@@ -105,7 +106,7 @@ def _contact_display_cell(contact_id: str, field: str, value, *, read_only: bool
     elif field == "document_language":
         display = lang_label(value) if value else t("contacts.company_default")
     else:
-        display = str(value) if value and str(value).strip() else EMPTY
+        display = str(value) if value and str(value).strip() else not_set_mark()
     if read_only:
         return Td(display)
     return Td(
@@ -808,13 +809,46 @@ def _contacts_content(
     own_note = P(t("contacts.own_record_note", name=own.get("name") or EMPTY), " ",
                  A(t("settings.company_details"), href=f"/contacts/{own.get('id') or own.get('entity_id')}"), ".",
                  cls="form-hint") if own else ""
+    # The list fills a tall window and only its rows scroll (celerp-page.js, GEN-069); its footer's
+    # first row counts every match, or says "N selected" while rows are ticked, and the second
+    # holds the rows per page, the range and the pager.
     return Div(
         own_note,
         table_content,
-        pagination(page, total, per_page, base_url,
-                   f"type={contact_type}&q={_quote_plus(q)}&sort={sort}&dir={sort_dir}".strip("&")),
-        id="contacts-content",
+        list_footer(Span(t("label.list_count", label=t("nav.customers" if contact_type == "customer" else "nav.vendors"), count=total),
+                         cls="doc-summary-item"),
+                    pagination(page, total, per_page, base_url,
+                               f"type={contact_type}&q={_quote_plus(q)}&sort={sort}&dir={sort_dir}".strip("&"))),
+        id="contacts-content", data_list_fill="1", **selection_view(type=contact_type, q=q),
     )
+
+
+async def _contact_cards(token: str, contact_type: str, label: str, total: int, q: str, currency: str | None,
+                         can_view_documents: bool) -> FT:
+    """The cards above Customers and Vendors: how many there are, and what they owe (customers) or
+    are owed (vendors). Each card counts what it opens, so a search does not change them, and the
+    document cards show only to a role that may open those documents."""
+    doc_type = "invoice" if contact_type == "customer" else "bill"
+    try:
+        if q:
+            total = (await api.list_contacts(token, {"limit": 1, "contact_type": contact_type})).get("total", 0)
+        sm = await api.get_doc_summary(token, {"doc_type": doc_type}) if can_view_documents else None
+    except APIError as e:
+        if e.status == 401:
+            raise
+        sm = None
+    cards = [{"label": label, "count": total, "status": "", "color": "blue"}]
+    if sm:
+        def card(key: str, flag: str, name: str, color: str) -> dict:
+            # The summary values receivables only: a bill card shows its count.
+            return {"label": t(f"contacts.card_{name}_{doc_type}s"), "count": sm.get(f"{key}_count", 0), "color": color,
+                    "total": sm.get(f"{key}_total", 0) if doc_type == "invoice" else None, "_active_key": name,
+                    "_url": f"/docs?type={doc_type}&{flag}=1&preset=all"}
+        cards += [card("awaiting_payment", "awaiting_only", "unpaid", "yellow"),
+                  card("overdue", "overdue_only", "overdue", "red")]
+    shown = status_cards(cards, f"/contacts/{contact_type}s", "", currency=currency, show_all_card=False)
+    unvalued = (sm or {}).get("awaiting_unvalued_count") if doc_type == "invoice" else 0
+    return Div(shown, P(t("chip.not_in_totals", n=unvalued), cls="doc-summary-item doc-summary-alert")) if unvalued else shown
 
 
 async def _contacts_page_shell(contact_type: str, contacts: list[dict], request: Request, q: str, page: int, total: int, per_page: int, sort: str, sort_dir: str, currency: str | None = None, settings: dict | None = None) -> FT:
@@ -848,9 +882,12 @@ async def _contacts_page_shell(contact_type: str, contacts: list[dict], request:
                 A(t("btn.export_csv"), href=f"{base_url}/export/csv", cls="btn btn--secondary") if _can_import_export else "",
                 A(import_icon(), t("btn.import"), href="/crm/import/contacts", cls="btn btn--secondary", data_import_hint=True) if _can_import_export else "",
             ),
-            filter_panel(base_url, filter_field(t(f"contacts.search_{nav_key}"), search, field_id="search-input", wide=True),
-                         reset_href=base_url, panel_id="contact-filters"),
-            Div(column_manager(schema, et, layout=layout), cls="column-manager-row"),
+            await _contact_cards(_token(request), contact_type, label, total, q, currency,
+                                 role_has_permission(_settings, _role, "view_documents")),
+            list_toolbar(
+                filter_panel(base_url, filter_field(t(f"contacts.search_{nav_key}"), search, field_id="search-input", wide=True),
+                             reset_href=base_url, panel_id="contact-filters"),
+                column_manager(schema, et, layout=layout)),
             _contacts_bulk_toolbar(),
             _contacts_content(contact_type, contacts, q, page, total, per_page, sort, sort_dir, currency, layout),
             Script("""
@@ -908,8 +945,9 @@ async def _contacts_page_shell(contact_type: str, contacts: list[dict], request:
       return;
     }
   };
-  // Hook into CelerpSelection updates
-  document.body.addEventListener('htmx:afterSwap', function(e){
+  // Hook into CelerpSelection updates: after the settle, when the table's own script has kept
+  // the selection to the view now shown (INV-038).
+  document.body.addEventListener('htmx:afterSettle', function(e){
     if (e.detail && e.detail.target && e.detail.target.id === 'contacts-content'){
       if (typeof CelerpSelection !== 'undefined') CelerpSelection.syncCheckboxes();
       updateContactBulkToolbar();
@@ -1004,20 +1042,16 @@ async def build_contact_detail(contact: dict, docs: list, vocab: list, company: 
 })();
 """, data_cfg=js_value({'confirm': t('contacts.confirm_delete_contact'), 'cid': cid, 'backHref': back_href, 'failed': t('contacts.delete_failed')}))
 
-    action_bar = Div(
-        Button(t("btn.delete_contact"), id="contact-delete-btn", cls="btn btn--danger",
-               type="button", style="margin-left:auto;") if (show_delete and not is_deleted) else
-        (Span(t("label.deleted"), cls="status-badge status-badge--void") if is_deleted else ""),
-        cls="action-bar",
-        style="display:flex; align-items:center; padding: 0.5rem 0;",
-    )
+    # The header holds the page's action (GEN-026): Delete, or the Deleted mark of a deleted contact.
+    header_action = (Button(t("btn.delete_contact"), id="contact-delete-btn", cls="btn btn--danger", type="button")
+                     if (show_delete and not is_deleted) else
+                     (Span(t("label.deleted"), cls="status-badge status-badge--void") if is_deleted else ""))
 
     return await base_shell(
         breadcrumbs([(t("nav.dashboard"), "/dashboard"), (back_label, back_href),
                      (Span(page_title, id="contact-name-crumb"), None)]),
-        page_header(Span(page_title, id="contact-name-title")),
+        page_header(Span(page_title, id="contact-name-title"), header_action),
         autofocus_script,
-        action_bar,
         delete_btn,
         *([_financial_summary(docs, contact_id=cid, invoice_totals=invoice_totals,
                               consigned_total=consigned_total, on_memo_total=on_memo_total)]
@@ -1033,7 +1067,8 @@ async def build_contact_detail(contact: dict, docs: list, vocab: list, company: 
                 _contact_tags_section(contact, vocab, read_only=read_only),
                 cls="detail-col-right",
             ),
-            cls="detail-layout",
+            # One column within the detail width, as every record page (GEN-026).
+            cls="detail-layout detail-layout--single detail-page",
         ),
         *([_addresses_section(contact, company.get("settings") or {}, read_only=read_only)] if show_contact_addresses else []),
         _tax_ids_section(contact, company.get("settings") or {}, read_only=read_only),
@@ -1451,7 +1486,7 @@ def setup_routes(app):
         # type for roles that may change it) on the right, then the dated tax numbers, then the
         # billing/shipping address book, then tabs. Files is the FIRST tab (the company's whole file
         # library, with a quick-upload dropzone); Documents/Notes/Activity follow. No tags / financial cards.
-        from ui.routes.settings import _company_settings_card
+        from ui.routes.settings import _company_settings_card, company_logo_card
         from ui.i18n import get_lang
         try:
             files_html = await _company_files_section(token)
@@ -1473,7 +1508,7 @@ def setup_routes(app):
                     can_change_business_type=role_has_permission(
                         company.get("settings") or {}, api.role_from_company(company),
                         "manage_company_lifecycle"),
-                ), cls="detail-col-right"),
+                ), company_logo_card(company, get_lang(request)), cls="detail-col-right"),
                 cls="detail-layout",
             ),
             _tax_ids_section(contact, company.get("settings") or {}),
@@ -1485,6 +1520,41 @@ def setup_routes(app):
             title=page_title("settings.company_details"), nav_active="company-details",
             extra_head=_phone_head_items(), request=request,
         )
+
+    @app.post("/finance/company-logo")
+    async def company_logo_upload(request: Request):
+        from ui.routes.settings import _check_permission
+        if (r := await _check_permission(request, "manage_company_settings")):
+            return r
+        file = (await request.form()).get("file")
+        if not hasattr(file, "read"):
+            return await _company_logo_reply(request, t("msg.no_file_provided"))
+        try:
+            await api.set_company_logo(_token(request), await file.read(), file.filename or "logo",
+                                       file.content_type or "application/octet-stream")
+        except APIError as e:
+            api.raise_if_signed_out(e)
+            return await _company_logo_reply(request, api.error_message(e))
+        return await _company_logo_reply(request)
+
+    @app.delete("/finance/company-logo")
+    async def company_logo_remove(request: Request):
+        from ui.routes.settings import _check_permission
+        if (r := await _check_permission(request, "manage_company_settings")):
+            return r
+        try:
+            await api.remove_company_logo(_token(request))
+        except APIError as e:
+            api.raise_if_signed_out(e)
+            return await _company_logo_reply(request, api.error_message(e))
+        return await _company_logo_reply(request)
+
+    async def _company_logo_reply(request: Request, error: str = "") -> tuple:
+        """The logo card as it now stands, with the top of the side menu following it."""
+        from ui.routes.settings import company_logo_card
+        company = await api.get_company(_token(request))
+        return (company_logo_card(company, get_lang(request), error, focus=True),
+                sidebar_logos(company.get("settings"), company.get("name") or "", hx_swap_oob="true"))
 
     async def _company_files_section(token: str, **section_kwargs) -> FT:
         """Aggregate + render the read-only company-wide files section (company docs + item images +

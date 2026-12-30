@@ -1,5 +1,5 @@
 """The item's Split card says why it cannot split: the server's refusal (nothing left,
-item gone) or a one-piece item, and the Allow Splitting hint only when splitting is off."""
+item gone) or a one-piece item. With Allow Splitting off there is no Split card at all."""
 from __future__ import annotations
 
 import pytest
@@ -24,15 +24,28 @@ async def test_a_refused_preview_keeps_the_server_reason(monkeypatch):
     preview = await _item_split_preview("tok", "item:p")
     html = to_xml(_advanced_panel("item:p", _ITEM, preview))
     assert reason in html
-    assert t("inv.splitting_disabled_hint") not in html
 
 
 def test_a_one_piece_item_says_it_is_one_piece():
     html = to_xml(_advanced_panel("item:p", {**_ITEM, "quantity": 1}, {"cannot_split": True}))
     assert t("inventory.cannot_split_one_piece") in html
-    assert t("inv.splitting_disabled_hint") not in html
 
 
-def test_the_allow_splitting_hint_shows_only_when_splitting_is_off():
+def test_no_split_card_when_splitting_is_off():
     html = to_xml(_advanced_panel("item:p", {**_ITEM, "allow_splitting": False}, {"cannot_split": True}))
-    assert t("inv.splitting_disabled_hint") in html
+    assert t("inv.u2702_split") not in html
+
+
+@pytest.mark.asyncio
+async def test_server_refuses_to_preview_or_split_with_splitting_off(client, auth):
+    h = auth["headers"]
+    created = await client.post("/items", json={"sku": "NOSPLIT", "name": "Whole", "quantity": 5, "sell_by": "piece",
+                                               "allow_splitting": False, "status": "available"}, headers=h)
+    assert created.status_code == 200, created.text
+    item_id = created.json()["id"]
+    reason = t("inventory.err_allow_splitting_set_no_item_change")
+    preview = await client.get(f"/items/{item_id}/split-preview", headers=h)
+    split = await client.post(f"/items/{item_id}/split", json={"children": [{"quantity": 1}]}, headers=h)
+    for response in (preview, split):
+        assert response.status_code == 422
+        assert response.json()["detail"]["message"] == reason

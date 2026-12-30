@@ -193,8 +193,8 @@ async def test_each_contact_money_card_shows_the_figure_of_the_list_it_opens(own
     # The list it opens states the paid total beside what was billed and is still owed.
     chips = _summary_chips(page.text)
     assert chips["Paid"] == cards["Total Paid"], (chips, cards)
-    assert chips["Billed"] == cards["Total Invoiced"], (chips, cards)
-    assert chips["AR"] == cards["Outstanding"], (chips, cards)
+    assert chips["Total"] == cards["Total Invoiced"], (chips, cards)
+    assert chips["Outstanding"] == cards["Outstanding"], (chips, cards)
     assert cards["Total Invoiced"] == fmt_money(1900.0, None), cards
     assert cards["Outstanding"] == fmt_money(1000.0, None), cards
 
@@ -218,9 +218,9 @@ async def test_the_chips_over_a_filtered_contact_list_total_only_the_rows_it_sho
     assert {partly, unpaid} <= rows, rows
     chips = _summary_chips(page.text)
     assert chips["Invoices"] == "2", chips
-    assert chips["Billed"] == fmt_money(1200.0, None), chips
+    assert chips["Total"] == fmt_money(1200.0, None), chips
     assert chips["Paid"] == fmt_money(300.0, None), chips
-    assert chips["AR"] == fmt_money(900.0, None), chips
+    assert chips["Outstanding"] == fmt_money(900.0, None), chips
     cards = _list_cards(page.text)
     assert cards["Paid"] == re.sub(r"[^\d.,-]", "", fmt_money(500.0, None)), cards
 
@@ -312,7 +312,7 @@ async def test_a_failed_summary_read_shows_the_cards_empty(owner_ui, monkeypatch
 
 
 async def test_the_paid_summary_chip_has_its_own_wording(monkeypatch):
-    """The Paid chip reads the chip key, like Billed and Invoices beside it, so a language
+    """The Paid chip reads the chip key, like Total and Invoices beside it, so a language
     can word the short chip apart from the Paid label on a document."""
     from fasthtml.common import to_xml
     import ui.i18n as i18n
@@ -374,7 +374,7 @@ async def test_a_view_with_issued_invoices_keeps_its_money_chips():
 
     issued = _summary_chips(to_xml(_doc_summary_line({"type": "invoice"}, {"total_count": 1, "invoice_count": 1, "ar_total": 40.0}, {},
                                                      currency="USD")))
-    assert issued["Billed"] == fmt_money(40.0, "USD"), issued
+    assert issued["Total"] == fmt_money(40.0, "USD"), issued
 
 
 async def test_money_headers_sit_over_their_figures(owner_ui, monkeypatch):
@@ -386,4 +386,4 @@ async def test_money_headers_sit_over_their_figures(owner_ui, monkeypatch):
         r = await owner_ui.get(url)
         assert r.status_code == 200, r.text
         for label in labels:
-            assert re.search(rf'<th class="cell--number">\s*(?:<a [^>]*>\s*)?{label}\b', r.text), (url, label)
+            assert re.search(rf'<th[^>]*class="cell--number"[^>]*>\s*(?:<a [^>]*>\s*)?{label}\b', r.text), (url, label)

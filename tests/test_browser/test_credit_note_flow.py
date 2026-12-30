@@ -7,6 +7,8 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import Page, expect
 
+from .conftest import open_more
+
 pytestmark = pytest.mark.browser
 
 
@@ -85,6 +87,7 @@ def test_create_credit_note_button_on_paid_invoice(page: Page, ui_server: str, a
     """CN-03: 'Create Credit Memo' button visible on paid invoice."""
     inv_id = _create_paid_invoice(api, sku="CN03-W", amount=80.0)
     page.goto(f"{ui_server}/docs/{inv_id}", wait_until="domcontentloaded")
+    open_more(page)
     btn = page.locator("button", has_text="Create Credit Memo")
     expect(btn).to_be_visible()
 

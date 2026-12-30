@@ -373,6 +373,12 @@ def page(browser_context, ui_server, request):
     browser_context.new_cdp_session(p).send(
         "Storage.clearDataForOrigin", {"origin": ui_server, "storageTypes": "local_storage"})
     browser_context.tracing.start(snapshots=True, screenshots=True, sources=True)
+    # A column setup save the server refused fails the test (GEN-084): the page shows the error,
+    # but a test that only reads the page back could otherwise pass on the setup it already held.
+    # A test that refuses saves on purpose says so with @pytest.mark.column_save_refused.
+    refused: list[str] = []
+    p.on("response", lambda r: refused.append(f"{r.status} {r.request.method} {r.url}")
+         if "/column-prefs" in r.url and r.status >= 400 else None)
     yield p
     if getattr(request.node, "_failed", False):
         import pathlib
@@ -389,6 +395,8 @@ def page(browser_context, ui_server, request):
             pass
     if not p.is_closed():
         p.close()
+    if refused and not request.node.get_closest_marker("column_save_refused") and not getattr(request.node, "_failed", False):
+        pytest.fail(f"a column setup save was refused: {refused}")
 
 
 @pytest.fixture(scope="session")
@@ -497,12 +505,15 @@ def clear_column_prefs() -> None:
 
 def saved_column_layout(api, table: str, ready) -> dict:
     """The signed-in user's saved column setup for *table* once ``ready(layout)`` holds (a change
-    on the page is saved in the background), or the last one read after a few seconds."""
+    on the page is saved in the background); it fails the test when that does not hold within a
+    few seconds."""
     deadline = time.monotonic() + 5
     while True:
         layout = api.get("/companies/me/column-prefs").json().get(table) or {}
-        if ready(layout) or time.monotonic() > deadline:
+        if ready(layout):
             return layout
+        if time.monotonic() > deadline:  # a save that failed or never came is a failure, not a pass
+            raise AssertionError(f"the saved column setup of {table} never got there: {layout}")
         time.sleep(0.1)
 
 
@@ -511,6 +522,13 @@ def css_class(name: str) -> re.Pattern:
     The expect retries until it holds; a class read once can see the element mid-swap,
     while htmx still holds its settling classes."""
     return re.compile(rf"(^|\s){re.escape(name)}(\s|$)")
+
+
+def open_getting_started(page):
+    """The dashboard's "Bring in your data" card, opened: it is one line until then."""
+    card = page.locator("#getting-started-card")
+    card.locator("summary").click()
+    return card
 
 
 def wait_for_topbar(page) -> None:
@@ -710,3 +728,18 @@ def fresh(install):
     """The module's new install with no owner yet."""
     install.ensure_new()
     return install
+
+
+def open_more(page) -> None:
+    """Open a document's More menu (GEN-064), where its secondary actions sit, if it is closed."""
+    closed = page.locator(".doc-more:not([open]) > summary")
+    if closed.count():
+        closed.first.click()
+
+
+def open_tab(page, key: str) -> None:
+    """Open a record's section tab (GEN-065) by its pane key, as a reader clicks it."""
+    tab = page.locator(f"#dv-tab-{key}")
+    tab.wait_for(state="attached", timeout=10000)
+    if tab.get_attribute("aria-selected") != "true":
+        tab.click()

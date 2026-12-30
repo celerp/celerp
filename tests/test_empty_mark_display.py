@@ -60,13 +60,13 @@ def test_pieces_of_a_carat_row_marks_empty_outside_the_monospace_font():
     # mark carries its own class so it renders in the body font like every other "--".
     td = _renderers()["pieces"]("item:1", {"sell_by": "carat", "quantity": 5, "pieces": ""})
     assert _text(td) == "--"
-    assert 'class="cell-empty"' in to_xml(td)
+    assert re.search(r'class="cell-empty[ "]', to_xml(td))
 
 
 def test_empty_number_and_money_cells_use_the_empty_mark():
     from ui.components.table import _display_val
     for cell_type in ("number", "money", "rate", "date", "weight", "text"):
-        assert 'class="cell-empty"' in to_xml(_display_val("", cell_type)), cell_type
+        assert re.search(r'class="cell-empty[ "]', to_xml(_display_val("", cell_type))), cell_type
 
 
 def test_empty_mark_css_resets_the_monospace_font():
@@ -76,10 +76,10 @@ def test_empty_mark_css_resets_the_monospace_font():
 
 
 def test_quantity_and_weight_chips_name_the_unit_without_a_plural_form():
-    from ui.routes.inventory import _valuation_bar
-    bar = to_xml(_valuation_bar({
+    from ui.routes.inventory import _inventory_totals
+    bar = to_xml(_inventory_totals({
         "item_count": 3, "quantity_by_unit": {"piece": 8, "carat": 1},
         "weight_by_unit": {"carat": 4.5}, "pieces_total": None,
     }, lang="en"))
-    chips = [html.unescape(c) for c in re.findall(r'<span class="val-chip">(.*?)</span>', bar, re.S)]
+    chips = [html.unescape(c) for c in re.findall(r'<span class="doc-summary-item">(.*?)</span>', bar, re.S)]
     assert chips == ["Items: 3", "Quantity (piece): 8", "Quantity (carat): 1", "Weight (carat): 4.5"]

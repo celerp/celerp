@@ -132,8 +132,11 @@ def test_without_manufacturing_the_app_shows_none_of_it_and_the_rest_works(tmp_p
         assert ui.get("/manufacturing").status_code == 404
         for path in ("/dashboard", "/inventory", f"/inventory/{widget}", f"/inventory/{widget}?tab=manufacturing",
                      "/accounting", "/reports", "/settings"):
-            html = _page(ui, path)
-            assert "anufacturing" not in html.replace("anufacturer", ""), (path, re.findall(r".{80}anufacturing.{40}", html))
+            # The company's own chart of accounts is its data, not Manufacturing's: Accounting
+            # seeds 5300 Manufacturing Overhead for every company, and the journal's account
+            # filter (ACC-001) lists every account by code and name.
+            html = _page(ui, path).replace("anufacturer", "").replace("5300 Manufacturing Overhead", "")
+            assert "anufacturing" not in html, (path, re.findall(r".{80}anufacturing.{40}", html))
         # Inventory and the books work as before: stock moves, and the opening entry is booked.
         r = api.post(f"/items/{widget}/adjust", json={"new_qty": 3})
         assert r.status_code == 200, r.text
@@ -180,6 +183,6 @@ def test_without_accounting_production_runs_every_step_and_takes_each_back(tmp_p
         act("cancel")
         assert api.get(f"/manufacturing/{run}").json()["status"] == "cancelled"
         # The product page still offers Manufacturing, and inventory works.
-        assert "tab=manufacturing" in _page(ui, f"/inventory/{ring}")
+        assert 'data-pane="manufacturing"' in _page(ui, f"/inventory/{ring}")
         assert "GOLD" in _page(ui, "/inventory")
         _no_startup_errors(logs)

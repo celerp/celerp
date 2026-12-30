@@ -18,6 +18,8 @@ from ui.config import get_token as _token
 from ui.i18n import t, get_lang
 from celerp.services.app_paths import is_app_local_path
 from ui.components.encode import safe_url
+from ui.components.shell import menu_pages
+from ui.config import get_role as _get_role
 
 logger = logging.getLogger(__name__)
 
@@ -94,6 +96,23 @@ def _doc_type_name(record: dict) -> str:
     return doc_type_label(record["doc_type"]) if record.get("doc_type") else ""
 
 
+async def _page_results(request: Request, token: str, q: str, lang: str) -> list[FT]:
+    """The menu pages whose name in the reader's language holds the search, under a heading.
+    Without the company's settings the menu rules are unknown, so no page is offered."""
+    try:
+        settings = (await api.get_company(token)).get("settings") or {}
+    except Exception as e:
+        logger.warning("global search could not read the menu settings: %s", e)
+        return []
+    found = [
+        A(Span(icon("link"), cls="search-result-icon"), " ", name,
+          href=safe_url(href), cls="search-result-item search-result-item--page")
+        for name, href in menu_pages(settings, _get_role(request), lang)
+        if q.casefold() in name.casefold()
+    ]
+    return [Div(t("search.pages", lang), cls="search-group-title"), *found] if found else []
+
+
 def setup_routes(app):
 
     @app.get("/search")
@@ -118,6 +137,7 @@ def setup_routes(app):
         if len(q) < 2:
             return Div()
 
+        pages = await _page_results(request, token, q, lang)
         try:
             data = await api.global_search(token, q)
         except APIError as e:
@@ -128,7 +148,7 @@ def setup_routes(app):
             # Every other total failure (503 saturation, 504 timeout, 5xx) is an
             # honest error, not an empty result set. Offer a plain retry.
             logger.warning("global search failed: %s", e.detail)
-            return Div(Span(t("search.error", lang), cls="search-empty"), cls="search-results-list")
+            return Div(*pages, Span(t("search.error", lang), cls="search-empty"), cls="search-results-list")
 
         results_by_module = data.get("results") or {}
         degraded = data.get("degraded_modules") or []
@@ -226,7 +246,7 @@ def setup_routes(app):
         rendered.sort(key=lambda pair: pair[0])
         results: list[FT] = [ft for _inactive, ft in rendered]
 
-        if not results:
+        if not results and not pages:
             # No matches. If some modules could not be searched, that is a failure,
             # not a genuine empty result: show the retry-able error. Only a clean
             # search that truly matched nothing uses the no-results message.
@@ -234,7 +254,7 @@ def setup_routes(app):
                 return Div(Span(t("search.error", lang), cls="search-empty"), cls="search-results-list")
             return Div(Span(t("msg.no_results", lang), cls="search-empty"), cls="search-results-list")
 
-        children: list[FT] = list(results)
+        children: list[FT] = [*pages, *results]
         if degraded:
             # Some modules answered and some could not. Show what we reached, with a
             # plain notice so the list is never silently partial.

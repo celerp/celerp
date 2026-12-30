@@ -6,11 +6,11 @@
   "routes": ["/docs?type=purchase_order", "/docs?type=bill", "/docs?type=debit_note", "/docs?type=consignment_in"],
   "permission": "view_documents",
   "order": 2,
-  "checked": "5a0df0ef8409c896ac95eacd5a794599a8faa7715df822dd431e91d8fb047b49",
+  "checked": "e5133a03c957e0d8ded38919f05da3566e89860350d76c7e9a46359bd156e917",
   "steps": [
     {
-      "text": "The sidebar groups purchasing documents into {po}, {bill}, {scn} and {ci}. Each opens the same document list filtered to that type.",
-      "labels": {"po": "nav.purchase_orders", "bill": "nav.vendor_bills", "scn": "nav.supplier_credit_notes", "ci": "nav.consignment_in"},
+      "text": "The sidebar groups purchasing documents into {po}, {bill}, {scn} and {ci}. Each opens the same document list filtered to that type. A company outside the jewelry, watch and precious-metal trades starts with {ci} hidden; the owner shows it again on {menu}.",
+      "labels": {"po": "nav.purchase_orders", "bill": "nav.vendor_bills", "scn": "nav.supplier_credit_notes", "ci": "nav.consignment_in", "menu": "settings_menu.title"},
       "image": "img/purchasing-documents-1.webp",
       "capture": {"route": "/docs?type=purchase_order", "selector": "main", "actions": [], "evidence": ["{po}"]}
     },

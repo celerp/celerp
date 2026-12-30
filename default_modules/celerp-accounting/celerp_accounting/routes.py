@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import uuid
@@ -15,7 +16,7 @@ from fastapi.responses import PlainTextResponse
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,7 +26,7 @@ from celerp.events.engine import (
 )
 from celerp.importers.results import BatchImportResult, record_refused, row_n, row_refusal
 from celerp.services.currencies import CURRENCY_CODES
-from celerp.services.ledger_sources import SOURCE_KEYS, record_entry_ids, source_meta
+from celerp.services.ledger_sources import SOURCE_KEYS, linked_events, record_entry_ids, source_meta
 from celerp.services.periods import first_fiscal_year_end, fiscal_year_start_month, last_fiscal_year_end
 from celerp_accounting import import_service
 from celerp_accounting.account_tree import account_tree_lines
@@ -888,15 +889,25 @@ class _JournalFilter:
     1200, or naming coffee, or posting 90.00. Each term is tried against the three
     things a term could mean - an account code, free text, or a figure - so the
     reader never has to say which of them they meant.
+
+    The other filters each narrow the answer further (an AND): an account, the kind of
+    record behind the entry (_journal_kind), posted or voided, and a smallest and largest
+    posting. An amount is a posting's figure, as in the search box, and with an account
+    chosen it is that account's postings that are measured.
     """
 
     terms: tuple[str, ...] = ()
+    account: str = ""
+    doc_type: str = ""
+    status: str = ""
+    min_amount: Decimal | None = None
+    max_amount: Decimal | None = None
 
     @property
     def active(self) -> bool:
-        return bool(self.terms)
+        return self != _JournalFilter()
 
-    def matches(self, entry: dict) -> bool:
+    def matches(self, entry: dict, ref: dict | None = None) -> bool:
         """Whether an entry belongs in a filtered journal.
 
         Any one term matching keeps the entry (the commas are ORs), and a term
@@ -904,16 +915,40 @@ class _JournalFilter:
         emitting only the matching lines would print half an entry, which does not
         balance and is not a journal.
         """
+        lines = entry.get("lines") or []
+        if self.status and entry.get("status") != {"posted": "posted", "voided": "void"}.get(self.status):
+            return False
+        if self.doc_type and _journal_kind(entry, ref) != self.doc_type:
+            return False
+        if not self._posting_matches(lines):
+            return False
         if not self.terms:
             return True
-        lines = entry.get("lines") or []
         haystack = [(entry.get("memo") or "").lower(),
-                    ((entry.get("source_doc") or {}).get("doc_ref") or "").lower()]
+                    ((entry.get("source_doc") or {}).get("doc_ref") or "").lower(),
+                    (entry.get("entry_no") or "").lower()]
         figures: list[Decimal] = []
         for l in lines:
             haystack += [(l.get("account") or "").lower(), (l.get("name") or "").lower()]
             figures += [to_decimal(l.get("debit") or 0), to_decimal(l.get("credit") or 0)]
-        return any(self._term_matches(term, haystack, figures) for term in self.terms)
+        # An old link may carry the entry's internal id: only the whole id finds it, so a piece
+        # of one (an amount like -5, part of a uuid) never matches ids the reader cannot see.
+        je_id = (entry.get("je_id") or "").lower()
+        return any(term == je_id or self._term_matches(term, haystack, figures) for term in self.terms)
+
+    def _posting_matches(self, lines: list[dict]) -> bool:
+        """Whether some posting is on the chosen account and within the chosen amounts."""
+        if not (self.account or self.min_amount is not None or self.max_amount is not None):
+            return True
+        for line in lines:
+            if self.account and line.get("account") != self.account:
+                continue
+            # One side of a posting is zero; its figure is the other.
+            figure = to_decimal(line.get("debit") or 0) or to_decimal(line.get("credit") or 0)
+            if ((self.min_amount is None or figure >= self.min_amount)
+                    and (self.max_amount is None or figure <= self.max_amount)):
+                return True
+        return False
 
     @staticmethod
     def _term_matches(term: str, haystack: list[str], figures: list[Decimal]) -> bool:
@@ -947,18 +982,88 @@ def _parse_amount(term: str) -> Decimal | None:
     return figure
 
 
-def _journal_filter(q: str | None) -> _JournalFilter:
-    """Parse the journal's one search box into the rule that matches.
+def _journal_filter(q: str | None, account: str | None = None, doc_type: str | None = None,
+                    status: str | None = None, min_amount: str | None = None,
+                    max_amount: str | None = None) -> _JournalFilter:
+    """Parse what the journal was asked for into the rule that matches.
 
-    A comma separates terms; blank terms (a trailing comma, a double comma) are
-    dropped rather than matching everything. The whole string is length-guarded
-    before it is split, so a pathological query is refused once, not per term.
-    Clearing the box submits it empty, which is no filter, never a refusal.
+    In the search box a comma separates terms; blank terms (a trailing comma, a double
+    comma) are dropped rather than matching everything. The whole string is length-guarded
+    before it is split, so a pathological query is refused once, not per term. Clearing a
+    field submits it empty, which is no filter, never a refusal. An amount that is not a
+    figure is refused: ignoring it would show a book the reader did not ask for.
     """
     q = (q or "").strip()
     _require_q(q)
     terms = tuple(t for t in (part.strip().lower() for part in q.split(",")) if t)
-    return _JournalFilter(terms=terms)
+    low = _filter_amount(min_amount, "acct.filter_min_amount")
+    high = _filter_amount(max_amount, "acct.filter_max_amount")
+    if low is not None and high is not None and low > high:
+        raise HTTPException(status_code=422, detail=t("acct.err_filter_amount_range"))
+    return _JournalFilter(terms=terms, account=(account or "").strip(), doc_type=(doc_type or "").strip(),
+                          status=(status or "").strip(), min_amount=low, max_amount=high)
+
+
+def _filter_amount(value: str | None, label_key: str) -> Decimal | None:
+    value = (value or "").strip()
+    if not value:
+        return None
+    figure = _parse_amount(value)
+    if figure is None:
+        raise HTTPException(status_code=422, detail=t("acct.err_filter_amount", field=t(label_key)))
+    return figure
+
+
+def _journal_kind(entry: dict, ref: dict | None) -> str:
+    """What the journal's document type filter calls an entry: the type of the document
+    behind it (never read from its number), "payment" for anything a payment posted, or
+    "manual" for an entry a person typed."""
+    if ref:
+        if str(ref.get("trigger") or "").startswith("doc.payment"):
+            return "payment"
+        return _statement_kind(ref)
+    return "manual" if entry.get("je_type") == "manual" else ""
+
+
+def _journal_query(
+    q: str | None = None,
+    account: str | None = None,
+    doc_type: str | None = None,
+    status: str | None = None,
+    min_amount: str | None = None,
+    max_amount: str | None = None,
+) -> _JournalFilter:
+    return _journal_filter(q, account, doc_type, status, min_amount, max_amount)
+
+
+def _journal_page(limit: int | None = Query(None, ge=1, le=500), offset: int = Query(0, ge=0),
+                  entry: str | None = Query(None, max_length=200, description=(
+                      "A journal entry id: answer the page (of `limit` entries) that holds this "
+                      "entry instead of the page at `offset`; ignored when no entry matches."))
+                  ) -> tuple[int | None, int, str | None]:
+    return limit, offset, entry
+
+
+def _paged(payload: dict, page: tuple[int | None, int, str | None]) -> dict:
+    """The page of a journal answer a reader asked for, or the whole answer when no limit was given.
+
+    Pages run newest first, as the journal reads; the entries of a page keep the answer's own
+    oldest-first order. The totals and ``total_entries`` stay those of every entry that matched,
+    so a page never reads as the whole book, and an export or a print sheet (which ask for no
+    limit) never loses an entry. Asked for one ``entry`` (ACC-013: the entry just posted, which a
+    back-dated one puts pages behind the newest), the answer is the page that holds it, and its
+    ``offset`` says where that page starts; an entry the answer does not hold leaves the page
+    asked for. The order is (date, entry id), so the page an entry is on is the same every time."""
+    limit, offset, entry = page
+    if limit is None:
+        return payload
+    entries = payload["entries"]
+    if entry:
+        newest_first = [e["je_id"] for e in reversed(entries)]
+        if entry in newest_first:
+            offset = newest_first.index(entry) // limit * limit
+    return {**payload, "entries": entries[::-1][offset:offset + limit][::-1],
+            "total_entries": len(entries), "limit": limit, "offset": offset}
 
 
 # Account types whose balance is credit-normal. Every other type, including the
@@ -1308,12 +1413,127 @@ def _build_balances(posted: list[tuple[str, dict, str]], date_from: str | None, 
     return balances
 
 
+# The source keys an entry's number counts under, first one set wins (_je_source).
+_NUMBER_SOURCE_KEYS = ("doc_id", "cn_id", "dn_id", "list_id")
+# Past this many entries a whole-ledger read is cheaper than reading each one's record.
+_SCOPED_NUMBERING_MAX = 500
+
+
+def _je_source(entity_id: str, meta: dict | None) -> str:
+    """The record a journal entry's number counts under: "" for an entry posted for none."""
+    found = source_meta(entity_id, meta or {})
+    return str(next((found[k] for k in _NUMBER_SOURCE_KEYS if found.get(k)), ""))
+
+
+async def _je_ordinals(session: AsyncSession, company_id: uuid.UUID,
+                       je_ids: list[str] | None = None) -> dict[str, tuple[str, int]]:
+    """Where each journal entry stands in the order it was made: {je_id: (source, n)}.
+
+    ``source`` is the record the entry was posted for (a document, note or list; "" for any
+    other) and ``n`` counts that source's entries, oldest first, in ledger order (an entry
+    counts once, at its first created event). The ledger only ever grows, so an entry's place
+    never moves; nothing is stored, and the same read answers the same way every time.
+
+    Given ``je_ids`` (a page of the journal), only those entries are placed (ACC-012), and the
+    read stays as small as the page: each entry's first created event, then one count over the
+    plain entries made before it and the entries of the records it was posted for. The places
+    are exactly those of the whole-ledger reading."""
+    from celerp.models.ledger import LedgerEntry
+
+    created = (LedgerEntry.company_id == company_id, LedgerEntry.event_type == "acc.journal_entry.created")
+    wanted = sorted({je_id.removesuffix(REVERSAL_SUFFIX) for je_id in je_ids or ()})
+    if je_ids is None or len(wanted) > _SCOPED_NUMBERING_MAX:
+        rows = (await session.execute(
+            select(LedgerEntry.entity_id, LedgerEntry.metadata_).where(*created).order_by(LedgerEntry.id)
+        )).all()
+        counts: dict[str, int] = {}
+        out: dict[str, tuple[str, int]] = {}
+        for entity_id, meta in rows:
+            if entity_id in out:
+                continue
+            source = _je_source(entity_id, meta)
+            counts[source] = counts.get(source, 0) + 1
+            out[entity_id] = (source, counts[source])
+        return out
+    if not wanted:
+        return {}
+
+    async def first_sources(condition) -> dict[str, tuple[int, str]]:
+        """{entry: (its first created event, its source)} for the entries ``condition`` names:
+        every created event of theirs is read, so the first one is the first one made."""
+        found: dict[str, tuple[int, dict | None]] = {}
+        for entity_id, row_id, meta in (await session.execute(
+            select(LedgerEntry.entity_id, LedgerEntry.id, LedgerEntry.metadata_).where(*created, condition)
+        )).all():
+            if entity_id not in found or row_id < found[entity_id][0]:
+                found[entity_id] = (row_id, meta)
+        return {e: (row_id, _je_source(e, meta)) for e, (row_id, meta) in found.items()}
+
+    sources = {e: source for e, (_, source) in (await first_sources(LedgerEntry.entity_id.in_(wanted))).items()}
+    out: dict[str, tuple[str, int]] = {}
+    plain = sorted(e for e, source in sources.items() if not source)
+    if plain:
+        # A plain entry's place among the plain ones, counted in the database in one pass over the
+        # created events (window functions, no join, whatever the table's statistics say); only the
+        # page's rows come back. No source key set is exactly _je_source's "": source_meta only
+        # rewrites a list_id that is already set.
+        events = select(
+            LedgerEntry.entity_id, LedgerEntry.id,
+            (func.row_number().over(partition_by=LedgerEntry.entity_id, order_by=LedgerEntry.id) == 1).label("first"),
+            and_(*(func.coalesce(LedgerEntry.metadata_[k].as_string(), "") == "" for k in _NUMBER_SOURCE_KEYS)).label("plain"),
+        ).where(*created).subquery()
+        counted = select(
+            events.c.entity_id, events.c.first, events.c.plain,
+            func.sum(case((and_(events.c.first, events.c.plain), 1), else_=0)).over(order_by=events.c.id).label("n"),
+        ).subquery()
+        for entity_id, n in (await session.execute(
+            select(counted.c.entity_id, counted.c.n).where(counted.c.first, counted.c.plain, counted.c.entity_id.in_(plain))
+        )).all():
+            out[entity_id] = ("", int(n))
+    named = sorted({source for source in sources.values() if source})
+    if named:
+        # A record's entries are few: read every entry that can name one of the records
+        # (linked_events), take each one's first created event, and count them per record in the
+        # order they were made, as the whole-ledger reading does.
+        dialect = session.get_bind().dialect.name
+        linked = {e for e, in (await session.execute(
+            select(LedgerEntry.entity_id).where(*created, or_(*(linked_events(source, dialect) for source in named)))
+        )).all()}
+        counts: dict[str, int] = {}
+        for entity_id, (_, source) in sorted((await first_sources(LedgerEntry.entity_id.in_(sorted(linked)))).items(),
+                                             key=lambda item: item[1][0]):
+            if source in named:
+                counts[source] = counts.get(source, 0) + 1
+                if sources.get(entity_id) == source:
+                    out[entity_id] = (source, counts[source])
+    return out
+
+
+def _entry_number(je_id: str, ref: dict | None, ordinals: dict[str, tuple[str, int]]) -> str:
+    """The number a journal entry is known by. An entry posted for a document reads as that
+    document's number (its later entries -2, -3, ...); any other reads JE-nnnnn. The row that
+    reverses an entry voided out of a locked period takes the entry's number with -R."""
+    original = je_id.removesuffix(REVERSAL_SUFFIX)
+    suffix = "-R" if original != je_id else ""
+    placed = ordinals.get(original)
+    if placed is None:
+        # An entry whose creation is not in the ledger rows read (an older import): a number
+        # worked out from its id alone, so it is still the same every time.
+        return "JE-" + hashlib.sha1(original.encode()).hexdigest()[:8].upper() + suffix
+    source, n = placed
+    if source and ref:
+        base = str(ref.get("doc_ref") or source)
+        return (base if n == 1 else f"{base}-{n}") + suffix
+    return f"JE-{n:05d}{suffix}"
+
+
 async def _journal_payload(
     session: AsyncSession, company_id: uuid.UUID,
     date_from: str | None, date_to: str | None,
     filt: _JournalFilter | None = None,
     survivors: dict[str, str] | None = None,
     entry_ids: list[str] | None = None,
+    page: tuple[int | None, int, str | None] | None = None,
 ) -> tuple[dict, dict, str]:
     """The journal, its source-doc refs and the base currency.
 
@@ -1323,7 +1543,9 @@ async def _journal_payload(
     here for the same reason: both books, and both of their exports, narrow alike.
     Given the merge survivors, each line also carries its ``party_id`` (_line_party),
     read from the stored line it was built from, so a reader never has to line the
-    stored lines up with these again.
+    stored lines up with these again. Given a ``page`` (_paged), the answer is that page,
+    and only its entries are numbered (ACC-012), unless a search term needs every number to
+    match against.
     """
     _require_date_range(date_from, date_to)
     rows = await journal_rows(session, company_id, include_void=True, entry_ids=entry_ids)
@@ -1345,6 +1567,9 @@ async def _journal_payload(
     ).scalars().all()
     account_names = {a.code: a.name for a in accounts}
     refs = await _je_doc_refs(session, company_id, [je_id for je_id, _, _ in rows])
+    # A search can find an entry by its number, so it numbers every entry first; otherwise
+    # only the entries answered are numbered, once the filter and the page have cut them.
+    ordinals = await _je_ordinals(session, company_id) if filt is not None and filt.terms else None
     base = await _base_currency(session, company_id)
 
     total_debit = Decimal(0)
@@ -1396,6 +1621,8 @@ async def _journal_payload(
                 lines[-1]["party_id"] = _line_party(refs, je_id, entry, survivors)
         out = {
             "je_id": je_id,
+            # The number it is read by (ACC-004): derived from the ledger, never stored.
+            "entry_no": _entry_number(je_id, ref, ordinals) if ordinals is not None else None,
             "ts": ts,
             "memo": _je_memo(state.get("memo", ""), ref),
             "status": state.get("status"),
@@ -1411,13 +1638,13 @@ async def _journal_payload(
             "lines": lines,
             "fx": entry_fx,
         }
-        if filt is not None and not filt.matches(out):
+        if filt is not None and not filt.matches(out, ref):
             continue
         total_debit = money_total((total_debit, entry_debit))
         total_credit = money_total((total_credit, entry_credit))
         entries_out.append(out)
 
-    return ({
+    payload = {
         "date_from": date_from,
         "date_to": date_to,
         "entries": entries_out,
@@ -1427,16 +1654,25 @@ async def _journal_payload(
         # the page, the print sheet and the CSV cannot disagree about whether
         # what they are showing is the whole book.
         "filtered": bool(filt and filt.active),
-    }, refs, base)
+    }
+    if page is not None:
+        payload = _paged(payload, page)
+    if ordinals is None:
+        shown = payload["entries"]
+        ordinals = await _je_ordinals(session, company_id, [e["je_id"] for e in shown])
+        for e in shown:
+            e["entry_no"] = _entry_number(e["je_id"], refs.get(e["je_id"]), ordinals)
+    return payload, refs, base
 
 
 @router.get("/journal", openapi_extra={"x-celerp-agent": True}, summary="List journal entries with their lines, source documents and currency details, filtered by date or account.")
 async def journal(
     date_from: str | None = None,
     date_to: str | None = None,
-    q: str | None = None,
     company_id: uuid.UUID = Depends(get_current_company_id),
     _: None = require_permission("view_financial_reports"),
+    filt: _JournalFilter = Depends(_journal_query),
+    page: tuple[int | None, int, str | None] = Depends(_journal_page),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     """Journal: every entry with its lines, source-doc link, and FX info.
@@ -1445,12 +1681,15 @@ async def journal(
     hiding voids would misstate it - but they are excluded from the period totals.
 
     `q` is the one search box: comma-separated terms that OR together, each tried
-    against an account code, free text, or a figure. A narrowed answer says so in
-    `filtered` and its totals are the totals of what it returned.
+    against an account code, free text, or a figure. `account`, `doc_type` (a document
+    type, "payment" or "manual"), `status` ("posted" or "voided"), `min_amount` and
+    `max_amount` each narrow further. A narrowed answer says so in `filtered` and its
+    totals are the totals of what it returned. `limit` (1 to 500) and `offset` cut the
+    answer into pages, newest first; without a limit the answer is the whole journal.
+    `entry` (a journal entry id) asks for the page that holds that entry instead of `offset`.
     """
-    filt = _journal_filter(q)
     payload, _refs, _base = await _journal_payload(
-        session, company_id, date_from, date_to, filt)
+        session, company_id, date_from, date_to, filt, page=page)
     return payload
 
 
@@ -1623,9 +1862,10 @@ def _expand_item_lines(lines: list[dict], ref: dict | None, base: str) -> tuple[
 async def extended_journal(
     date_from: str | None = None,
     date_to: str | None = None,
-    q: str | None = None,
     company_id: uuid.UUID = Depends(get_current_company_id),
     _: None = require_permission("view_financial_reports"),
+    filt: _JournalFilter = Depends(_journal_query),
+    page: tuple[int | None, int, str | None] = Depends(_journal_page),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     """The journal with the item behind each posting named, where it can be.
@@ -1643,9 +1883,8 @@ async def extended_journal(
     any item detail is derived, so a search can never give the two books
     different entry sets.
     """
-    filt = _journal_filter(q)
     payload, refs, base = await _journal_payload(
-        session, company_id, date_from, date_to, filt)
+        session, company_id, date_from, date_to, filt, page=page)
     for entry in payload["entries"]:
         lines, status = _expand_item_lines(entry["lines"], refs.get(entry["je_id"]), base)
         entry["lines"] = lines

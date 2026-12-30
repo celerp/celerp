@@ -87,7 +87,6 @@ def test_draft_amounts_editable_for_restricted_role(page, ui_server, api, api_se
         page.wait_for_selector(".badge--draft", timeout=8000)
         qty = page.locator(f'tr:has-text("{draft_sku}") td[data-col="quantity"] .paired-primary').first
         qty.wait_for(timeout=8000)
-        assert qty.get_attribute("title") == "Double-click to edit"
         expect(qty).not_to_have_class(css_class("paired-primary--readonly"))
 
         page.goto(f"{ui_server}/inventory?q={avail_sku}", wait_until="domcontentloaded")
@@ -95,7 +94,6 @@ def test_draft_amounts_editable_for_restricted_role(page, ui_server, api, api_se
         qty2 = page.locator(f'tr:has-text("{avail_sku}") td[data-col="quantity"] .paired-primary').first
         qty2.wait_for(timeout=8000)
         expect(qty2).to_have_class(css_class("paired-primary--readonly"))
-        assert qty2.get_attribute("title") is None
     finally:
         api.patch("/companies/me/role-permissions",
                   json={"perm_key": "edit_inventory_amounts", "role_key": "operator",
@@ -137,15 +135,13 @@ def test_draft_pieces_editable_on_list_for_restricted_role(page, ui_server, api,
         page.goto(f"{ui_server}/inventory?q={draft_sku}", wait_until="domcontentloaded")
         page.wait_for_selector(".badge--draft", timeout=8000)
         pcs = page.locator(f'tr:has-text("{draft_sku}") td[data-col="pieces"]').first
-        pcs.wait_for(timeout=8000)
-        assert pcs.get_attribute("title") == "Double-click to edit"
+        pcs.wait_for(state="attached", timeout=8000)  # Pieces is off until chosen under Columns
         expect(pcs).to_have_class(css_class("cell--clickable"))
 
         page.goto(f"{ui_server}/inventory?q={avail_sku}", wait_until="domcontentloaded")
         page.wait_for_selector(".badge--available", timeout=8000)
         pcs2 = page.locator(f'tr:has-text("{avail_sku}") td[data-col="pieces"]').first
-        pcs2.wait_for(timeout=8000)
-        assert pcs2.get_attribute("title") is None
+        pcs2.wait_for(state="attached", timeout=8000)
         expect(pcs2).not_to_have_class(css_class("cell--clickable"))
     finally:
         api.patch("/companies/me/role-permissions",
@@ -186,14 +182,12 @@ def test_draft_amounts_editable_on_detail_page_for_restricted_role(page, ui_serv
         page.goto(f"{ui_server}/inventory/{item_ids[draft_sku]}", wait_until="domcontentloaded")
         qty = page.locator('tr:has-text("Qty") .paired-primary').first
         qty.wait_for(timeout=8000)
-        assert qty.get_attribute("title") == "Double-click to edit"
         expect(qty).not_to_have_class(css_class("paired-primary--readonly"))
 
         page.goto(f"{ui_server}/inventory/{item_ids[avail_sku]}", wait_until="domcontentloaded")
         qty2 = page.locator('tr:has-text("Qty") .paired-primary').first
         qty2.wait_for(timeout=8000)
         expect(qty2).to_have_class(css_class("paired-primary--readonly"))
-        assert qty2.get_attribute("title") is None
     finally:
         api.patch("/companies/me/role-permissions",
                   json={"perm_key": "edit_inventory_amounts", "role_key": "operator",

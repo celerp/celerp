@@ -4,6 +4,8 @@
 """Group 9: Bulk actions — inventory checkboxes + bulk operations."""
 import pytest
 
+from .conftest import open_more
+
 from .conftest import answer_confirms
 
 pytestmark = pytest.mark.browser
@@ -173,11 +175,15 @@ def test_writeoff_journey_terminal_and_undo(page, ui_server, api):
     assert api.get(f"/items/{iid}").json()["status"] == "available"  # nothing disposed yet
 
     page.get_by_role("button", name="Write off stock").click()
-    page.get_by_role("button", name="Undo inventory adjustment").wait_for(state="visible", timeout=10000)
+    # Undo is the closed write-off's only action, so it sits in More (GEN-064).
+    page.get_by_role("button", name="Write off stock").wait_for(state="detached", timeout=10000)
+    page.locator(".doc-more-menu button", has_text="Undo inventory adjustment").wait_for(
+        state="attached", timeout=10000)
     assert api.get(f"/items/{iid}").json()["status"] == "disposed"
 
     # The write-off reloads the page; a click before htmx has loaded sends nothing.
     page.wait_for_load_state("load")
+    open_more(page)
     page.get_by_role("button", name="Undo inventory adjustment").click()
     page.get_by_role("button", name="Write off stock").wait_for(state="visible", timeout=10000)
     assert api.get(f"/items/{iid}").json()["status"] == "available"

@@ -88,3 +88,19 @@ def test_inventory_attribute_funnel(page, ui_server, api):
         f"stone_type funnel should leave only Ruby: {body2[:300]}"
     )
     page.screenshot(path=str(SHOTS / "inventory-attribute-funnel.png"), full_page=True)
+
+
+@pytest.mark.parametrize("path", ["/inventory", "/inventory?status=sold", "/inventory?status=archived", "/inventory?status=disposed"])
+@pytest.mark.parametrize("width", [1440, 390])
+def test_inventory_status_cards_fill_the_row_and_no_type_row(page, ui_server, api, path, width):
+    """INV-008 / INV-009 / INV-005: every inventory view has no type tabs row, and its status cards
+    share the full row width (wrapping at phone width) like the sales lists."""
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(f"{ui_server}{path}", wait_until="domcontentloaded")
+    page.wait_for_selector(".list-page .status-card")
+    assert page.locator("#inventory-type-tabs").count() == 0
+    row = page.locator(".list-page .status-cards").bounding_box()
+    cards = [c.bounding_box() for c in page.locator(".list-page .status-card").all()]
+    first_line = [c for c in cards if abs(c["y"] - cards[0]["y"]) < 2]
+    assert abs((first_line[-1]["x"] + first_line[-1]["width"]) - (row["x"] + row["width"])) < 2, (row, cards)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")

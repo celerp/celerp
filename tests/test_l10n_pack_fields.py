@@ -264,3 +264,21 @@ def test_pack_field_save_refused(monkeypatch, status):
         r = c.patch("/things/c1/pack-fields/ph_rdo", data={"value": "456"})
     assert r.status_code == 200 and "123" in r.text, r.text
     assert "Value refused" in r.headers.get("HX-Trigger", ""), r.headers
+
+
+def test_a_void_document_offers_no_pack_field_edit(monkeypatch):
+    """A void document is read only (GEN-078): its country fields are shown, never offered for
+    an edit; a draft offers it."""
+    from fasthtml.common import to_xml
+    from ui.components import pack_fields
+    from ui.routes import documents
+
+    monkeypatch.setattr(pack_fields, "effective_field_schema",
+                        lambda settings, entity="item": [{"key": "zz_series", "label": "Series"}] if entity == "document" else [])
+    offered = {}
+    for status in ("void", "draft"):
+        html = to_xml(documents._doc_detail({"id": "doc:inv-1", "doc_type": "invoice", "status": status, "currency": "USD",
+                                             "total": 10.0, "line_items": [], "attributes": {"zz_series": "A"}}, role="owner"))
+        assert "Series" in html, status
+        offered[status] = "/docs/doc:inv-1/pack-fields/zz_series/edit" in html
+    assert offered == {"void": False, "draft": True}

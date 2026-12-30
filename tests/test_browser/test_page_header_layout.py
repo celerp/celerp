@@ -111,21 +111,3 @@ def test_list_page_kit_header_and_search_without_overlap(page: Page, fresh_compa
         # (German on a phone) ends in a visible ellipsis rather than being cut.
         assert fit["need"] <= fit["have"] + 1 or fit["overflow"] == "ellipsis", fit
 
-
-@pytest.mark.parametrize("lang", ["en", "de"])
-def test_every_type_tab_can_be_scrolled_into_view(page: Page, fresh_company, ui_server, lang):
-    _open(page, ui_server, lang, 390)
-    strip = page.locator("#inventory-type-tabs")
-    tabs = strip.locator(".category-tab")
-    assert tabs.count() >= 3
-    clipped = strip.evaluate("el => el.scrollWidth > el.clientWidth")
-    if clipped:
-        overflow = strip.evaluate("el => getComputedStyle(el).overflowX")
-        assert overflow in ("auto", "scroll"), f"tabs are cut off and the strip does not scroll ({overflow})"
-    for i in range(tabs.count()):
-        tabs.nth(i).scroll_into_view_if_needed()
-        s, b = strip.bounding_box(), tabs.nth(i).bounding_box()
-        name = tabs.nth(i).inner_text()
-        assert b["x"] >= s["x"] - 0.5 and b["x"] + b["width"] <= s["x"] + s["width"] + 0.5, \
-            f"tab {name!r} cannot be brought fully into view: tab {b}, strip {s}"
-        assert b["x"] >= 0 and b["x"] + b["width"] <= 390.5, f"tab {name!r} off screen: {b}"

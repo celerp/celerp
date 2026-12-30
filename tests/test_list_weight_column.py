@@ -35,7 +35,7 @@ def test_weight_shows_its_unit_and_a_dash_when_unknown():
         _row("Q-2", total_weight=None, weight_unit=None, has_weight=True),
     ]))
     assert i18n.t("th.weight") in _headers(html)
-    cells = re.findall(r'<td class="cell--number">(.*?)</td>', html, re.S)
+    cells = re.findall(r'<td[^>]*class="cell--number"[^>]*>(.*?)</td>', html, re.S)
     assert any(c.startswith("4 ") and "kg" in c for c in cells), cells
     q2 = re.search(r"Q-2.*?</tr>", html, re.S).group(0)
     assert "4 " not in q2

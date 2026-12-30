@@ -68,3 +68,35 @@ def test_the_picker_lists_columns_in_the_saved_order(page, ui_server, api):
     saved_column_layout(api, "inventory", lambda l: l.get("order") == order)
     _open(page, ui_server)
     assert page.evaluate(picker) == order
+
+
+def test_a_saved_setup_shows_on_a_browser_whose_storage_was_cleared(page, ui_server, api):
+    """The setup lives on the server, not in the browser: clearing the browser's storage (a new
+    browser, a private window, cleared site data) still shows the columns the user saved."""
+    api.post("/items", json={"sku": f"CLR-{uuid.uuid4().hex[:8]}", "name": "Cleared Item",
+                             "quantity": 1, "sell_by": "piece"}).raise_for_status()
+    _open(page, ui_server)
+    key = page.locator("#col-mgr-menu input[name=cols]:checked").first.get_attribute("value")
+    _toggle(page, key)
+    saved_column_layout(api, "inventory", lambda l: (l.get("vis") or {}).get(key) is False)
+    page.evaluate("localStorage.clear()")
+    _open(page, ui_server)
+    assert not page.evaluate(_SHOWN, key), f"column {key} saved hidden shows again once the browser storage is cleared"
+
+
+def test_a_user_with_no_saved_setup_sees_the_default_columns(page, ui_server, api):
+    """Nothing saved and no browser copy: the list opens with its default columns, sends no
+    column setup write and raises no script error."""
+    api.post("/items", json={"sku": f"DEF-{uuid.uuid4().hex[:8]}", "name": "Default Item",
+                             "quantity": 1, "sell_by": "piece"}).raise_for_status()
+    assert api.get("/companies/me/column-prefs").json() == {}
+    errors: list[str] = []
+    writes: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("request", lambda r: writes.append(r.url) if "/column-prefs" in r.url else None)
+    _open(page, ui_server)
+    page.wait_for_timeout(500)
+    defaults = page.eval_on_selector_all("#col-mgr-menu input[name=cols]:checked", "cs => cs.map(c => c.value)")
+    assert defaults and all(page.evaluate(_SHOWN, k) for k in defaults)
+    assert (errors, writes) == ([], [])
+    assert api.get("/companies/me/column-prefs").json() == {}

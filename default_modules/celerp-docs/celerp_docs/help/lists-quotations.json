@@ -11,12 +11,16 @@
   ],
   "routes": [
     "/lists",
+    "/lists?type=quotation",
+    "/lists?type=shipping_doc",
+    "/lists?type=transfer",
+    "/lists?type=writeoff",
     "/lists/{entity_id}",
     "/lists/import"
   ],
   "permission": "view_documents",
   "order": 3,
-  "checked": "c54128051fd658b15ce9991c66102a7ff975e0749ae6e6b903366244e17a9c2f",
+  "checked": "6734af3bc71a163e3719beb0f82bec064dabcb3ff4ac77f197010a71628e1e39",
   "steps": [
     {
       "text": "Open {lists} from the sidebar, then click {new} to start a draft.",
@@ -36,7 +40,7 @@
       }
     },
     {
-      "text": "Click a list or quotation to open it. Its lines show each item with its quantity, price and line total; on a draft you add or change the lines here.",
+      "text": "Click a list or quotation to open it. Its lines show each item with its quantity, price and line total; on a draft you add or change the lines here. A transfer also shows a summary strip: its reference, issue date, the location its items were moved to and how many items it holds.",
       "labels": {},
       "image": "img/lists-quotations-2.webp",
       "capture": {

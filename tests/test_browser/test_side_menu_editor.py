@@ -36,7 +36,7 @@ def _group_row(editor):
 
 def _menu_labels(page: Page, gid: str) -> list[str]:
     links = page.locator(f"nav.sidebar .sidebar-group[data-group='{gid}'] .sidebar-group-items a.nav-link")
-    return [s.strip() for s in links.all_inner_texts()]
+    return [s.strip() for s in links.all_text_contents()]  # a closed group's links are hidden
 
 
 def _row(editor, label: str):
@@ -64,7 +64,10 @@ def test_hide_move_and_reset_show_in_the_side_menu_on_the_same_page(page: Page, 
 
     # The redrawn side menu still folds its groups.
     group = page.locator(f"nav.sidebar .sidebar-group[data-group='{gid}']")
-    expect(group).to_have_class(css_class("sidebar-group--open"))  # groups open by default
+    # A group the page is not in starts closed (GEN-075); the arrow opens it and closes it again.
+    expect(group).not_to_have_class(css_class("sidebar-group--open"))
+    group.locator(".sidebar-group-arrow").click()
+    expect(group).to_have_class(css_class("sidebar-group--open"))
     group.locator(".sidebar-group-arrow").click()
     expect(group).not_to_have_class(css_class("sidebar-group--open"))
     group.locator(".sidebar-group-arrow").click()
@@ -75,7 +78,7 @@ def test_hide_move_and_reset_show_in_the_side_menu_on_the_same_page(page: Page, 
     expect(page.locator(f"nav.sidebar .sidebar-group[data-group='{gid}'] a.nav-link").first).to_be_visible()
     page.wait_for_function(
         "([gid, want]) => [...document.querySelectorAll(`nav.sidebar .sidebar-group[data-group='${gid}'] .sidebar-group-items a.nav-link`)]"
-        ".map(a => a.innerText.trim()).join('|') === want", arg=[gid, "|".join(before)])
+        ".map(a => a.textContent.trim()).join('|') === want", arg=[gid, "|".join(before)])
 
 
 def test_a_change_saved_elsewhere_is_kept_when_the_page_saves(page: Page, ui_server, fresh_company):
@@ -109,4 +112,5 @@ def test_the_menu_button_opens_the_side_menu_after_a_save_on_a_phone(page: Page,
 
     page.locator(".sidebar-toggle").click()
     expect(page.locator("nav.sidebar.sidebar--open")).to_be_visible()
+    page.locator(f"nav.sidebar .sidebar-group[data-group='{gid}'] .sidebar-group-arrow").click()
     expect(page.locator("nav.sidebar a.nav-link", has_text=label).first).to_be_visible()

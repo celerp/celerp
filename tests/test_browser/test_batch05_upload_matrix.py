@@ -2,6 +2,7 @@
 import pytest
 from playwright.sync_api import expect
 from upload_matrix_helpers import FILES, OWNERS
+from .conftest import open_tab
 
 pytestmark=pytest.mark.browser
 
@@ -17,8 +18,8 @@ def test_attachment_files_card_matrix(page, ui_server, api, resource, kind, post
         assert r.status_code==200,r.text
     url=f'{ui_server}/{resource}/{eid}'
     page.goto(url,wait_until='domcontentloaded')
-    section=page.locator('.doc-internal').filter(has=page.locator('[id^="files-section-"]'))
-    section.locator('summary').click()
+    open_tab(page,'files')
+    section=page.locator('#dv-pane-files')
     for name,mime,body in FILES:
         try:
             section.locator('[id^="file-drop-input-"]').set_input_files({'name':name,'mimeType':mime,'buffer':body})

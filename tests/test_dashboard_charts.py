@@ -148,7 +148,8 @@ def test_activity_footer_no_see_all_without_history_url():
     assert "See All" not in xml
 
 
-_TAB_LABEL = re.compile(r'class="category-tab ?[^"]*"[^>]*>([^<(]+?) \(\d+\)</a>')
+# The inventory list names its categories in the Category filter, each with its count (GEN-069).
+_TAB_LABEL = re.compile(r'<option value="[^"]+"(?: selected)?>([^<(]+?) \(\d+\)</option>')
 
 
 @pytest.mark.asyncio

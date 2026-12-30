@@ -98,6 +98,8 @@ def test_invoice_address_picker_select(page, ui_server, draft_invoice_id, api):
     body = page.locator("body").inner_text()
     assert "Internal Server Error" not in body
 
+    # The From card starts closed (GEN-063); open it as a user would.
+    page.locator(".doc-card-from > summary").click()
     # The picker renders as a <select> in editing mode whose hx-patch targets the
     # company_address field (its form name is "value", not "company_address").
     sel = page.locator('select[hx-patch*="field/company_address"]')

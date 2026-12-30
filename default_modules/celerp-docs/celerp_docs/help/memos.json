@@ -6,7 +6,7 @@
   "routes": ["/docs?type=memo"],
   "permission": "view_documents",
   "order": 2,
-  "checked": "5a0df0ef8409c896ac95eacd5a794599a8faa7715df822dd431e91d8fb047b49",
+  "checked": "e5133a03c957e0d8ded38919f05da3566e89860350d76c7e9a46359bd156e917",
   "steps": [
     {
       "text": "Open {co} from the sidebar and click {new} to start a memo for the customer receiving the goods.",

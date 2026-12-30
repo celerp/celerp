@@ -18,7 +18,8 @@ from ui import i18n
 _ROOT = Path(__file__).resolve().parent.parent
 _LIBRARY = _ROOT / "default_modules/celerp-verticals/celerp_verticals/categories"
 _DE = {"Accept-Language": "de"}
-_TAB_LABEL = re.compile(r'class="category-tab ?[^"]*"[^>]*>([^<(]+?) \(\d+\)</a>')
+# The inventory list names its categories in the Category filter, each with its count (GEN-069).
+_TAB_LABEL = re.compile(r'<option value="[^"]+"(?: selected)?>([^<(]+?) \(\d+\)</option>')
 
 
 async def _gem_company(owner_ui) -> None:

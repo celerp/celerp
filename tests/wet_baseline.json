@@ -255,14 +255,6 @@
     },
     {
       "members": [
-        "ui/routes/inventory.py::_inventory_type_tabs._tab",
-        "ui/routes/inventory.py::_status_tabs._tab"
-      ],
-      "keep": "ui/routes/inventory.py::_status_tabs._tab",
-      "approval": "initial inventory"
-    },
-    {
-      "members": [
         "ui/routes/inventory.py::setup_routes.bulk_item_expire",
         "ui/routes/inventory.py::setup_routes.bulk_item_make_available",
         "ui/routes/inventory.py::setup_routes.bulk_item_revert_to_draft"

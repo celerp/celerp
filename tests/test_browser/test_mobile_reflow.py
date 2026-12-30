@@ -110,6 +110,9 @@ def test_the_stock_merge_journey_fits_a_phone_screen(page, ui_server, fresh_comp
             box = tab.bounding_box()
             assert box["x"] >= edge["x"] - 0.5 and box["x"] + box["width"] <= edge["x"] + edge["width"] + 0.5
     _fits(page, "after reaching the tabs")
+    # Inventory categories are picked in the Category filter (GEN-069 took out their tab strip);
+    # it fits the phone as the strip did.
+    _on_screen(page, "select[name=category]", "inventory list")
 
     # The inventory table keeps its own sideways scroll, however wide it gets.
     wide = page.evaluate("""() => {

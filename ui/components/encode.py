@@ -11,8 +11,11 @@ FastHTML elements. ``scripts/sink_check.py`` refuses the raw primitives everywhe
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+from functools import lru_cache
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from fastcore.xml import to_xml
@@ -20,6 +23,22 @@ from markdown_it import MarkdownIt
 from starlette.responses import HTMLResponse
 
 from celerp.services.app_paths import is_app_local_path
+
+# ---------------------------------------------------------------- static files
+_STATIC_DIR = Path(__file__).resolve().parents[1] / "static"
+
+
+@lru_cache(maxsize=None)
+def _static_version(name: str) -> str:
+    return hashlib.md5((_STATIC_DIR / name).read_bytes()).hexdigest()[:8]
+
+
+def static_url(name: str) -> str:
+    """The address of a file under ui/static, with a version taken from the file's content
+    (GEN-117): the address changes whenever the file does, so a browser never keeps the old
+    copy after an update. Every script and stylesheet is linked through this."""
+    return f"/static/{name}?v={_static_version(name)}"
+
 
 # ---------------------------------------------------------------- script
 # A script never holds a value written into its source by a template. A handler or a one-line
@@ -97,6 +116,15 @@ def css_color(v) -> str | None:
     """*v* when it is a hex colour (what a colour input submits), otherwise None, so a stored
     value can never add its own declarations to a style attribute."""
     return v if isinstance(v, str) and _HEX_COLOR.fullmatch(v) else None
+
+
+_CSS_STRING_BREAKERS = re.compile(r"[\"'\\;{}<>()\r\n]")
+
+
+def css_string(v) -> str:
+    """*v* as a quoted CSS string for a custom property (``--x: "Not set"``): the characters that
+    could end the string or the declaration are dropped, so a translation can never add its own."""
+    return '"' + _CSS_STRING_BREAKERS.sub("", str(v)) + '"'
 
 
 # ---------------------------------------------------------------- markup

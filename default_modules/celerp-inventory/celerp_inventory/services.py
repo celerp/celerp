@@ -52,6 +52,7 @@ from celerp.services.company_lock import holds_company_lock, lock_company, lock_
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
 from celerp.services.lot_origin import (
     DELETED,
+    RESTORE_ONLY,
     book_lot_value,
     is_deleted,
     place_company_stock,
@@ -3279,6 +3280,7 @@ class ImportBuild:
     locations_to_create: list[str]
     rows: list[dict]                # input rows with each category resolved to its canonical key
     cost_refused: set[tuple[int, str]]  # (row, cost column) of each cost cell refused unread
+    category_keys: frozenset[str] = frozenset()  # every category the company has (settings and items)
 
 
 def import_created_item_id(company_id, key: str) -> str:
@@ -3784,6 +3786,7 @@ async def build_import_records(
     return ImportBuild(
         records=records, record_rows=record_rows, errors=errors,
         locations_to_create=loc_names_needed, rows=resolved_rows, cost_refused=cost_refused,
+        category_keys=frozenset(category_keys),
     )
 
 
@@ -3821,6 +3824,7 @@ class ImportPlan:
     summary_rows: list[int]          # rows named like a total, with no SKU
     duplicate_groups: list[dict]     # {"sku", "rows", "quantity", "conflict"} for each SKU on several rows
     cost_changes: list[dict]         # {"row", "sku", "old", "new"}: each lot whose cost (whole value) the rows change
+    category_warnings: list[dict]    # {"code", "category", "use"?, "rows"}: never blockers (_category_warnings)
     operation_key: str
     semantic_fingerprint: str        # changes whenever what the rows would write changes
 
@@ -4150,6 +4154,39 @@ def _canonical_money(rows: list[dict], skip: set[int], currency: str) -> tuple[l
     return out, errors
 
 
+def _category_warnings(rows: list[dict], included: list[int], category_keys, settings: dict) -> list[dict]:
+    """What the review warns about the rows' categories (INV-014); a warning never blocks.
+
+    ``category_case``: a category the rows use differs only by case from another the rows or the
+    company use (Cheese and cheese), which would keep two categories; ``use`` names the one to keep:
+    one with fields of its own, else one the company has, else the spelling most rows use.
+    ``category_no_schema``: a category with no fields of its own, so its items carry only the
+    shared item fields. Case is ignored for the duplicate check only. ``rows`` are 1-based."""
+    from celerp.services.field_schema import all_category_schemas
+
+    used: dict[str, list[int]] = {}
+    for n in included:
+        name = str(rows[n - 1].get("category") or "").strip()
+        if name:
+            used.setdefault(name, []).append(n)
+    with_fields = {k for k, fields in all_category_schemas(settings or {}).items() if fields}
+    spellings: dict[str, set[str]] = {}
+    for name in {*used, *category_keys}:
+        spellings.setdefault(name.casefold(), set()).add(name)
+    warnings: list[dict] = []
+    variants: set[str] = set()
+    for names in spellings.values():
+        if len(names) < 2 or not names & used.keys():
+            continue
+        use = min(names, key=lambda k: (k not in with_fields, k not in category_keys, -len(used.get(k, ())), k))
+        for name in sorted(names & used.keys() - {use}):
+            variants.add(name)
+            warnings.append({"code": "category_case", "category": name, "use": use, "rows": used[name]})
+    warnings.extend({"code": "category_no_schema", "category": name, "rows": rows_}
+                    for name, rows_ in sorted(used.items()) if name not in with_fields and name not in variants)
+    return warnings
+
+
 async def build_import_plan(
     session: AsyncSession,
     company_id,
@@ -4257,6 +4294,7 @@ async def build_import_plan(
         rows=build.rows, records=build.records, record_rows=build.record_rows, errors=errors,
         locations_to_create=build.locations_to_create, decisions=decisions,
         summary_rows=summary_rows, duplicate_groups=duplicate_groups, cost_changes=cost_changes,
+        category_warnings=_category_warnings(build.rows, included, build.category_keys, settings),
         operation_key=operation_key, semantic_fingerprint=_semantic_fingerprint(build, errors, decisions),
     )
 
@@ -4415,8 +4453,7 @@ async def _merge_category_schemas(session: AsyncSession, company_id, incoming: d
     return added
 
 
-# The only way out of Deleted.
-RESTORE_ONLY = refusal("inventory.err_restore_only", "A deleted item comes back only through Restore, as a draft.")
+
 
 # Why stock that has left the books cannot come back through a status edit or take a quantity
 # adjustment, by the status it left them in; each names the action that undoes it, so that

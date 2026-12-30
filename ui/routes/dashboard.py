@@ -12,13 +12,14 @@ from ui.api_client import APIError
 import asyncio
 
 from ui.components.demo_items import DEMO_ITEMS_FILTER, DEMO_ITEMS_URL
+from ui.components.attrs import tip_attrs
 from ui.components.icons import icon, import_icon
 from ui.components.import_access import can_import_documents
 from ui.components.module_off import can_open
 from ui.components.shell import base_shell, page_header, star_supporter_card, page_title
 from ui.components.start_options import start_options, supported_sources
 from ui.config import get_token as _token, get_role as _get_role
-from ui.components.table import fmt_money as _fmt_money
+from ui.components.table import breadcrumbs, fmt_money as _fmt_money
 from ui.i18n import t, get_lang
 from ui.components.funds import fund_waiting_banner
 from ui.components.tax_upgrade import tax_upgrade_links
@@ -27,7 +28,7 @@ from ui.routes.company_backup import SETTINGS as _RESTORE
 from ui.routes.migrations import COMPANY as _MIGRATE
 from ui.routes.setup import has_business_type
 from urllib.parse import urlencode as _urlencode
-from ui.components.encode import js_value, raw_html, safe_url
+from ui.components.encode import js_value, raw_html, safe_url, static_url
 from decimal import Decimal
 from celerp.services.money import to_decimal, to_float
 
@@ -775,6 +776,7 @@ def setup_routes(app):
         if welcome is None and _role_has_permission(settings, role, "manage_company_settings"):
             welcome = star_supporter_card()
         return await base_shell(
+            breadcrumbs([(t("page.dashboard", lang), None)]),
             page_header(t("page.dashboard", lang)),
             Script("window.celerpUseDays && window.celerpUseDays(true);"),
             _finish_setup_banner(company, settings, role),
@@ -1041,26 +1043,22 @@ async def _getting_started_card(token: str, settings: dict, role: str) -> FT | N
     if _role_has_permission(settings, role, "manage_company_lifecycle"):
         options = start_options(restore_href=_RESTORE.base, move_href=_MIGRATE.base,
                                 sources=await supported_sources())
+    # One line until it is opened; the close button is beside it, never inside the summary.
     return Div(
-        Div(
-            H2(t("dashboard.getting_started_title"), cls="section-title"),
-            Div(
-                Label(Input(type="checkbox", id="getting-started-forever", name="forever", value="1",
-                            cls="form-checkbox"),
-                      t("dashboard.getting_started_forever"), cls="form-label--inline getting-started-forever"),
-                Button("×", id="getting-started-dismiss", type="button", cls="getting-started-dismiss",
-                       title=t("settings.dismiss"), aria_label=t("settings.dismiss"),
-                       hx_post="/dashboard/getting-started/dismiss", hx_include="#getting-started-forever",
-                       hx_target="#getting-started-card", hx_swap="outerHTML"),
-                cls="getting-started-close",
-            ),
-            cls="getting-started-head",
+        Details(
+            Summary(icon("chevron-down"), t("dashboard.getting_started_title"), cls="getting-started-title"),
+            P(t("dashboard.getting_started_from_spreadsheet"), cls="getting-started-lead"),
+            Div(*links, cls="getting-started-links"),
+            _getting_started_ai_line(settings, role),
+            P(t("dashboard.getting_started_where"), cls="getting-started-note"),
+            options,
+            Label(Input(type="checkbox", id="getting-started-forever", name="forever", value="1", cls="form-checkbox"),
+                  t("dashboard.getting_started_forever"), cls="form-label--inline getting-started-forever"),
         ),
-        P(t("dashboard.getting_started_from_spreadsheet"), cls="getting-started-lead"),
-        Div(*links, cls="getting-started-links"),
-        _getting_started_ai_line(settings, role),
-        P(t("dashboard.getting_started_where"), cls="getting-started-note"),
-        options,
+        Button(icon("x"), id="getting-started-dismiss", type="button", cls="hint-close",
+               hx_post="/dashboard/getting-started/dismiss", hx_include="#getting-started-forever",
+               hx_target="#getting-started-card", hx_swap="outerHTML",
+               **tip_attrs(t("settings.dismiss"), label=True)),
         raw_html("<!-- /getting-started-card -->"),
         id="getting-started-card",
         cls="getting-started-card",
@@ -1075,10 +1073,9 @@ def _finish_setup_banner(company: dict, settings: dict, role: str) -> FT | str:
         return ""
     return Div(Span(icon("info"), cls="info-banner-icon"),
                A(t("dashboard.finish_setup"), href="/setup/company"),
-               Button("×", type="button", cls="getting-started-dismiss info-banner-close",
-                      title=t("settings.dismiss"), aria_label=t("settings.dismiss"),
+               Button(icon("x"), type="button", cls="hint-close",
                       hx_post="/dashboard/finish-setup/dismiss",
-                      hx_target="#finish-setup-banner", hx_swap="outerHTML"),
+                      hx_target="#finish-setup-banner", hx_swap="outerHTML", **tip_attrs(t("settings.dismiss"), label=True)),
                cls="info-banner", id="finish-setup-banner")
 
 
@@ -1092,10 +1089,9 @@ def _older_stock_banner(settings: dict, role: str) -> FT | str:
     return Div(Span(icon("info"), cls="info-banner-icon"),
                Span(t("dashboard.older_stock_placed"), " ",
                     A(t("dashboard.older_stock_review"), href="/settings/accounting?tab=older-stock")),
-               Button("×", type="button", cls="getting-started-dismiss info-banner-close",
-                      title=t("settings.dismiss"), aria_label=t("settings.dismiss"),
+               Button(icon("x"), type="button", cls="hint-close",
                       hx_post="/dashboard/older-stock/dismiss",
-                      hx_target="#older-stock-banner", hx_swap="outerHTML"),
+                      hx_target="#older-stock-banner", hx_swap="outerHTML", **tip_attrs(t("settings.dismiss"), label=True)),
                cls="info-banner", id="older-stock-banner")
 
 
@@ -1108,10 +1104,9 @@ def _tax_upgrade_banner(settings: dict, role: str) -> FT | str:
         return ""
     return Div(Span(icon("info"), cls="info-banner-icon"),
                Span(t("dashboard.tax_upgrade"), *items),
-               Button("×", type="button", cls="getting-started-dismiss info-banner-close",
-                      title=t("settings.dismiss"), aria_label=t("settings.dismiss"),
+               Button(icon("x"), type="button", cls="hint-close",
                       hx_post="/settings/taxes/upgrade-notice/dismiss",
-                      hx_target="#tax-upgrade-banner", hx_swap="outerHTML"),
+                      hx_target="#tax-upgrade-banner", hx_swap="outerHTML", **tip_attrs(t("settings.dismiss"), label=True)),
                cls="info-banner", id="tax-upgrade-banner")
 
 
@@ -1194,7 +1189,7 @@ def _secondary_kpi_grid(cfg: dict, values: dict, role: str = "owner", settings: 
 # Charts
 # ---------------------------------------------------------------------------
 
-_CHARTJS = "/static/vendor/chartjs/chart.umd.min.js"
+_CHARTJS = static_url("vendor/chartjs/chart.umd.min.js")
 
 
 _MONTH_ABBR = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]

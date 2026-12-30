@@ -25,7 +25,7 @@ from fasthtml.common import to_xml
 from ui import i18n
 from ui.components.table import display_enum
 from ui.routes.inventory import (
-    _inventory_type_tabs,
+    _inventory_column_filters,
     _labor_kind_labels,
     _workflow_section,
     _fmt_minutes,
@@ -37,7 +37,6 @@ _XX = {
     "enum.inventory_type.stocked": "XX_TYPE_STOCKED",
     "enum.labor_kind.hourly": "XX_KIND_HOURLY",
     # module-dict / tuple label
-    "inventory.all_types": "XX_ALL_TYPES",
     # table header
     "inventory.th_station": "XX_TH_STATION",
     # JS data-attr value
@@ -68,12 +67,11 @@ def test_enum_display_label_translates():
     assert display_enum("stocked", domain="inventory_type") == "XX_TYPE_STOCKED"
 
 
-def test_module_tuple_label_and_enum_reach_type_tabs():
-    # module tuple label ("All Types") and the per-type enum labels both render
-    # through t()/display_enum at render time.
-    html = to_xml(_inventory_type_tabs({}))
-    assert "XX_ALL_TYPES" in html
-    assert "XX_TYPE_STOCKED" in html
+def test_enum_labels_reach_the_type_funnel():
+    # the per-type enum labels render through display_enum at render time.
+    funnel = _inventory_column_filters([], [], [], {}, {"inventory_type": "service"})["inventory_type"]
+    assert ("stocked", "XX_TYPE_STOCKED") in funnel["options"]
+    assert funnel["selected"] == ["service"]
 
 
 def test_module_dict_label_translates_labor_kinds():

@@ -1435,15 +1435,16 @@ class TestInventoryPage:
 
     @pytest.mark.asyncio
     async def test_sold_view_total_card_shows_money(self, ui_client):
-        """The sold view's Total card carries the money total of the whole filtered set,
-        and names how many sold rows have no recorded price."""
+        """The sold view's Total card carries the stock value at cost of the whole filtered set,
+        as the Archived and Disposed cards do (INV-036), not the realized sale total."""
         sold = {**_ITEM, "entity_id": "gc:200", "status": "sold", "sold_price": 4200.0}
         resp = {"items": [sold], "total": 1, "sold_total": 4200.0, "sold_total_missing": 2}
+        valuation = {**_VALUATION, "count_by_status": {"sold": 1}, "cost_by_status": {"sold": "1300.00"}}
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_item_schema", new=AsyncMock(return_value=_SCHEMA)),
             patch("ui.api_client.list_items", new=AsyncMock(return_value=resp)),
-            patch("ui.api_client.get_valuation", new=AsyncMock(return_value=_VALUATION)),
+            patch("ui.api_client.get_valuation", new=AsyncMock(return_value=valuation)),
             patch("ui.api_client.get_company", new=AsyncMock(return_value=_COMPANY)),
         ):
             r = await ui_client.get("/inventory?status=sold")
@@ -1451,8 +1452,8 @@ class TestInventoryPage:
         html = r.content.decode()
         card = html.split('class="status-cards"', 1)[1].split("</div>", 1)[0]
         assert 'status-card-total' in card, "Total card must carry the money total"
-        assert "4,200.00" in card
-        assert "2 without a price" in card
+        assert "1,300.00" in card
+        assert "4,200.00" not in card and "without a price" not in card
 
     @pytest.mark.asyncio
     async def test_inventory_on_memo_scope_shows_quoted_value(self, ui_client):
@@ -2461,9 +2462,11 @@ class TestInventoryCategoryTabs:
         ):
             r = await ui_client.get("/inventory")
         assert r.status_code == 200
-        assert b"category-tab" in r.content
-        assert b"C&amp;P Gemstone" in r.content or b"C&P Gemstone" in r.content
-        assert b"Jewelry" in r.content
+        # Categories are a filter now, not a tab row (GEN-069); each option carries its count.
+        assert b'class="category-tab' not in r.content
+        assert b'<select name="category"' in r.content
+        assert b"C&amp;P Gemstone (100)" in r.content or b"C&P Gemstone (100)" in r.content
+        assert b"Jewelry (10)" in r.content
 
     @pytest.mark.asyncio
     async def test_category_tabs_hidden_when_no_counts(self, ui_client):
@@ -2633,8 +2636,8 @@ class TestInventoryCategoryTabs:
         # The Ruby tab should have active class; verify order: Ruby tab comes after All tab
         ruby_idx = html.find("Ruby")
         all_idx = html.find("All (")
-        # Ruby tab is in the page with active marker
-        assert b"Ruby" in r.content
+        # Ruby is the chosen category in the Category filter (GEN-069 replaced the tabs)
+        assert re.search(r'<option value="Ruby" selected>Ruby \(5\)</option>', html), html[:500]
         # Totals bar counts the category-filtered result from the list response
         assert b"Items: 1" in r.content
     @pytest.mark.asyncio
@@ -3119,7 +3122,7 @@ class TestCSSConsistency:
     async def test_paired_readonly_cell_not_editable_css(self):
         """A paired cell rendered read-only (a role lacking the amount permission)
         must not look clickable: both --readonly halves drop the pointer cursor and
-        the dashed underline the editable paired cells carry.
+        the hover tint of the editable paired cells, which carry no underline at rest.
 
         Red at merge-base: no .paired-primary--readonly / .paired-secondary--readonly
         styling exists yet.
@@ -3135,7 +3138,8 @@ class TestCSSConsistency:
         assert m, "no rule targeting .paired-primary--readonly"
         block = m.group(0)
         assert re.search(r"cursor:\s*default", block), block
-        assert re.search(r"border-bottom:\s*none", block), block
+        assert re.search(r"--readonly:hover\s*\{\s*background:\s*none", css)
+        assert "1px dashed rgba(14,165,122" not in css
 
     @pytest.mark.asyncio
     async def test_column_manager_css_exists(self):
@@ -3170,7 +3174,7 @@ class TestCSSConsistency:
             css,
         )
         assert m, "no fixed-position rule for the pinned sticky-head thead"
-        assert "top: 0" in m.group(0) or "top:0" in m.group(0)
+        assert "top: var(--topbar-h" in m.group(0)
         # The pin is confined to on-screen rendering, never print.
         assert "@media screen" in css
 
@@ -3202,13 +3206,14 @@ class TestCSSConsistency:
             r"\.table-top-scroll\.top-scroll-pinned\s*\{[^}]*position:\s*fixed[^}]*\}", css
         )
         assert pin, "no fixed-position rule for the pinned phantom scrollbar"
-        assert "top: 0" in pin.group(0) or "top:0" in pin.group(0)
-        # (2) the header drop is gated on .has-top-phantom, so a phantom-less table keeps top:0.
+        assert "top: var(--topbar-h" in pin.group(0)
+        # (2) the header drop is gated on .has-top-phantom, so a phantom-less table keeps the topbar height.
         off = re.search(
-            r"\.data-table\.sticky-head\.hdr-pinned\.has-top-phantom\s*>\s*thead\s*\{[^}]*top:\s*var\(--top-scroll-h\)[^}]*\}",
+            r"\.data-table\.sticky-head\.hdr-pinned\.has-top-phantom\s*>\s*thead\s*\{.*?--top-scroll-h.*?\}",
             css,
+            re.S,
         )
-        assert off, "header offset rule must require .has-top-phantom and use var(--top-scroll-h)"
+        assert off, "header offset rule must require .has-top-phantom and use --top-scroll-h"
         # (3) the phantom height is single-sourced through the CSS variable.
         assert re.search(r"--top-scroll-h:\s*16px", css), "no --top-scroll-h definition"
         assert re.search(r"\.table-top-scroll\s*\{[^}]*height:\s*var\(--top-scroll-h\)", css), \
@@ -3251,7 +3256,16 @@ class TestSearchableSelect:
         assert "Label Two" in result
         assert 'value="v1"' in result
 
-    
+    def test_a_third_option_field_is_what_the_box_also_finds_it_by(self):
+        """GEN-110: an option given as (value, label, search) carries the search text the
+        combobox filters on, so it can be found by more than its label; a pair carries none."""
+        from ui.components.table import searchable_select
+        from fasthtml.common import to_xml
+        result = to_xml(searchable_select("field", [("th", "ไทย", "ไทย thai th"), ("v2", "Two")]))
+        assert 'data-search="ไทย thai th"' in result
+        assert result.count("data-search=") == 1
+
+
 
 class TestDocumentPolish:
     """Tests for documents page QA fixes."""
@@ -3261,7 +3275,7 @@ class TestDocumentPolish:
         """Document list status column must render badge pills."""
         ui_client.cookies.update(_authed())
         with (
-            patch("ui.api_client.list_docs", new=AsyncMock(return_value={"items": _DOCS, "total": len(_DOCS)})),
+            patch("ui.api_client.list_docs", new=AsyncMock(return_value={"items": [{**_DOCS[0], "due_date": None}], "total": 1})),
             patch("ui.api_client.get_doc_summary", new=AsyncMock(return_value=_DOC_SUMMARY)),
         ):
             r = await ui_client.get("/docs")
@@ -3293,7 +3307,7 @@ class TestDocumentPolish:
     @pytest.mark.asyncio
     async def test_doc_table_awaiting_payment_status_uses_badge_class(self, ui_client):
         """Underscore statuses must normalize to hyphen badge classes."""
-        docs = [{**_DOCS[0], "status": "awaiting_payment"}]
+        docs = [{**_DOCS[0], "status": "awaiting_payment", "due_date": None}]
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.list_docs", new=AsyncMock(return_value=docs)),
@@ -3869,7 +3883,7 @@ class TestColumnManager:
 
     @pytest.mark.asyncio
     async def test_column_manager_renders(self, ui_client):
-        """Inventory page must include 'Manage columns' button."""
+        """Inventory page must include the Columns button."""
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_item_schema", new=AsyncMock(return_value=_SCHEMA)),
@@ -3877,7 +3891,6 @@ class TestColumnManager:
             patch("ui.api_client.get_valuation", new=AsyncMock(return_value=_VALUATION)),
         ):
             r = await ui_client.get("/inventory")
-        assert b"Manage columns" in r.content
         assert b"column-manager" in r.content
 
     @pytest.mark.asyncio
@@ -3984,7 +3997,7 @@ class TestPhase2DeepPolish:
         ):
             r = await ui_client.get("/inventory/gc:123")
         assert r.status_code == 200
-        assert b"Back to inventory" in r.content
+        assert b'href="/inventory"' in r.content
 
     @pytest.mark.asyncio
     async def test_item_history_page_renders_with_pagination(self, ui_client):
@@ -4259,14 +4272,14 @@ class TestCollapsibleSidebar:
 
     def test_sidebar_footer_links_carry_tooltips(self):
         """The four kernel footer links explain themselves before the click:
-        each carries a title tooltip describing what the page is for."""
+        each carries the shared tooltip describing what the page is for."""
         from fasthtml.common import to_xml
         from ui.components.shell import _sidebar
         html = to_xml(_sidebar("dashboard", lang="en", role="owner"))
-        assert 'title="Your company name, address, tax and bank details' in html
-        assert 'title="Company-wide preferences, user accounts, backups' in html
-        assert 'title="Install, update, or remove the modules' in html
-        assert 'title="Let your team use Celerp from other devices' in html
+        assert 'data-tip="Your company name, address, tax and bank details' in html
+        assert 'data-tip="Company-wide preferences, user accounts, backups' in html
+        assert 'data-tip="Install, update, or remove the modules' in html
+        assert 'data-tip="Let your team use Celerp from other devices' in html
 
     @pytest.mark.asyncio
     async def test_sidebar_no_duplicate_settings_links(self, ui_client):
@@ -5465,7 +5478,7 @@ class TestSprint5ItemActions:
 
     @pytest.mark.asyncio
     async def test_item_detail_has_actions_panel(self, ui_client):
-        """Item detail page shows compact action cards grid."""
+        """Item detail page shows the item's actions."""
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_item_schema", new=AsyncMock(return_value=_SCHEMA)),
@@ -5481,7 +5494,7 @@ class TestSprint5ItemActions:
         ):
             r = await ui_client.get("/inventory/gc:123")
         assert r.status_code == 200
-        assert b"action-cards-grid" in r.content
+        assert b'id="item-advanced-panel"' in r.content
         assert b"Split" in r.content
         assert b"Duplicate" in r.content
         assert b"Adjust Stock" not in r.content
@@ -12994,7 +13007,7 @@ class TestDocContactBoxLayout:
     @pytest.mark.asyncio
     async def test_payment_terms_in_contact_section(self, ui_client):
         """payment_terms editable cell appears in the Contact box (before list items)."""
-        doc = {**_DOC_DETAIL, "payment_terms": "Net 30", "status": "sent"}
+        doc = {**_DOC_DETAIL, "payment_terms": "Net 30", "status": "sent", "due_date": None}
         ui_client.cookies.update(_authed())
         with (
             patch("ui.api_client.get_doc", new=AsyncMock(return_value=doc)),
@@ -13304,8 +13317,8 @@ class TestInventoryItemDetailFixes:
         html = r.content.decode()
         # Old "Actions" heading/section must not appear
         assert "actions-panel" not in html
-        # Compact action cards grid must be present
-        assert "action-cards-grid" in html
+        # The actions are in the page header
+        assert 'id="item-advanced-panel"' in html.split('class="page-header', 1)[1].split('id="item-summary"', 1)[0]
         assert "Split" in html
 
     @pytest.mark.asyncio
@@ -16020,13 +16033,13 @@ class TestProFormaLabel:
         assert ">Draft<" not in html  # raw "Draft" label not shown (it's "Pro Forma")
 
     def test_search_bar_scope_label(self):
-        """search_bar renders the centered scope label above the box when given one,
-        and keeps the bare input markup when not (no wrapper, no label)."""
+        """search_bar puts its scope label inside the box (placeholder) and keeps it as the box's
+        accessible name when given one (GEN-075), and keeps the bare input markup when not."""
         from ui.components.table import search_bar
         from fasthtml.common import to_xml
         html = to_xml(search_bar(target="#doc-table", url="/docs/search", label="Search invoices"))
-        assert "search-scope-label" in html
-        assert "Search invoices" in html
+        assert 'placeholder="Search invoices"' in html and 'aria-label="Search invoices"' in html
+        assert "search-scope-label" not in html
         bare = to_xml(search_bar(target="#doc-table", url="/docs/search"))
         assert "search-scope" not in bare
 
@@ -16051,10 +16064,10 @@ class TestFieldSchemaBarcode:
         assert "created_at" in keys
         assert "updated_at" in keys
 
-    def test_barcode_show_in_table(self):
+    def test_barcode_is_a_column_to_switch_on(self):
         from celerp.services.field_schema import DEFAULT_ITEM_SCHEMA
         barcode = next(f for f in DEFAULT_ITEM_SCHEMA if f["key"] == "barcode")
-        assert barcode["show_in_table"] is True
+        assert barcode["show_in_table"] is False
 
 
 
@@ -16988,7 +17001,8 @@ class TestInventoryUXFixes:
 
         soup = BeautifulSoup(_printable_label_sheet([{"name": "A"}], None, back_url="/fixed-assets").body,
                              "html.parser")
-        assert soup.find("link", rel="stylesheet")["href"] == "/static/app.css"
+        from ui.components.encode import static_url
+        assert soup.find("link", rel="stylesheet")["href"] == static_url("app.css")
         bar = soup.find(class_="no-print")
         assert [(e.name, e["class"], e.get_text(strip=True)) for e in bar.find_all(["button", "a"])] == [
             ("button", ["btn", "btn--primary"], t("btn.print")), ("a", ["btn", "btn--secondary"], t("label.back"))]
@@ -17845,6 +17859,15 @@ class TestFilesSectionRenders:
         date_inputs = re.findall(r'<input[^>]*name="date_from"[^>]*/?>|<input[^>]*name="date_to"[^>]*/?>',  html)
         for inp in date_inputs:
             assert 'type="date"' not in inp, f"Date filter must use type=text, not type=date: {inp}"
+
+    def test_report_date_filters_are_written_in_iso(self):
+        """Report date filters are ISO text boxes, like the report tables, not locale date pickers."""
+        from ui.routes.reports import _date_filter_bar
+        from fasthtml.common import to_xml
+        html = to_xml(_date_filter_bar("/reports/x", "2026-01-01", "2026-03-31", "custom"))
+        assert 'type="date"' not in html
+        assert html.count('placeholder="YYYY-MM-DD"') == 2
+        assert 'value="2026-01-01"' in html and 'value="2026-03-31"' in html
 
     def test_linked_files_own_files_have_no_linked_ref(self):
         """Own files must have linked_ref='' (shown as '--' in UI)."""
@@ -20603,7 +20626,7 @@ class TestChartOfAccountsAddEdit:
         assert 'class="editable-cell"' in body
         assert 'hx-get="/settings/accounting/chart/1000/cash-flow/edit"' in body
         assert 'hx-trigger="click"' in body
-        assert 'title="Click to edit"' in body
+        assert 'title="Click to edit"' not in body
 
     @pytest.mark.asyncio
     async def test_chart_table_cash_flow_cell_shows_dash_and_stays_clickable_when_unset(self, ui_client):

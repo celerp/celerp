@@ -9,6 +9,8 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import Page, expect
 
+from .conftest import open_getting_started
+
 pytestmark = pytest.mark.browser
 
 # Each icon is checked against the first one seen, so one icon serves every button.
@@ -63,19 +65,22 @@ def test_every_import_button_has_the_spreadsheet_icon(page: Page, fresh_company)
     for path, sel in _PAGES:
         page.goto(path)
         seen.add(_icon(page, page.locator(sel).first)["markup"])
-    # An empty inventory offers "Import from CSV" in the middle of the page too.
+    # An empty inventory offers "Import from CSV" in the middle of the page too, beside Add item.
     page.goto("/inventory")
-    seen.add(_icon(page, page.locator("a.empty-state-cta-btn[href='/inventory/import']"))["markup"])
+    seen.add(_icon(page, page.locator(".empty-state-cta a[href='/inventory/import']"))["markup"])
 
     # A draft document's line-item CSV import (an icon-only button).
     r = fresh_company.post("/docs", json={"doc_type": "invoice", "status": "draft", "line_items": [
         {"name": "Alpha", "quantity": 1, "unit_price": 5.0, "line_total": 5.0}], "total": 5.0})
     assert r.status_code in (200, 201), r.text
     page.goto(f"/docs/{r.json()['id']}")
-    btn = page.locator("button[onclick*='csv-import-input']")
-    expect(btn).to_be_visible()
-    icon = btn.locator(":scope > .import-icon svg")
+    # The icon opens a small menu (the Celerp export choice, then the file picker).
+    opener = page.locator(".csv-import-control > summary")
+    expect(opener).to_be_visible()
+    icon = opener.locator(":scope > .import-icon svg")
     expect(icon).to_have_count(1)
+    opener.click()
+    expect(page.locator("button[onclick*='csv-import-input']")).to_be_visible()
     seen.add(icon.evaluate("e => e.outerHTML"))
 
     # The shared CSV import steps: fix-and-import, import-all, import-more.
@@ -95,8 +100,7 @@ def test_card_says_import_from_a_spreadsheet_over_one_icon(page: Page, fresh_com
     from ui.i18n import t
     page.set_viewport_size({"width": width, "height": 900})
     page.goto("/dashboard")
-    card = page.locator("#getting-started-card")
-    expect(card).to_be_visible()
+    card = open_getting_started(page)
     lead = card.locator(".getting-started-lead")
     expect(lead).to_have_text(t("dashboard.getting_started_from_spreadsheet"))
     links = card.locator(".getting-started-link")

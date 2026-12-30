@@ -24,6 +24,7 @@ from ui.api_client import APIError
 from ui.components.currency import currency_options
 from ui.components.funds import chosen_fund, fund_options, funds_in_use, journal_change_panel
 from celerp.services.peer_lines import UNRESTRICTED
+from ui.components.list_page import list_footer
 from ui.components.operation_key import FIELD as OPERATION_KEY_FIELD, key_reused
 from ui.components.shell import base_shell, no_access_banner, no_access_text, page_header, page_title, toast_header
 from ui.components.report_kit import (
@@ -32,11 +33,12 @@ from ui.components.report_kit import (
     plain_error_response as _plain_error_response, print_shell as _print_shell,
 )
 from ui.components.journal import (
-    journal_bulk_toolbar, journal_csv_rows, journal_export_name, journal_filter_bar,
-    journal_filter_qs, journal_filter_words, journal_filters, journal_print_subtitle,
+    journal_bulk_toolbar, journal_csv_rows, journal_export_name, journal_filter_bar, journal_pager, journal_paging,
+    journal_filter_qs, journal_filter_words, journal_filters, journal_print_subtitle, journal_accounts,
     FUND_CHANGE_PATH, JOURNAL_TABLE_ID, journal_rows, journal_table, journal_void_toast,
 )
 from ui.components.table import (
+    breadcrumbs,
     EMPTY, PARTY_PRELOAD, PARTY_SEARCH_URL, empty_state_cta, fmt_money, party_options,
     searchable_select,
 )
@@ -48,7 +50,8 @@ from ui.routes.documents import _action_error
 from ui.routes.financial_reports import MOVED_TABS, REPORTS, ledger_path, report_nav
 from ui.routes.recognition import PAGE as RECOGNITION_PAGE
 from ui.routes.reports import (
-    _company_today, _date_filter_bar, _page_or_fragment, _parse_dates,
+    CompanySettingsUnavailable, _company_today, _date_filter_bar, _get_company, _page_or_fragment, _parse_dates,
+    _resolve_preset,
 )
 from celerp.services.money import CURRENCY_DP, DEFAULT_DP, SIDES, currency_dp, to_float
 from ui.components.encode import html_response, js_value, safe_url
@@ -113,6 +116,7 @@ def setup_routes(app):
                        if k != "tab"]
             return RedirectResponse(
                 _href(REPORTS[MOVED_TABS[tab]][0], carried), status_code=302)
+        bars: list = []
         actions = ()
         try:
             company = await api.get_company(token)
@@ -120,7 +124,6 @@ def setup_routes(app):
             d_from, d_to, preset = _parse_dates(request, company)
             filters = journal_filters(request)
             params = {**_date_params(d_from, d_to), **filters}
-            data = await api.get_journal(token, params)
             # What the period is, in the terms the reader set it: a preset stays a
             # preset through a filter change, so the button they picked stays lit.
             carried = ({"preset": preset} if preset and preset != "custom"
@@ -132,22 +135,40 @@ def setup_routes(app):
                 A(t("page.revenue_recognition"), href=safe_url(RECOGNITION_PAGE), cls="btn btn--secondary"),
                 *report_action_buttons("/accounting/print/journal", "/accounting/export/journal/csv", params),
             )
-            content = Div(
+            bars = [
                 report_nav("journal", d_from or "", d_to or "", company),
                 _date_filter_bar("/accounting", d_from, d_to, preset,
                                  settings_link="/settings/general?tab=company",
                                  extra_params=journal_filter_qs(filters)),
                 journal_filter_bar("/accounting", filters, carried,
-                                   get_lang(request)),
-                _journal_totals(data, currency,
-                                filter_words=journal_filter_words(filters, get_lang(request)),
-                                clear_href=_href("/accounting", carried)),
-                journal_bulk_toolbar(params, carried),
-                journal_table(journal_rows(data, items=False), items=False, currency=currency,
-                              params=params, select=True,
-                              filtered=bool(data.get("filtered")),
-                              period=(d_from, d_to, "/accounting?preset=all"),
-                              change_fund=await _changes_fund(request, token, company, data)),
+                                   await journal_accounts(token), get_lang(request)),
+            ]
+            limit, offset = journal_paging(request)
+            # The entry just posted (ACC-013): the journal opens on the page that holds it, however
+            # far back its date puts it, with its row marked.
+            posted = request.query_params.get("entry") or None
+            data = await api.get_journal(token, {**params, "limit": limit, "offset": offset,
+                                                 **({"entry": posted} if posted else {})})
+            offset = int(data.get("offset") or 0)
+            # The page is part of the view the toolbar and the table re-read after a void; print
+            # and export (`params`) ask for every entry.
+            view = {**params, "limit": limit, "offset": offset}
+            content = Div(
+                *bars,
+                journal_bulk_toolbar(view, carried),
+                # The table scrolls sideways in its own box; a void swaps the table inside it. On a
+                # tall window only the rows scroll, over the pinned totals and pager (GEN-069).
+                Div(Div(journal_table(journal_rows(data, items=False), items=False, currency=currency,
+                                      params=view, select=True, posted=posted,
+                                      filtered=bool(data.get("filtered")),
+                                      period=(d_from, d_to, "/accounting?preset=all"),
+                                      change_fund=await _changes_fund(request, token, company, data)),
+                        cls="table-scroll-wrap"),
+                    list_footer(_journal_totals(data, currency,
+                                                filter_words=journal_filter_words(filters, get_lang(request)),
+                                                clear_href=_href("/accounting", carried)),
+                                journal_pager("/accounting", carried, filters, data, limit, offset)),
+                    data_list_fill="1"),
             )
         except APIError as e:
             actions = ()
@@ -157,11 +178,15 @@ def setup_routes(app):
                 content = no_access_banner(e)
             else:
                 content = Div(e.detail or t("acct.error_loading_data"), cls="error-banner")
+                if e.status == 422:
+                    # A refused filter is corrected in the form, so the form stays.
+                    content = Div(*bars, content)
 
         # The journal answers HX-Request with the page body alone, like every other
         # report page, so a caller can swap it into #main-content.
         return await _page_or_fragment(
             request,
+            breadcrumbs([(t("nav.dashboard"), "/dashboard"), (t("page.accounting", get_lang(request)), None)]),
             page_header(t("page.accounting", get_lang(request)), *actions),
             content,
             title=page_title("page.accounting"),
@@ -217,6 +242,7 @@ def setup_routes(app):
                              for k in SIDES if isinstance(line.get(k), float)}}
                  for line in lines]
         return await base_shell(
+            breadcrumbs([(t("page.accounting"), "/accounting"), (t("acct.new_journal_entry", get_lang(request)), None)]),
             page_header(t("acct.new_journal_entry", get_lang(request))),
             _journal_entry_form(accounts, ts, memo, lines, idem_token, error,
                                 date_from=date_from, date_to=date_to,
@@ -317,9 +343,22 @@ def setup_routes(app):
         except ValueError:
             error = t("acct.err_amounts_numeric")
 
+        # Opened directly, the form carries no range and the journal falls back to This FY. That
+        # window is read before the entry posts, so a failed read refuses the post here, with the
+        # form kept, and never follows an entry that did post with an error page.
+        fy_window: tuple[str, str] | None = None
+        if error is None and ts and not (d_from or d_to):
+            try:
+                fy_window = _resolve_preset("this_fy", await _get_company(token))
+            except CompanySettingsUnavailable:
+                error = t("error.company_settings_unavailable")
+            except APIError as e:  # only a 401 comes through: the session has ended
+                api.raise_if_signed_out(e)
+                error = api.error_message(e)
+
         if error is None:
             try:
-                await api.create_journal_entry(token, {
+                created = await api.create_journal_entry(token, {
                     "ts": ts,
                     "memo": memo,
                     "entries": entries,
@@ -327,13 +366,21 @@ def setup_routes(app):
                 })
                 # Land on the journal with the entry guaranteed visible: keep the
                 # filter the user came from, widened to include the posted date.
-                if ts:
+                if fy_window:
+                    # This FY is kept when it holds the entry, else a range from the entry's date.
+                    fy_from, fy_to = fy_window
+                    if not fy_from <= ts <= fy_to:
+                        d_from, d_to = ts, max(ts, fy_to)
+                elif ts:
                     if d_from and ts < d_from:
                         d_from = ts
                     if d_to and ts > d_to:
                         d_to = ts
+                # A back-dated entry can sit pages behind the newest: ``entry`` opens the page
+                # that holds it (ACC-013).
                 return RedirectResponse(
-                    _href("/accounting", {"tab": "journal", "from": d_from, "to": d_to}),
+                    _href("/accounting", {"tab": "journal", "from": d_from, "to": d_to,
+                                          "entry": created.get("je_id") or ""}) + "#journal-posted-entry",
                     status_code=303)
             except APIError as e:
                 api.raise_if_signed_out(e)
@@ -376,7 +423,8 @@ def setup_routes(app):
         d_to = request.query_params.get("date_to", "")
         preset = request.query_params.get("preset", "")
         filters = journal_filters(request)
-        params = {**_date_params(d_from, d_to), **filters}
+        limit, offset = journal_paging(request)
+        params = {**_date_params(d_from, d_to), **filters, "limit": limit, "offset": offset}
         company = await api.get_company(token)
         currency = company.get("currency")
         data = (await api.get_extended_journal(token, params) if items

@@ -7,6 +7,7 @@ from __future__ import annotations
 from fasthtml.common import *
 
 from celerp.services.currencies import CURRENCIES, KNOWN_CURRENCY_CODES
+from ui.components.cards import cell_edit_actions
 from ui.i18n import t
 
 
@@ -62,14 +63,16 @@ def currency_combobox_td(
             ),
             cls="combobox-wrap",
         ),
-        Button(t("btn.save"), type="button",
-               hx_patch=patch_url,
-               hx_target=target, hx_swap="outerHTML",
-               hx_include=_include,
-               cls="btn btn--primary btn--xs ml-sm"),
-        Button(t("btn.cancel"), type="button",
-               hx_get=cancel_url,
-               hx_target=target, hx_swap="outerHTML",
-               cls="btn btn--secondary btn--xs ml-xs"),
+        cell_edit_actions(
+            Button(t("btn.save"), type="button",
+                   hx_patch=patch_url,
+                   hx_target=target, hx_swap="outerHTML",
+                   hx_include=_include,
+                   cls="btn btn--primary btn--xs"),
+            Button(t("btn.cancel"), type="button",
+                   hx_get=cancel_url,
+                   hx_target=target, hx_swap="outerHTML",
+                   cls="btn btn--secondary btn--xs"),
+        ),
         cls="cell cell--editing",
     )

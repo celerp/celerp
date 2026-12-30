@@ -19,7 +19,7 @@ from celerp.compliance.returns import BOX_AMOUNTS, BOX_FIELDS, RECORD_FIELDS, RE
 from ui.api_client import APIError
 from ui.components.encode import inert_media_type, safe_url
 from ui.components.operation_key import FIELD, operation_key_input, required_operation_key
-from ui.components.list_page import filter_field, filter_panel, list_page_header, select_field
+from ui.components.list_page import filter_field, filter_panel, select_field
 from ui.components.report_kit import href
 from ui.components.shell import base_shell, no_access_banner, page_header, page_title
 from ui.components.table import (EMPTY, NUM, breadcrumbs, bulk_toolbar, display_enum, format_value,
@@ -535,7 +535,7 @@ def setup_routes(app):
         except APIError as e:
             content = _error(e)
         crumbs = breadcrumbs([(t("page.reports"), "/reports"), (t("page.tax_returns"), None)])
-        return await _page(request, crumbs, list_page_header(t("page.tax_returns"), summary=t("tax_return.summary")),
+        return await _page(request, crumbs, page_header(t("page.tax_returns"), summary=t("tax_return.summary")),
                            content, title=page_title("page.tax_returns"))
 
     @app.get(_ROUTE)

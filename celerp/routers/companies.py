@@ -70,10 +70,13 @@ from celerp.services.payment_terms import DEFAULT_PAYMENT_TERMS, company_payment
 from celerp.services.account_roles import current_settings, map_tax_roles
 from celerp.services.business_time import business_timezone
 from celerp.services.company_settings import BOOKS_KEYS, record_change, require_general
+from celerp.services.attachments import company_file_name, read_company_file, storing, upload_body, uploaded_form
+from celerp.services.company_logo import MAX_LOGO_BYTES, delete_logo_file, logo_mime
 from celerp.services.company_lock import lock_company, lock_company_for_deletion, locked_company
 from celerp.services.journal_accounts import CATEGORY_INCOME_ACCOUNTS, CHART_MODULE, lock_accounts, require_income_account
 from celerp.services.recognition import GIFT_CATEGORIES
 from celerp.services.tax_seed_notice import reconcile_tax_seed_notices
+from ui.components.encode import inert_media_type
 from ui.i18n import t
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
@@ -169,7 +172,10 @@ class CategorySchemaPatch(BaseModel):
         return self
 
 
-_ColumnKey = Annotated[str, Field(min_length=1, max_length=100)]
+# A column key is free text (a category attribute's key, an imported header): any printable
+# character, Thai or a symbol included, up to 100 (the length of an imported header); a control
+# character (C0, DEL, C1) is refused (GEN-084).
+_ColumnKey = Annotated[str, Field(min_length=1, max_length=100, pattern=r"^[^\x00-\x1f\x7f-\x9f]+$")]
 
 
 class ColumnLayout(BaseModel):
@@ -181,9 +187,10 @@ class ColumnLayout(BaseModel):
     widths: dict[_ColumnKey, Annotated[str, Field(max_length=20)] | FiniteFloat] | None = Field(default=None, max_length=200)
 
 
-# The tables that have a column setup: the item list, the two contact lists, and the lines of
-# each kind of document or list (doc_lines_<kind>). One user keeps at most MAX_COLUMN_TABLES.
-COLUMN_TABLES = frozenset({"inventory", "customers", "vendors"})
+# The tables that have a column setup: the item list, the two contact lists, the documents,
+# lists and payments pages (one setup each, whatever the type shown), and the lines of each kind
+# of document or list (doc_lines_<kind>). One user keeps at most MAX_COLUMN_TABLES.
+COLUMN_TABLES = frozenset({"inventory", "customers", "vendors", "docs", "lists", "payments"})
 _DOC_LINES_TABLE = re.compile(r"doc_lines_[a-z][a-z_]{0,60}")
 MAX_COLUMN_TABLES = 40
 
@@ -559,7 +566,7 @@ async def commercial_state(_: None = require_permission("manage_integrations")) 
     }
 
 
-@router.patch("/me", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/general"}, summary="Change the company's profile, such as its name, address, tax number or logo.")
+@router.patch("/me", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/settings/general"}, summary="Change the company's profile, such as its name, address or tax number.")
 async def patch_me(payload: CompanyPatch, company_id=Depends(get_current_company_id), _: None = require_permission("manage_company_settings"), session: AsyncSession = Depends(get_session)) -> dict:
     company = await locked_company(session, company_id)
     if company is None:
@@ -601,6 +608,59 @@ async def patch_me(payload: CompanyPatch, company_id=Depends(get_current_company
         company.settings = merged
     await session.commit()
     return out
+
+
+_LOGO_AGENT = {"x-celerp-agent": True, "x-celerp-agent-check": "/finance/company-details"}
+
+
+@router.get("/me/logo", openapi_extra=agent_excluded("internal"))
+async def get_logo(company_id=Depends(get_current_company_id), session: AsyncSession = Depends(get_session)) -> Response:
+    """The company's own logo, for its signed-in users only."""
+    logo = ((await session.get(Company, company_id)).settings or {}).get("logo")
+    content = await read_company_file(company_id, logo["url"], MAX_LOGO_BYTES) if logo else None
+    if content is None:
+        raise HTTPException(status_code=404, detail=t("error.err_not_found"))
+    return Response(content, media_type=inert_media_type(logo["mime"]), headers={"X-Content-Type-Options": "nosniff", "ETag": f'"{company_file_name(company_id, logo["url"])}"'})
+
+
+@router.post("/me/logo", openapi_extra={**upload_body(), **_LOGO_AGENT}, summary="Set the company's logo, a PNG, JPG or WebP picture, replacing the one it has.")
+async def set_logo(request: Request, company_id=Depends(get_current_company_id),
+                   _: None = require_permission("manage_company_settings"),
+                   session: AsyncSession = Depends(get_session)) -> dict:
+    async with uploaded_form(request, session) as form:
+        upload = form["file"]
+        content = await upload.read()
+        mime = await asyncio.to_thread(logo_mime, content)
+        async with storing(session, company_id) as store:
+            # Stored before the company is locked, so a slow store holds up none of its other work.
+            meta = await store.file(content, upload.filename, mime)
+            company = await locked_company(session, company_id)
+            before = (company.settings or {}).get("logo")
+            logo = {k: meta[k] for k in ("url", "filename", "size", "mime")}
+            company.settings = {**(company.settings or {}), "logo": logo}
+    await _drop_old_logo(company_id, before)
+    return {"logo": logo}
+
+
+@router.delete("/me/logo", openapi_extra=_LOGO_AGENT, summary="Remove the company's logo.")
+async def remove_logo(company_id=Depends(get_current_company_id), _: None = require_permission("manage_company_settings"),
+                      session: AsyncSession = Depends(get_session)) -> dict:
+    company = await locked_company(session, company_id)
+    if company is None:
+        raise HTTPException(status_code=404, detail=t("error.company_unavailable"))
+    before = (company.settings or {}).get("logo")
+    company.settings = {k: v for k, v in (company.settings or {}).items() if k != "logo"}
+    await session.commit()
+    await _drop_old_logo(company_id, before)
+    return {"ok": True}
+
+
+async def _drop_old_logo(company_id, logo: dict | None) -> None:
+    """The change is saved by now, so a file that cannot be deleted is left behind, not an error."""
+    try:
+        await delete_logo_file(company_id, logo)
+    except Exception:
+        logger.warning("could not delete the old logo of company %s", company_id, exc_info=True)
 
 
 class BooksPatch(BaseModel):

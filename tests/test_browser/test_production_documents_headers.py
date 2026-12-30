@@ -6,6 +6,8 @@ import uuid
 
 import pytest
 
+from .conftest import open_tab
+
 pytestmark = pytest.mark.browser
 
 
@@ -17,6 +19,7 @@ def test_production_documents_headers_are_not_cut_short(page, ui_server, fresh_c
     page.context.add_cookies([{"name": "celerp_lang", "value": "de", "url": ui_server}])
     page.set_viewport_size({"width": width, "height": 900})
     page.goto(f"{ui_server}/inventory/{r.json()['id']}?tab=manufacturing", wait_until="load")
+    open_tab(page, "files")  # the item's files have their own tab (GEN-025)
     page.wait_for_selector("table[id^=files-table]", timeout=10000)
     clipped = page.evaluate("""() => [...document.querySelectorAll('table[id^=files-table] th')]
         .filter(h => h.scrollWidth > h.clientWidth + 1).map(h => h.innerText.trim())""")

@@ -115,12 +115,15 @@ class _Seeded:
     def __init__(self, headers: dict, company_id, rows: list[tuple[str, tuple]]):
         self.headers, self.company_id, self.rows = headers, company_id, rows
 
-    def ids(self, doc_type: str | None = None, *, overdue: bool | None = None, awaiting: bool = False) -> set[str]:
+    def ids(self, doc_type: str | None = None, *, overdue: bool | None = None, awaiting: bool = False,
+            owed: bool = False) -> set[str]:
+        """owed: only the documents with a balance left at the currency's precision (PUR-010)."""
         return {
-            eid for eid, (dt, st, _o, _d, od, *_l) in self.rows
+            eid for eid, (dt, st, o, _d, od, *_l) in self.rows
             if (doc_type is None or dt == doc_type)
             and (overdue is None or od == overdue)
             and (not awaiting or st in _AWAITING.get(dt, ()))
+            and (not owed or _balance(o) > 0.005)
         }
 
     def balance(self, ids: set[str], *, owed_only: bool = False) -> float:
@@ -186,15 +189,16 @@ async def test_overdue_total_is_the_balance_the_overdue_invoices_owe(client, ses
 
 @pytest.mark.asyncio
 async def test_awaiting_card_counts_what_its_list_link_shows(client, session):
-    """The Awaiting Payment card counts, per type, the documents its status_in link lists, and
-    every overdue document of the type is among them."""
+    """The Awaiting Payment card counts, per type, the documents its awaiting_only link lists:
+    those in a status that awaits payment with an amount still outstanding (PUR-010). A settled
+    0 in such a status is not among them, and every overdue document of the type is."""
     seeded = await _seed(session)
     for doc_type in ("invoice", "bill"):
-        want = seeded.ids(doc_type, awaiting=True)
+        want = seeded.ids(doc_type, awaiting=True, owed=True)
+        assert want < seeded.ids(doc_type, awaiting=True), doc_type  # the seed holds settled ones
         summary = (await client.get(f"/docs/summary?doc_type={doc_type}", headers=seeded.headers)).json()
         assert summary["awaiting_payment_count"] == len(want), doc_type
-        link = ",".join(sorted(_AWAITING[doc_type]))
-        listed = await client.get(f"/docs?doc_type={doc_type}&status_in={link}", headers=seeded.headers)
+        listed = await client.get(f"/docs?doc_type={doc_type}&awaiting_only=1", headers=seeded.headers)
         assert {x["id"] for x in listed.json()["items"]} == want, doc_type
         assert seeded.ids(doc_type, overdue=True) <= want, doc_type
 
@@ -204,7 +208,7 @@ async def test_dashboard_receivables_match_the_invoice_cards(client, session):
     seeded = await _seed(session)
     sales = (await client.get("/dashboard/kpis", headers=seeded.headers)).json()["sales"]
     overdue = seeded.ids("invoice", overdue=True)
-    awaiting = seeded.ids("invoice", awaiting=True)
+    awaiting = seeded.ids("invoice", awaiting=True, owed=True)
     assert to_float(sales["ar_overdue"]) == pytest.approx(seeded.balance(overdue), abs=0.005)
     assert sales["invoices_overdue"] == len(overdue)
     assert to_float(sales["ar_outstanding"]) == pytest.approx(seeded.balance(awaiting), abs=0.005)

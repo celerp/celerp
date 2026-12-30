@@ -15,7 +15,7 @@ import httpx
 import pytest
 from playwright.sync_api import Page, expect
 
-from .conftest import css_class, set_session_cookies
+from .conftest import css_class, open_getting_started, set_session_cookies
 
 pytestmark = pytest.mark.browser
 
@@ -55,7 +55,7 @@ def test_card_link_shows_arrow_at_import_button(page: Page, fresh_company, width
     page.set_viewport_size({"width": width, "height": 800})
     for label, path in _CARD_LINKS:
         page.goto("/dashboard")
-        card = page.locator("#getting-started-card")
+        card = open_getting_started(page)
         expect(card).to_be_visible()
         card.get_by_role("link", name=label, exact=True).click()
         page.wait_for_url(f"**{path}*")
@@ -144,7 +144,7 @@ def test_card_and_arrow_in_german(page: Page, fresh_company, width):
     page.set_viewport_size({"width": width, "height": 800})
     page.set_extra_http_headers({"Accept-Language": "de-DE,de;q=0.9"})
     page.goto("/dashboard")
-    card = page.locator("#getting-started-card")
+    card = open_getting_started(page)
     expect(card).to_be_visible()
     text = card.inner_text()
     for key in _CARD_KEYS:
@@ -218,7 +218,7 @@ def test_import_where_line_matches_layout(page: Page, fresh_company, width, lang
         page.set_extra_http_headers({"Accept-Language": "ar"})
     page.set_viewport_size({"width": width, "height": 800})
     page.goto("/dashboard")
-    note = page.locator("#getting-started-card .getting-started-note").first
+    note = open_getting_started(page).locator(".getting-started-note").first
     expect(note).to_be_visible()
     assert not any(w in note.inner_text().lower() for w in words), note.inner_text()
     page.goto("/inventory")

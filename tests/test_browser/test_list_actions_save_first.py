@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from .conftest import answer_confirms
+from .conftest import open_more, answer_confirms
 
 pytestmark = pytest.mark.browser
 
@@ -68,6 +68,7 @@ def _type_qty_out(page, value: str) -> None:
 
 
 def _click(page, label: str) -> None:
+    open_more(page)
     page.get_by_role("button", name=label, exact=True).click()
 
 

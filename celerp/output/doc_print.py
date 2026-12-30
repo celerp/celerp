@@ -26,7 +26,7 @@ from celerp.output.document_context import prepare_document_output
 from celerp.output.layout import doc_title, document_layout, legal_notes, printed
 from celerp.services.doc_balance import doc_tax, doc_value, is_awaiting_payment, outstanding_balance
 from celerp.services.line_measures import line_identifier as _line_identifier, measure_sublines, qty_label, shared_unit_total
-from celerp.services.list_behavior import DEFAULT_LIST_TYPE, SUPPLIER_DOC_TYPES
+from celerp.services.list_behavior import DEFAULT_LIST_TYPE, STOCK_LIST_TYPES, SUPPLIER_DOC_TYPES
 from celerp.services.money import document_discount_amount, document_line_amount, money_display, money_text, to_decimal, to_float, money_total
 from celerp.services.shipping import REASON_EXPORT_LABELS, SHIPPING_LIST_TYPE
 from celerp.services.units import DEFAULT_UNITS, build_unit_map
@@ -40,8 +40,6 @@ EMPTY = "--"
 INVOICE_LAYOUT_DOC_TYPES: frozenset[str] = frozenset({"invoice", "memo", "list"})
 # What a list's contact is on paper; any other list type keeps "Bill To".
 LIST_PARTY_LABEL_KEYS: dict[str, str] = {"quotation": "documents.party_quote_to"}
-# Stock lists with no customer: they print no customer block.
-LIST_TYPES_WITHOUT_CUSTOMER: frozenset[str] = frozenset({"transfer", "audit", "writeoff"})
 
 # The celerp.com page a recipient lands on to import a shared document. It is
 # handed the share page's own address as `link`.
@@ -631,7 +629,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
     else:
         # Sales docs: Bill To = the contact (customer); a list names its party per type, and a
         # list type without a customer prints none.
-        party_label = (None if list_type in LIST_TYPES_WITHOUT_CUSTOMER
+        party_label = (None if list_type in STOCK_LIST_TYPES
                        else tr(LIST_PARTY_LABEL_KEYS.get(list_type, "print.party_bill_to")))
         parties_section = Div(
             Div(

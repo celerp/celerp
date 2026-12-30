@@ -11,6 +11,8 @@ import re
 
 import pytest
 
+from .conftest import open_tab
+
 pytestmark = pytest.mark.browser
 
 
@@ -53,6 +55,7 @@ def test_document_history_field_filter_reloads_the_card_in_place(page, ui_server
     for change in ({"notes": {"old": None, "new": "Call first"}}, {"due_date": {"old": None, "new": (date.today() + timedelta(days=30)).isoformat()}}):
         assert api.patch(f"/docs/{doc}", json={"fields_changed": change}).status_code == 200
     page.goto(f"{ui_server}/docs/{doc}", wait_until="load")
+    open_tab(page, "history")
     page.wait_for_selector(".history-filters .combobox-input", timeout=8000)
     before = _fields_shown(page)
     assert len(before) >= 2, before

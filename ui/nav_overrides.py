@@ -11,7 +11,7 @@ installed later) keeps its declared place.
 """
 from __future__ import annotations
 
-from celerp.services.nav_overrides import KEY, is_settings_entry
+from celerp.services.nav_overrides import effective, is_settings_entry
 
 
 def entry_id(item: dict) -> str:
@@ -43,7 +43,7 @@ def reorder(sequence: list, ids: list[str], order: list[str]) -> list:
 
 def apply_nav_overrides(items: list[dict], settings: dict | None) -> list[dict]:
     """``items`` (already permission-filtered, in default order) with the company's choices applied."""
-    chosen = (settings or {}).get(KEY) or {}
+    chosen = effective(settings)
     if not chosen:
         return items
     hidden_entries = set(chosen.get("hidden_entries") or [])

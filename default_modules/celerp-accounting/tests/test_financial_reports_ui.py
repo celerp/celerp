@@ -415,7 +415,7 @@ def _nav(text: str) -> str:
     """
     if 'id="report-nav"' not in text:
         return ""
-    return text.split('id="report-nav"', 1)[1].split("</div>", 1)[0]
+    return text.split('id="report-nav"', 1)[1].split("</nav>", 1)[0]
 
 
 @pytest.mark.parametrize("key", sorted(REPORTS))
@@ -913,6 +913,9 @@ async def test_statement_print_paginates_one_subject_per_page(ui_client):
     assert r.status_code == 200
     # The class name also appears in the print stylesheet, so count the elements.
     assert r.text.count('class="soa-page"') == 2
+    # Each page is handed out alone, so each one names the company and the period.
+    assert r.text.count('class="report-company-name"') == 2
+    assert r.text.count('class="report-subtitle"') == 2
 
 
 @pytest.mark.asyncio

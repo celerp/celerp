@@ -116,6 +116,10 @@ async def _commercial_state(request: Request) -> dict:
     return state
 
 
+# The element holding the Web Access tab bar and the panel under it, as the tabs swap it.
+CLOUD_TABBED_ID = "cloud-tabbed"
+
+
 def _is_owner_admin(request: Request) -> bool:
     return _get_role(request) in ("owner", "admin")
 
@@ -152,10 +156,17 @@ def _cloud_tabs(active: str, has_team_features: bool = False, can_claim: bool = 
         tabs.append(("payments", t("nav.payments", lang)))
     if can_claim:
         tabs.append(("partner", t("settings_cloud.partner_tab", lang)))
+
+    def _href(key: str) -> str:
+        return "/settings/payments" if key == "payments" else f"/settings/cloud?tab={key}"
+
+    # The tabs and the panel under them (CLOUD_TABBED_ID) swap in place, and the address follows,
+    # so a tab is still a link that can be opened or shared. Without scripting it is a plain link.
     return Div(
         *[
-            A(label,
-              href="/settings/payments" if key == "payments" else f"/settings/cloud?tab={key}",
+            A(label, href=safe_url(_href(key)),
+              hx_get=_href(key), hx_target=f"#{CLOUD_TABBED_ID}", hx_select=f"#{CLOUD_TABBED_ID}",
+              hx_swap="outerHTML", hx_push_url="true",
               cls=f"tab {'tab--active' if key == active else ''}")
             for key, label in tabs
         ],
@@ -973,8 +984,8 @@ def setup_routes(app):
                 _section_breadcrumb(t("settings_cloud.web_access", lang)),
                 page_header(t("settings_cloud.web_access", lang)),
                 *notice_flash,
-                *([_cloud_tabs(tab, can_claim=True, lang=lang, connected=False)] if can_claim else []),
-                content,
+                Div(*([_cloud_tabs(tab, can_claim=True, lang=lang, connected=False)] if can_claim else []),
+                    content, id=CLOUD_TABBED_ID),
                 title=page_title("settings_cloud.web_access"),
                 nav_active="web-access",
                 lang=lang,
@@ -1033,11 +1044,11 @@ def setup_routes(app):
             tab = "status"
 
         return await base_shell(
-            _section_breadcrumb(t("settings_cloud.web_access", lang)),
-            page_header(t("settings_cloud.web_access", lang)),
-            *notice_flash,
-            _cloud_tabs(tab, has_team_features=has_team, can_claim=can_claim, lang=lang),
-            content,
+            # The heading swaps with the tabs, so it names the page a tab opens (Payments has its own).
+            Div(_section_breadcrumb(t("settings_cloud.web_access", lang)),
+                page_header(t("settings_cloud.web_access", lang)),
+                *notice_flash,
+                _cloud_tabs(tab, has_team_features=has_team, can_claim=can_claim, lang=lang), content, id=CLOUD_TABBED_ID),
             title=page_title("settings_cloud.web_access"),
             nav_active="web-access",
             lang=lang,

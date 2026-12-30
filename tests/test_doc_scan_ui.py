@@ -31,6 +31,22 @@ async def test_doc_scan_proxy_posts_batch(ui_client):
     assert scan.await_args.args[1:] == ("docs", "doc:INV-1", "A1,A1,B2", "Retail", "run-1")
 
 
+async def test_doc_scan_proxy_shows_a_refused_code_as_its_sentence(ui_client):
+    """A code refused with a structured refusal (a quantity its unit does not allow) reaches the
+    scan bar as the refusal's sentence, never as an object the page prints as "[object Object]"."""
+    from celerp.accounting_roles import catalog_refusal
+
+    refusal = catalog_refusal("documents.err_qty_required", label="P00")
+    failed = [{"code": "P00", "reason": "invalid_quantity", "label": refusal},
+              {"code": "X9", "reason": "unknown_code", "label": "X9: no matching barcode or SKU"}]
+    scan = AsyncMock(return_value={"scanned": 0, "results": [], "failed": failed, "version": 3})
+    r = await _post(ui_client, {"barcode": "P00,X9", "run_key": "run-1"}, scan=scan)
+    assert r.status_code == 200, r.text
+    labels = [f["label"] for f in r.json()["failed"]]
+    assert labels == [refusal["message"], "X9: no matching barcode or SKU"]
+    assert [f["code"] for f in r.json()["failed"]] == ["P00", "X9"]
+
+
 async def test_doc_scan_proxy_preserves_run_conflict(ui_client):
     msg = "This scan run was already recorded against a different batch."
     err = APIError(409, msg, data={"code": "scan_run_conflict", "detail": msg, "version": 9})
@@ -79,3 +95,30 @@ async def test_activity_hides_scan_runs():
 
     change = {"scan_runs": {"old": [], "new": [{"key": "run-1", "fp": "x", "scanned": 1, "failed": []}]}}
     assert _fields_changed_summary(change) == ""
+
+
+_PRICED = [("invoice", ""), ("proforma", ""), ("memo", ""), ("credit_note", ""), ("list", "quotation")]
+_UNPRICED = [("purchase_order", ""), ("subscription_po", ""), ("bill", ""), ("debit_note", ""),
+             ("consignment_in", ""), ("production_order", ""), ("list", "transfer"), ("list", "audit"),
+             ("list", "writeoff"), ("list", "shipping_doc")]
+
+
+@pytest.mark.parametrize("doc_type,list_type", _PRICED + _UNPRICED)
+async def test_price_list_sits_in_the_scan_bar_only_where_it_prices_the_lines(doc_type, list_type):
+    """A draft whose lines a price list prices carries the selector inside the scan bar (one row,
+    no toolbar row of its own); a purchasing, stock or production document carries none."""
+    import re
+
+    from fasthtml.common import to_xml
+    from ui.routes.documents import _doc_detail
+
+    doc = {"entity_id": "doc:mine", "id": "doc:mine", "doc_type": doc_type, "list_type": list_type,
+           "status": "draft", "line_items": [], "price_list": "Retail"}
+    html = to_xml(_doc_detail(doc, price_lists=[{"name": "Retail"}, {"name": "Wholesale"}]))
+    bar = re.search(r'<div class="scan-bar">.*?id="scan-bar-status"', html, re.S)
+    assert bar, "the scan bar renders with its status after its controls"
+    assert 'class="line-toolbar"' not in html
+    if (doc_type, list_type) in _PRICED:
+        assert 'id="doc-price-list"' in bar.group(0)
+    else:
+        assert 'id="doc-price-list"' not in html and 'class="price-list-bar"' not in html

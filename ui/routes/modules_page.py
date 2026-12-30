@@ -40,7 +40,7 @@ import ui.api_client as api
 import ui.marketplace_catalog as catalog
 from ui.api_client import APIError, refresh_access_token
 from ui.components.shell import base_shell, page_header, page_title, toast_header
-from ui.components.table import sortable_th, filter_th, table_search, COLUMN_FILTER_JS, ENHANCED_TABLE_JS
+from ui.components.table import breadcrumbs, sortable_th, filter_th, table_search, COLUMN_FILTER_JS, ENHANCED_TABLE_JS
 from ui.config import get_role as _get_role, REFRESH_COOKIE_NAME, set_session_cookies
 from ui.i18n import t, get_lang
 from ui.routes.account import (
@@ -352,7 +352,7 @@ def _local_panel(modules: list[dict], lang: str = "en",
                 toggle_btn = Button(t("btn.disable", lang),
                     title=t("modules.required_by", lang, names=", ".join(dependents)),
                     disabled=True,
-                    cls="btn btn--sm btn--danger btn--disabled",
+                    cls="btn btn--sm btn--secondary btn--disabled",
                 )
             else:
                 toggle_btn = Button(t("btn.disable", lang),
@@ -360,7 +360,7 @@ def _local_panel(modules: list[dict], lang: str = "en",
                     hx_target="#local-modules-panel",
                     hx_swap="outerHTML",
                     hx_disabled_elt="this",
-                    cls="btn btn--sm btn--danger",
+                    cls="btn btn--sm btn--secondary",
                 )
         else:
             toggle_btn = Button(t("btn.enable", lang),
@@ -1217,6 +1217,7 @@ def setup_routes(app):
                 content = _unavailable_panel(lang)
 
         return await base_shell(
+            breadcrumbs([(t("nav.dashboard", lang), "/dashboard"), (t("modules.title", lang), None)]),
             page_header(t("modules.title", lang)),
             _tabs(tab, lang),
             content,

@@ -301,8 +301,8 @@ async def test_writeoff_invalid_qty_and_account_rejected(client):
     wo = (await _writeoff(client, t, [a]))["id"]
     lid = await _line_id(client, t, wo, a)
 
-    # qty_out invalid.
-    assert (await _set_line(client, t, wo, line_id=lid, qty_out=0, account=EXP_A)).status_code == 422
+    # qty_out invalid (0 stores no quantity, so the line is skipped: see
+    # test_a_seeded_line_carries_its_quantity_and_zero_clears_it).
     assert (await _set_line(client, t, wo, line_id=lid, qty_out=-1, account=EXP_A)).status_code == 422
     assert (await _set_line(client, t, wo, line_id=lid, qty_out=6, account=EXP_A)).status_code == 422  # > on-hand
 
@@ -419,6 +419,31 @@ async def test_writeoff_uncounted_lines_skipped_and_reported(client):
     assert r.json()["written_off"] == 1 and r.json()["skipped"] == 1
     assert (await client.get(f"/items/{a}", headers=_h(t))).json()["status"] == "disposed"
     assert (await client.get(f"/items/{b}", headers=_h(t))).json()["status"] == "available"  # untouched
+
+
+@pytest.mark.asyncio
+async def test_a_seeded_line_carries_its_quantity_and_zero_clears_it(client):
+    """Seeded with quantities_from_selection (the page's Write off action), a line's quantity to write
+    off is its item's on-hand, stored, so a list finalized without touching it writes that off; 0
+    stores no quantity and the line is skipped. Without the flag the quantities start blank."""
+    t = await _register(client)
+    loc = await _location(client, t)
+    a = await _item(client, t, "WO-SEED", loc=loc, qty=4, cost_total=40)
+    b = await _item(client, t, "WO-SEED-SKIP", loc=loc, qty=3, cost_total=30)
+    blank = (await _writeoff(client, t, [a]))["id"]
+    assert (await _state(client, t, blank))["line_items"][0]["qty_out"] is None
+    r = await client.post("/lists/writeoff", headers=_h(t), json={"entity_ids": [a, b], "quantities_from_selection": True})
+    assert r.status_code == 200, r.text
+    wo = r.json()["id"]
+    assert {l["item_id"]: l["qty_out"] for l in (await _state(client, t, wo))["line_items"]} == {a: 4, b: 3}
+    assert (await _set_line(client, t, wo, line_id=await _line_id(client, t, wo, b), qty_out=0)).status_code == 200
+    assert next(l for l in (await _state(client, t, wo))["line_items"] if l["item_id"] == b)["qty_out"] is None
+    await _finalize(client, t, wo)
+    r = await _terminal(client, t, wo)
+    assert r.status_code == 200, r.text
+    assert r.json()["written_off"] == 1 and r.json()["skipped"] == 1
+    assert (await client.get(f"/items/{a}", headers=_h(t))).json()["status"] == "disposed"
+    assert (await client.get(f"/items/{b}", headers=_h(t))).json()["status"] == "available"
 
 
 # --- undo ------------------------------------------------------------------

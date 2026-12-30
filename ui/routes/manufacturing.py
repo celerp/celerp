@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 
+from ui.components.cards import dismissible
 from ui.components.icons import icon
 from fasthtml.common import *
 from starlette.requests import Request
@@ -19,12 +20,15 @@ from ui.components.operation_key import (
     kept_operation_key, operation_key_attrs, operation_key_vals, required_operation_key,
 )
 from ui.components.deleted_items import deleted_items, deleted_label
+from ui.components.module_off import can_open
 from ui.components.posting_accounts import account_picker, distinct_name
-from ui.components.list_page import DATE_KEYS, filter_field, filter_panel, list_page_header
+from ui.components.list_page import (DATE_KEYS, filter_field, filter_panel, list_footer, list_footer_totals,
+                                     list_page_header, list_toolbar)
 from ui.components.shell import base_shell, page_header, page_title, toast_header
 from ui.components.table import (EMPTY, select_all_th, empty_mark, status_cards, empty_state_cta, format_value, search_bar, search_results,
                                  bulk_toolbar, filter_th, display_enum, breadcrumbs, COLUMN_FILTER_JS, doc_href)
-from ui.config import get_token as _token
+from ui.config import get_role as _get_role, get_token as _token
+from celerp.services.permissions import role_has_permission
 from ui.i18n import reconcile_reason, refusal_text, t
 from ui.routes.reports import _company_today, _get_company
 from celerp.services.business_time import business_today
@@ -132,14 +136,14 @@ def _order_row(order: dict, deleted: dict[str, dict], today: str = "") -> FT:
         Div(due or EMPTY, cls="editable-cell" + (" cell--alert" if overdue else ""),
             hx_get=f"/manufacturing/runs/{rid}/edit/due_date?{urlencode({'current': due or ''})}",
             hx_target="this", hx_swap="innerHTML", hx_trigger="dblclick",
-            title=t("manufacturing.set_due_date_hint")),
+            data_tip=t("manufacturing.set_due_date_hint")),
         cls="cell--center",
     )
     prio_cell = Td(
         Div(_priority_badge(order.get("priority")), cls="editable-cell",
             hx_get=f"/manufacturing/runs/{rid}/edit/priority?{urlencode({'current': order.get('priority') or ''})}",
             hx_target="this", hx_swap="innerHTML", hx_trigger="dblclick",
-            title=t("manufacturing.set_priority_hint")),
+            data_tip=t("manufacturing.set_priority_hint")),
         cls="cell--center",
     )
     src_id, src_no = order.get("source_doc_id"), order.get("source_doc_number")
@@ -232,10 +236,29 @@ def _demand_row(l: dict) -> FT:
     )
 
 
-def _demand_table(lines: list[dict], kept_key: str = "") -> FT:
+async def _can_create_order(request: Request, token: str) -> bool:
+    """Whether the user may start a production order here: it is a document, so Documents must be
+    on for the company and the role must edit them."""
+    company = await _get_company(token)
+    return can_open(company, "celerp-docs") and role_has_permission(
+        company.get("settings") or {}, _get_role(request), "edit_documents")
+
+
+def _new_production_order(can_create: bool) -> FT | str:
+    """New production order: a draft production order, made the way the documents list makes one."""
+    if not can_create:
+        return ""
+    return Button(t("btn.new_production_order"), hx_post="/docs/create-blank?type=production_order",
+                  hx_swap="none", cls="btn btn--primary")
+
+
+def _demand_table(lines: list[dict], kept_key: str = "", can_create: bool = False) -> FT:
     if not lines:
+        # The shared empty state: one sentence, and the primary action for a user who may take it.
         return Div(
-            P(t("manufacturing.demand_empty"), cls="empty-state"),
+            empty_state_cta(t("manufacturing.demand_empty"),
+                            t("btn.new_production_order") if can_create else None,
+                            "/docs/create-blank?type=production_order", hx_post=True),
             id="mfg-table",
         )
     return Table(
@@ -247,7 +270,7 @@ def _demand_table(lines: list[dict], kept_key: str = "") -> FT:
             filter_th(t("th.status"), 8, center=True),
         )),
         Tbody(*[_demand_row(l) for l in lines]),
-        cls="data-table", id="mfg-table", **operation_key_attrs(kept_key),
+        cls="data-table sticky-head", id="mfg-table", **operation_key_attrs(kept_key),
     )
 
 
@@ -273,6 +296,26 @@ def _type_filter_bar(all_lines: list[dict], dtype: str) -> FT:
 
 
 
+# The planning board's and the work orders' footer count (GEN-069): its page's name and the rows
+# shown. Every response that swaps #mfg-table sends it again out of band, so it stays true.
+_PLANNING, _WORK_ORDERS = "manufacturing.demand_planning", "manufacturing.work_in_progress"
+
+
+def _mfg_count(label_key: str, n: int) -> FT:
+    return Span(t("label.list_count", label=t(label_key), count=n), cls="doc-summary-item")
+
+
+def _mfg_list(table: FT, label_key: str, n: int) -> FT:
+    """The table in its scroll box and the footer, in the box that fills a tall window."""
+    return Div(Div(table, cls="table-scroll-wrap"), list_footer(_mfg_count(label_key, n), totals_id="mfg-count"),
+               data_list_fill="1")
+
+
+def _swapped(table: FT, label_key: str, n: int) -> tuple:
+    """A swapped #mfg-table with its footer count."""
+    return table, list_footer_totals(_mfg_count(label_key, n), id="mfg-count", oob=True)
+
+
 async def _deleted_outputs(token: str, orders: list[dict]) -> dict[str, dict]:
     """The deleted products among *orders*' outputs, keyed by id."""
     return await deleted_items(token, [o.get("output_item_id") for o in orders])
@@ -295,7 +338,7 @@ def _order_table(orders: list[dict], deleted: dict[str, dict], today: str = "", 
             Th(t("manufacturing.th_source_order")), Th(t("manufacturing.run_sheet"), cls="cell--actions"),
         )),
         Tbody(*[_order_row(o, deleted, today) for o in _sched_sort(orders)]),
-        cls="data-table",
+        cls="data-table sticky-head",
         id="mfg-table",
         **operation_key_attrs(kept_key),
     )
@@ -314,7 +357,7 @@ def _wc_cell(wc_id: str, field: str, value, *, align: str = "left") -> FT:
         Div(disp, cls="editable-cell",
             hx_get=f"/manufacturing/work-centers/{wc_id}/edit/{field}?{urlencode({'current': '' if value is None else value})}",
             hx_target="this", hx_swap="innerHTML", hx_trigger="dblclick",
-            title=t("label.dblclick_to_edit")),
+            data_tip=t("label.dblclick_to_edit")),
         cls=f"cell--{align}",
     )
 
@@ -456,7 +499,7 @@ def setup_routes(app):
         return params, date_from, date_to, preset
 
     def _intro(name: str, text: str) -> FT:
-        return Div(Span(icon(name), cls="info-banner-icon"), Span(text), cls="info-banner")
+        return dismissible(f"celerp_hint_{name}", Span(icon(name), cls="info-banner-icon"), Span(text), cls="info-banner")
 
     def _dp_filter_args(request: Request) -> tuple[str, str]:
         """(document-type, search) from the query string. Type is the board's main filter; finer
@@ -493,9 +536,8 @@ def setup_routes(app):
             rows = []
         all_lines = _demand_lines(rows)
         lines = _dp_search(_demand_filter(all_lines, dtype), q)
+        can_create = await _can_create_order(request, token)
         body = (
-            _intro("chart-column", t("manufacturing.demand_intro")),
-            _type_filter_bar(all_lines, dtype),
             bulk_toolbar("mfg-table", [
                 {"value": "make", "label": t("manufacturing.action_make_selected"),
                  "method": "post", "url": f"/manufacturing/make-selected?type={dtype}"},
@@ -506,7 +548,7 @@ def setup_routes(app):
                  "method": "open", "url": "/manufacturing/requirements"},
             ]),
             # The queue swaps in place by #mfg-table; the wrap stays and scrolls it on a narrow screen.
-            Div(_demand_table(lines), cls="table-scroll-wrap"),
+            _mfg_list(_demand_table(lines, can_create=can_create), _PLANNING, len(lines)),
             Script(COLUMN_FILTER_JS),
         )
         path = "/manufacturing"
@@ -514,11 +556,13 @@ def setup_routes(app):
                             url=f"{path}/to-make-search?{urlencode({'type': dtype})}", value=request.query_params.get("q", ""))
         return await base_shell(
             Div(
-                list_page_header(t("manufacturing.demand_planning")),
-                filter_panel(path, filter_field(t("manufacturing.search_demand_label"), search,
+                list_page_header(t("manufacturing.demand_planning"), _new_production_order(can_create)),
+                _intro("chart-column", t("manufacturing.demand_intro")),
+                _type_filter_bar(all_lines, dtype),
+                list_toolbar(filter_panel(path, filter_field(t("manufacturing.search_demand_label"), search,
                                                 field_id="search-input", wide=True),
                              reset_href=f"{path}?type={quote(dtype)}" if dtype != "all" else path,
-                             panel_id="manufacturing-filters"),
+                             panel_id="manufacturing-filters")),
                 *body,
                 cls="list-page",
             ),
@@ -549,8 +593,6 @@ def setup_routes(app):
         shown = _searched_runs(orders_all, active, q)
         path = "/manufacturing/production"
         body = (
-            _intro("factory", t("manufacturing.wip_intro")),
-            _mfg_status_cards(orders_all, active, path),
             bulk_toolbar("mfg-table", [
                 {"value": "start", "label": t("btn.start"), "method": "post",
                  "url": f"/manufacturing/runs/bulk/start?status={active}"},
@@ -571,7 +613,8 @@ def setup_routes(app):
                  "confirm": t("manufacturing.confirm_cancel_runs")},
             ]),
             # The queue swaps in place by #mfg-table; the wrap stays and scrolls it on a narrow screen.
-            Div(_order_table(shown, await _deleted_outputs(token, shown), today=await _company_today(token)), cls="table-scroll-wrap"),
+            _mfg_list(_order_table(shown, await _deleted_outputs(token, shown), today=await _company_today(token)),
+                      _WORK_ORDERS, len(shown)),
             Script(COLUMN_FILTER_JS),
         )
         search_params = {k: v for k, v in request.query_params.items() if k in DATE_KEYS}
@@ -580,11 +623,14 @@ def setup_routes(app):
                             url="/manufacturing/search?" + urlencode(search_params), value=q)
         return await base_shell(
             Div(
-                list_page_header(t("manufacturing.work_in_progress")),
-                filter_panel(path, filter_field(t("manufacturing.search_wip_label"), search,
+                list_page_header(t("manufacturing.work_in_progress"),
+                                 _new_production_order(await _can_create_order(request, token))),
+                _intro("factory", t("manufacturing.wip_intro")),
+                _mfg_status_cards(orders_all, active, path),
+                list_toolbar(filter_panel(path, filter_field(t("manufacturing.search_wip_label"), search,
                                                 field_id="search-input", wide=True),
                              reset_href=f"{path}?status={quote(active)}" if active != "active" else path,
-                             panel_id="production-filters"),
+                             panel_id="production-filters")),
                 *body,
                 cls="list-page",
             ),
@@ -639,7 +685,7 @@ def setup_routes(app):
             msg, kind = t(key, n=made), "success"
         else:
             msg, kind = t("manufacturing.nothing_to_make_selected"), "info"
-        return html_response(_demand_table(lines, kept), headers=toast_header(msg, kind))
+        return html_response(_swapped(_demand_table(lines, kept, await _can_create_order(request, token)), _PLANNING, len(lines)), headers=toast_header(msg, kind))
 
     @app.get("/manufacturing/requirements")
     async def requirements_print(request: Request):
@@ -721,7 +767,8 @@ def setup_routes(app):
         except APIError:
             rows = []
         lines = _dp_search(_demand_filter(_demand_lines(rows), dtype), q)
-        return search_results(_demand_table(lines), "/manufacturing?" + urlencode(request.query_params))
+        table, count = _swapped(_demand_table(lines, can_create=await _can_create_order(request, token)), _PLANNING, len(lines))
+        return search_results(table, "/manufacturing?" + urlencode(request.query_params), count)
 
     @app.get("/manufacturing/search")
     async def manufacturing_search(request: Request):
@@ -738,8 +785,9 @@ def setup_routes(app):
             orders = []
         today = business_today(company.get("timezone")).isoformat()
         shown = _searched_runs(orders, request.query_params.get("status", "active").lower(), q)
-        table = _order_table(shown, await _deleted_outputs(token, shown), today=today)
-        return search_results(table, "/manufacturing/production?" + urlencode(request.query_params))
+        table, count = _swapped(_order_table(shown, await _deleted_outputs(token, shown), today=today),
+                                _WORK_ORDERS, len(shown))
+        return search_results(table, "/manufacturing/production?" + urlencode(request.query_params), count)
 
     def _searched_runs(orders, status, query):
         shown = _runs_for_status(orders, status)
@@ -747,20 +795,21 @@ def setup_routes(app):
         return [o for o in shown if not q or q in str(o.get("description", "")).lower()
                 or q in " ".join(output_skus(o)).lower()]
 
-
     def _runs_for_status(orders: list[dict], status: str) -> list[dict]:
         if status in ("active", "incomplete", "all"):
             return [o for o in orders if str(o.get("status") or "").lower() in INCOMPLETE_RUN_STATUSES]
         return [o for o in orders if str(o.get("status") or "").lower() == status]
 
-    async def _incomplete_runs_table(token: str) -> FT:
-        """The In Production table for the active (incomplete) runs - used after a schedule edit."""
+    async def _incomplete_runs_table(token: str) -> tuple:
+        """The In Production table for the active (incomplete) runs, with its footer count - used
+        after a schedule edit."""
         try:
             orders = (await api.list_mfg_orders(token, {})).get("items", [])
         except APIError:
             orders = []
         runs = _runs_for_status(orders, "active")
-        return _order_table(runs, await _deleted_outputs(token, runs), today=await _company_today(token))
+        return _swapped(_order_table(runs, await _deleted_outputs(token, runs), today=await _company_today(token)),
+                        _WORK_ORDERS, len(runs))
 
     # Per-action success toast KEY (R1); each holds a count-neutral "...: {n}" template (R7).
     _BULK_RUN_MSG = {"start": "manufacturing.bulk_started", "issue": "manufacturing.bulk_issued",
@@ -807,8 +856,8 @@ def setup_routes(app):
                                  *(w.rstrip(".") for w in why if w)]) + "."
             kind = "success" if done else "info"
         runs = _runs_for_status(orders, status)
-        return html_response(_order_table(runs, await _deleted_outputs(token, runs), today=await _company_today(token),
-                                kept_key=kept), headers=toast_header(msg, kind))
+        return html_response(_swapped(_order_table(runs, await _deleted_outputs(token, runs), today=await _company_today(token),
+                                                   kept_key=kept), _WORK_ORDERS, len(runs)), headers=toast_header(msg, kind))
 
     async def _reconcile_context(token: str, run_id: str) -> tuple[dict, list[dict]]:
         needs = await api.mfg_reconcile_needs(token, run_id)

@@ -135,7 +135,14 @@
   "GET /accounting/extended-journal": {
     "query:date_from": "Start date for the requested reporting or search period.",
     "query:date_to": "End date for the requested reporting or search period.",
-    "query:q": "Search text used to filter matching records."
+    "query:q": "Search text used to filter matching records.",
+    "query:account": "Account code; only entries posting to it are returned.",
+    "query:doc_type": "Kind of record behind the entry: a document type, payment, or manual.",
+    "query:status": "Entry status: posted or voided.",
+    "query:min_amount": "Smallest posting amount to match, in the books currency.",
+    "query:max_amount": "Largest posting amount to match, in the books currency.",
+    "query:limit": "Number of entries in each page, from 1 to 500, newest first. Leave out for the whole journal.",
+    "query:offset": "Number of matching entries to skip, newest first, before the page starts."
   },
   "GET /accounting/general-ledger": {
     "query:contact_id": "Identifier of the customer, supplier, or other CRM contact.",
@@ -146,7 +153,14 @@
   "GET /accounting/journal": {
     "query:date_from": "Start date for the requested reporting or search period.",
     "query:date_to": "End date for the requested reporting or search period.",
-    "query:q": "Search text used to filter matching records."
+    "query:q": "Search text used to filter matching records.",
+    "query:account": "Account code; only entries posting to it are returned.",
+    "query:doc_type": "Kind of record behind the entry: a document type, payment, or manual.",
+    "query:status": "Entry status: posted or voided.",
+    "query:min_amount": "Smallest posting amount to match, in the books currency.",
+    "query:max_amount": "Largest posting amount to match, in the books currency.",
+    "query:limit": "Number of entries in each page, from 1 to 500, newest first. Leave out for the whole journal.",
+    "query:offset": "Number of matching entries to skip, newest first, before the page starts."
   },
   "GET /accounting/journal-entries/{entity_id}/prefill": {
     "path:entity_id": "Identifier of the journal entry from which to prefill a new entry."
@@ -336,6 +350,9 @@
     "path:entity_id": "Identifier of the requested Celerp record."
   },
   "GET /docs/{entity_id}/pdf": {
+    "path:entity_id": "Identifier of the requested Celerp record."
+  },
+  "GET /docs/{entity_id}/related": {
     "path:entity_id": "Identifier of the requested Celerp record."
   },
   "GET /docs/{entity_id}/ubl": {
@@ -538,6 +555,10 @@
     "query:sort": "Field or supported sort key used to order the result.",
     "query:source": "Connected store platform, for example shopify or woocommerce. Keeps only items linked to that store.",
     "query:status": "Record or workflow status used to filter results or select the requested lifecycle state.",
+    "query:max_price": "Highest price on the company's base price list to include (inclusive). Items without that price are left out.",
+    "query:max_qty": "Highest quantity on hand to include (inclusive).",
+    "query:min_price": "Lowest price on the company's base price list to include (inclusive). Items without that price are left out.",
+    "query:min_qty": "Lowest quantity on hand to include (inclusive).",
     "query:tax_codes": "Comma-separated tax code ids; keeps only items carrying any of them."
   },
   "GET /items/{entity_id}": {
@@ -576,6 +597,10 @@
     "query:sort": "Field or supported sort key used to order the result.",
     "query:source": "Connected store platform, for example shopify or woocommerce. Keeps only items linked to that store.",
     "query:status": "Record or workflow status used to filter results or select the requested lifecycle state.",
+    "query:max_price": "Highest price on the company's base price list to include (inclusive). Items without that price are left out.",
+    "query:max_qty": "Highest quantity on hand to include (inclusive).",
+    "query:min_price": "Lowest price on the company's base price list to include (inclusive). Items without that price are left out.",
+    "query:min_qty": "Lowest quantity on hand to include (inclusive).",
     "query:tax_codes": "Comma-separated tax code ids; keeps only items carrying any of them."
   },
   "GET /items/field-values": {
@@ -604,6 +629,10 @@
     "query:sort": "Field or supported sort key used to order the result.",
     "query:source": "Connected store platform, for example shopify or woocommerce. Keeps only items linked to that store.",
     "query:status": "Record or workflow status used to filter results or select the requested lifecycle state.",
+    "query:max_price": "Highest price on the company's base price list to include (inclusive). Items without that price are left out.",
+    "query:max_qty": "Highest quantity on hand to include (inclusive).",
+    "query:min_price": "Lowest price on the company's base price list to include (inclusive). Items without that price are left out.",
+    "query:min_qty": "Lowest quantity on hand to include (inclusive).",
     "query:tax_codes": "Comma-separated tax code ids; keeps only items carrying any of them."
   },
   "GET /ledger": {
@@ -627,7 +656,9 @@
   },
   "GET /lists": {
     "query:all_issued": "Whether to include all issued documents regardless of other open-state filters.",
+    "query:contact_id": "Identifier of the customer, supplier, or other CRM contact.",
     "query:converted_to_type": "Document type used to filter records that were converted to the specified target type.",
+    "query:currency": "Currency code; a record saved without one counts as the company currency.",
     "query:date_from": "Start date for the requested reporting or search period.",
     "query:date_to": "End date for the requested reporting or search period.",
     "query:exclude_status": "Status value to exclude from the result.",
@@ -647,6 +678,9 @@
   "GET /lists/{entity_id}/notes": {
     "path:entity_id": "Identifier of the requested Celerp record."
   },
+  "GET /lists/{entity_id}/related": {
+    "path:entity_id": "Identifier of the requested Celerp record."
+  },
   "GET /lists/{entity_id}/page": {
     "path:entity_id": "Identifier of the requested Celerp record.",
     "query:limit": "Maximum number of records to return.",
@@ -655,7 +689,9 @@
   "GET /lists/export/csv": {
     "query:all_issued": "Whether to include all issued documents regardless of other open-state filters.",
     "query:cols": "Comma-separated column names to export, in the order they should appear. Omit for the default columns.",
+    "query:contact_id": "Identifier of the customer, supplier, or other CRM contact.",
     "query:converted_to_type": "Document type used to filter records that were converted to the specified target type.",
+    "query:currency": "Currency code; a record saved without one counts as the company currency.",
     "query:date_from": "Start date for the requested reporting or search period.",
     "query:date_to": "End date for the requested reporting or search period.",
     "query:exclude_status": "Status value to exclude from the result.",
@@ -668,7 +704,9 @@
   },
   "GET /lists/summary": {
     "query:all_issued": "Whether to include all issued documents regardless of other open-state filters.",
+    "query:contact_id": "Identifier of the customer, supplier, or other CRM contact.",
     "query:converted_to_type": "Document type used to filter records that were converted to the specified target type.",
+    "query:currency": "Currency code; a record saved without one counts as the company currency.",
     "query:date_from": "Start date for the requested reporting or search period.",
     "query:date_to": "End date for the requested reporting or search period.",
     "query:exclude_status": "Status value to exclude from the result.",

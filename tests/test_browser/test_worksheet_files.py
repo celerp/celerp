@@ -9,7 +9,7 @@ from tempfile import gettempdir
 
 import pytest
 
-from .conftest import answer_confirms
+from .conftest import answer_confirms, open_tab
 
 pytestmark = pytest.mark.browser
 
@@ -25,6 +25,7 @@ def test_manufacturing_tab_has_files_section_and_uploads(page, ui_server, api):
     item = api.post("/items", json={"sku": "DOC-RING", "name": "Doc Ring", "quantity": 0, "sell_by": "piece"}).json()["id"]
 
     page.goto(f"{ui_server}/inventory/{item}?tab=manufacturing", wait_until="domcontentloaded")
+    open_tab(page, "files")  # the item's files have their own tab (GEN-025)
     # The production documents section renders on the Manufacturing tab.
     page.wait_for_selector("h3:has-text('Production documents & images')", timeout=10000)
     sid = item.replace(":", "-")

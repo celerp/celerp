@@ -17,6 +17,8 @@ from .test_fulfillment import _assert_no_crash
 from .conftest import answer_in_app
 from .test_header_discount_after_save import _poll
 
+from .conftest import open_more
+
 pytestmark = pytest.mark.browser
 
 
@@ -143,10 +145,15 @@ def test_the_memo_page_explains_its_lines_and_totals(page, ui_server, fresh_comp
     chips = page.locator("td.col-item-status")
     expect(chips.nth(1)).to_contain_text(memo_number)
     expect(page.locator(".total-hint")).to_be_visible()
-    boxes = {name: page.locator(".doc-actions").get_by_text(name, exact=True).first.bounding_box()
-             for name in ("Invoice all", "Close", "Revert to Draft", "Void")}
-    assert len({(round(b["y"]), round(b["height"])) for b in boxes.values()}) == 1, boxes
-    ship_to = page.locator(".doc-section", has_text="Ship To").last
+    # The header row (primary, More) sits on one line; the other actions open from More (GEN-064).
+    row = page.locator(".doc-actions-left > :is(.btn, .doc-more)")
+    boxes = [row.nth(i).bounding_box() for i in range(row.count())]
+    assert len({round(b["y"]) for b in boxes}) == 1, boxes
+    open_more(page)
+    for name in ("Invoice all", "Close", "Revert to Draft", "Void"):
+        expect(page.locator(".doc-more-menu").get_by_text(name, exact=True).first).to_be_visible()
+    # Ship To is the address row under the party card's Ship To subtitle (GEN-063).
+    ship_to = page.locator(".doc-card-party .detail-grid-subtitle + .form-group")
     expect(ship_to.locator("select")).to_have_count(0)
     ship_to.locator(".editable-cell").first.click()
     expect(ship_to.locator("select")).to_have_count(1)

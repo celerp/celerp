@@ -14,6 +14,7 @@ from starlette.responses import RedirectResponse
 import ui.api_client as api
 from ui.api_client import APIError
 from ui.components.shell import base_shell, page_header, flash, page_title
+from ui.components.table import breadcrumbs
 from ui.config import COOKIE_NAME, get_role as _get_role
 from ui.i18n import t, get_lang
 from celerp.services.permissions import role_has_permission
@@ -62,12 +63,7 @@ def _general_tabs(active: str, lang: str = "en", is_admin: bool = True, is_owner
 
 
 def _section_breadcrumb(section_key: str) -> FT:
-    return Div(
-        A(t("nav.settings"), href="/settings/general", cls="breadcrumb-link"),
-        Span(" / ", cls="breadcrumb-sep"),
-        Span(t(section_key), cls="breadcrumb-current"),
-        cls="settings-breadcrumb",
-    )
+    return breadcrumbs([(t("nav.settings"), "/settings/general"), (t(section_key), None)])
 
 
 def setup_routes(app):
@@ -167,10 +163,10 @@ def setup_routes(app):
 
         return await base_shell(
             _section_breadcrumb("settings_general.breadcrumb_general"),
-            page_header(t("page.settings", lang)),
+            page_header(t("nav.settings", lang)),
             _general_tabs(tab, lang=lang, is_admin=is_admin, is_owner=is_owner),
             content,
-            title=page_title("page.settings"),
+            title=page_title("nav.settings"),
             nav_active="settings",
             lang=lang,
             extra_head=_phone_head_items(),

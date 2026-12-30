@@ -26,6 +26,8 @@ from __future__ import annotations
 import pytest
 from playwright.sync_api import Page, expect
 
+from .conftest import open_more
+
 pytestmark = pytest.mark.browser
 
 _LIST_TYPES = ["quotation", "transfer", "audit"]
@@ -92,14 +94,15 @@ def test_status_cards_present(page: Page, ui_server: str, api):
 
 # ── LA-04: New List button ────────────────────────────────────────────────────
 
-def test_new_list_empty_state_shows_two_buttons(page: Page, ui_server: str, api):
-    """LA-04a: When the Lists table is empty, there are two 'New Quotation' controls (the
-    unfiltered Lists page makes a quotation): the toolbar button and the empty-state CTA. Force the empty
-    render with a no-match search so this is deterministic regardless of session."""
+def test_a_search_with_no_match_offers_to_clear_it_not_a_new_list(page: Page, ui_server: str, api):
+    """LA-04a: A search that matches nothing says so and offers the way back to the rest; the
+    header keeps the one 'New Quotation' button."""
     page.goto(f"{ui_server}/lists?q=zzz-no-such-list-zzz", wait_until="domcontentloaded")
-    expect(page.locator("#list-table .empty-state-cta-btn")).to_be_visible()
-    assert page.locator("button:has-text('New Quotation')").count() == 2, \
-        "Empty Lists page should show the toolbar + empty-state 'New Quotation' buttons"
+    clear = page.locator("#list-table .empty-state-cta-btn")
+    expect(clear).to_have_text("Clear filters")
+    assert page.locator("button:has-text('New Quotation')").count() == 1
+    clear.click()
+    page.wait_for_url(lambda url: "zzz" not in url)
 
 
 def test_new_list_button_creates_and_redirects(page: Page, ui_server: str, api):
@@ -131,15 +134,13 @@ def test_list_detail_loads(page: Page, ui_server: str, api):
 # ── LA-06: Two-column layout ──────────────────────────────────────────────────
 
 def test_list_detail_two_column_layout(page: Page, ui_server: str, api):
-    """LA-06: Detail page has multiple doc-section panels in a doc-row layout."""
+    """LA-06: Detail page shows its party panels (GEN-063: From, then the party card, stacked)."""
     eid = _create_list(api)
     page.goto(f"{ui_server}/lists/{eid}", wait_until="domcontentloaded")
     _no_crash(page, "two-column")
-    # doc-row wrapping doc-section panels
-    doc_row = page.locator(".doc-row").first
-    expect(doc_row).to_be_visible()
-    sections = doc_row.locator(".doc-section")
-    assert sections.count() >= 2, f"Expected >=2 doc-section panels, got {sections.count()}"
+    # The From and party cards, each a doc-section panel
+    expect(page.locator(".doc-section.doc-card-from")).to_be_visible()
+    expect(page.locator(".doc-section.doc-card-party")).to_be_visible()
 
 
 # ── LA-07: Inline-editable cells ─────────────────────────────────────────────
@@ -204,6 +205,7 @@ def test_mark_sent_button_on_issued_quotation(page: Page, ui_server: str, api):
     assert r.status_code in {200, 201, 204}, f"Could not issue list: {r.text}"
     page.goto(f"{ui_server}/lists/{eid}", wait_until="domcontentloaded")
     _no_crash(page, "mark-sent-button")
+    open_more(page)
     mark_sent = page.locator("button:has-text('Mark as Sent')")
     expect(mark_sent).to_be_visible()
 
@@ -215,6 +217,7 @@ def test_duplicate_action(page: Page, ui_server: str, api):
     eid = _create_list(api)
     page.goto(f"{ui_server}/lists/{eid}", wait_until="domcontentloaded")
     _no_crash(page, "pre-duplicate")
+    open_more(page)
     dup_btn = page.locator("button:has-text('Duplicate')")
     expect(dup_btn).to_be_visible()
     dup_btn.click()
@@ -256,6 +259,7 @@ def test_void_action(page: Page, ui_server: str, api):
     page.goto(f"{ui_server}/lists/{eid}", wait_until="domcontentloaded")
     _no_crash(page, "pre-void")
     # Click the Void <details> to expand it
+    open_more(page)
     void_summary = page.locator("summary:has-text('Void')").first
     expect(void_summary).to_be_visible()
     void_summary.click()

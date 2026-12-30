@@ -54,6 +54,7 @@ from starlette.responses import RedirectResponse, Response
 import ui.api_client as api
 from ui.security import attachment_sender
 from ui.api_client import APIError
+from ui.components.list_page import list_footer
 from ui.components.operation_key import FIELD as OP_KEY_FIELD, operation_key_input
 from ui.components.shell import base_shell, page_header, page_title, toast_header
 from ui.components.table import (EMPTY, select_all_th, breadcrumbs, bulk_toolbar, display_cell, editable_cell, empty_mark, empty_state_cta,
@@ -1074,7 +1075,8 @@ def _register_table(items: list[dict], classes: dict[str, str], currency: str) -
                               Th(t("fixed_assets.available_date")),
                               *[_money_th(t(f"fixed_assets.{k}")) for k in _REGISTER_MONEY],
                               Th(t("fixed_assets.status")))),
-                     Tbody(*rows), cls="data-table", id="fa-register"), cls="table-scroll-wrap")
+                     Tbody(*rows), cls="data-table data-table--wrap-head sticky-head", id="fa-register"),
+               cls="table-scroll-wrap")
 
 
 def _register_toolbar() -> FT:
@@ -2320,8 +2322,15 @@ def setup_ui_routes(app) -> None:
         elif not found["items"]:
             body = P(t("fixed_assets.no_match"), cls="empty-state")
         else:
-            body = Div(_register_toolbar(), _register_table(found["items"], _class_names(classes), currency),
-                       pagination(page, found["total"], per_page, "/fixed-assets", urlencode(params)))
+            # The rows fill a tall window over a pinned footer: the count of every match, or N
+            # selected, over the rows per page, the range and the pager (GEN-069).
+            count = Span(t("label.list_count", label=t("fixed_assets.title"), count=found["total"]),
+                         cls="doc-summary-item")
+            body = Div(_register_toolbar(),
+                       Div(_register_table(found["items"], _class_names(classes), currency),
+                           list_footer(count, pagination(page, found["total"], per_page, "/fixed-assets",
+                                                         urlencode(params))),
+                           data_list_fill="1"))
         return await _page(request, page_header(t("fixed_assets.title"), *actions),
                            P(t("fixed_assets.register_hint"), cls="settings-hint"), _class_accounts_banner(classes), notice,
                            _attention_card(held) if held else "", _reviews_due_card(due) if due else "",
@@ -2609,7 +2618,8 @@ def setup_ui_routes(app) -> None:
                            _disposal_card(asset, movements, currency),
                            Div(_details_card(asset, members),
                                _figures_card(asset, _class_names(classes).get(asset.get("class_id")), currency),
-                               cls="detail-grid"),
+                               # A record page keeps its content within the detail width (GEN-026).
+                               cls="detail-grid detail-page"),
                            _depreciation_card(asset, currency) if asset.get("status") not in ("physical", "undone") else "",
                            "" if asset.get("transferred_from") else _sources_card(asset, first, currency), *physical, upkeep, *extra,
                            Div(H2(t("fixed_assets.movements"), cls="section-title"),

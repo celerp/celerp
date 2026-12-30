@@ -1,25 +1,115 @@
 <div id="main-content" class="main-content">
+  <div class="breadcrumbs">
+<a href="/dashboard" class="breadcrumb-link">Dashboard</a><span class="breadcrumb-sep">›</span><span class="breadcrumb-current">Accounting</span>  </div>
   <div class="page-header">
     <h1 class="page-title">Accounting</h1>
     <div class="page-actions">
 <a href="/accounting/journal/new?date_from=2026-01-01&amp;date_to=2026-03-31" class="btn btn--primary">New entry</a><a href="/accounting/recognition" class="btn btn--secondary">Revenue recognition</a><a href="/accounting/export/journal/csv?date_from=2026-01-01&amp;date_to=2026-03-31" class="btn btn--ghost btn--icon" title="Export CSV"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 18 15 15"/></svg></a><a href="/accounting/print/journal?date_from=2026-01-01&amp;date_to=2026-03-31" target="_blank" class="btn btn--ghost btn--icon" title="Print"><svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg></a>    </div>
   </div>
   <div>
-    <div id="report-nav" class="flex-row flex-wrap gap-sm mb-md">
-<span class="cell--muted">Accounting Reports:</span><a href="/reports/pnl?from=2026-01-01&amp;to=2026-03-31" class="drilldown-link">P&amp;L</a><a href="/reports/balance-sheet?as_of=2026-03-31" class="drilldown-link">Balance Sheet</a><a href="/reports/cash-flow?from=2026-01-01&amp;to=2026-03-31" class="drilldown-link">Cash Flow</a><a href="/reports/trial-balance?from=2026-01-01&amp;to=2026-03-31" class="drilldown-link">Trial Balance</a><a href="/reports/general-ledger?from=2026-01-01&amp;to=2026-03-31" class="drilldown-link">General Ledger</a><span class="report-nav-current">Journal</span><a href="/reports/extended-journal?from=2026-01-01&amp;to=2026-03-31" class="drilldown-link">Extended Journal</a><a href="/reports/statement?from=2026-01-01&amp;to=2026-03-31" class="drilldown-link">Statement of Account</a><a href="/reports/opening-tie-out?from=2026-01-01&amp;to=2026-03-31" class="drilldown-link">Opening balance check</a><a href="/reports/funds/balance-sheet?as_of=2026-03-31" class="drilldown-link">Fund balance sheet</a><a href="/reports/funds/activity?from=2026-01-01&amp;to=2026-03-31" class="drilldown-link">Fund activity</a><a href="/reports/funds/reconciliation?as_of=2026-03-31" class="drilldown-link">Fund reconciliation</a>    </div>
+    <nav aria-label="Accounting Reports:" id="report-nav" class="quick-links-grid quick-links-grid--compact">
+<a href="/reports/pnl?from=2026-01-01&amp;to=2026-03-31" class="quick-link-card">P&amp;L</a><a href="/reports/balance-sheet?as_of=2026-03-31" class="quick-link-card">Balance Sheet</a><a href="/reports/cash-flow?from=2026-01-01&amp;to=2026-03-31" class="quick-link-card">Cash Flow</a><a href="/reports/trial-balance?from=2026-01-01&amp;to=2026-03-31" class="quick-link-card">Trial Balance</a><a href="/reports/general-ledger?from=2026-01-01&amp;to=2026-03-31" class="quick-link-card">General Ledger</a><span aria-current="page" class="quick-link-card quick-link-card--current">Journal</span><a href="/reports/extended-journal?from=2026-01-01&amp;to=2026-03-31" class="quick-link-card">Extended Journal</a><a href="/reports/statement?from=2026-01-01&amp;to=2026-03-31" class="quick-link-card">Statement of Account</a><a href="/reports/opening-tie-out?from=2026-01-01&amp;to=2026-03-31" class="quick-link-card">Opening balance check</a><a href="/reports/funds/balance-sheet?as_of=2026-03-31" class="quick-link-card">Fund balance sheet</a><a href="/reports/funds/activity?from=2026-01-01&amp;to=2026-03-31" class="quick-link-card">Fund activity</a><a href="/reports/funds/reconciliation?as_of=2026-03-31" class="quick-link-card">Fund reconciliation</a>    </nav>
     <div class="date-filter-bar">
       <div class="preset-bar">
 <a href="/accounting?preset=this_month" class="preset-btn ">This month</a><a href="/accounting?preset=last_3m" class="preset-btn ">Last 3 months</a><a href="/accounting?preset=last_6m" class="preset-btn ">Last 6 months</a><a href="/accounting?preset=last_12m" class="preset-btn ">Last 12 months</a><a href="/accounting?preset=this_fy" class="preset-btn ">This fiscal year</a><a href="/accounting?preset=last_fy" class="preset-btn ">Last fiscal year</a><a href="/accounting?preset=all" class="preset-btn ">All time</a>      </div>
-<form enctype="multipart/form-data" action="/accounting" method="get" class="date-custom-form">        <input type="date" name="from" value="2026-01-01" max="2026-03-31" id="dfb-from" class="date-input">
-<span class="date-sep">--</span>        <input type="date" name="to" value="2026-03-31" min="2026-01-01" id="dfb-to" class="date-input">
-<button type="submit" class="btn btn--secondary btn--sm">Apply</button><script>(function(){var f=document.getElementById('dfb-from'),t=document.getElementById('dfb-to');if(!f||!t)return;f.addEventListener('change',function(){if(f.value)t.min=f.value;});t.addEventListener('change',function(){if(t.value)f.max=t.value;});})();</script></form><a href="/settings/general?tab=company" class="settings-gear" title="Related settings"><svg width="1em" height="1em" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg></a>    </div>
-<form enctype="multipart/form-data" action="/accounting" method="get" class="journal-filter-bar flex-row gap-sm mb-md">      <input type="hidden" name="from" value="2026-01-01">
-      <input type="hidden" name="to" value="2026-03-31">
-      <input type="search" name="q" value="" placeholder="Search account, amount or text… (comma = OR)" onkeydown="if(event.key==='Escape'){this.value='';this.blur();event.preventDefault();}" class="form-input form-input--sm journal-search" title="Use a comma for OR. Each term matches an account code, an amount, or any text.">
-<button type="submit" class="btn btn--secondary btn--sm">Apply</button></form>    <div id="journal-totals" class="valuation-bar">
-<span class="val-chip">Total Debit: ฿210.00</span><span class="val-chip">Total Credit: ฿210.00</span><span class="val-chip">Balanced <svg width="1em" height="1em" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>    </div>
+<form enctype="multipart/form-data" action="/accounting" method="get" class="date-custom-form">        <input type="text" inputmode="numeric" placeholder="YYYY-MM-DD" maxlength="10" pattern="\d{4}-\d{2}-\d{2}" autocomplete="off" name="from" value="2026-01-01" id="dfb-from" class="date-input">
+<span class="date-sep">--</span>        <input type="text" inputmode="numeric" placeholder="YYYY-MM-DD" maxlength="10" pattern="\d{4}-\d{2}-\d{2}" autocomplete="off" name="to" value="2026-03-31" id="dfb-to" class="date-input">
+<button type="submit" class="btn btn--secondary btn--sm">Apply</button></form><a href="/settings/general?tab=company" class="settings-gear" title="Related settings"><svg width="1em" height="1em" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg></a>    </div>
+    <div class="list-page mb-md">
+<form enctype="multipart/form-data" action="/accounting" method="get" class="list-filters">        <input type="hidden" name="from" value="2026-01-01">
+        <input type="hidden" name="to" value="2026-03-31">
+        <div class="filter-field filter-field--wide">
+<label for="filter-q" class="filter-field-label">Search</label>          <input type="search" name="q" value="" placeholder="Search account, amount or text… (comma = OR)" onkeydown="if(event.key==='Escape'){this.value='';this.blur();event.preventDefault();}" class="form-input form-input--sm journal-search" title="Use a comma for OR. Each term matches an account code, an amount, or any text." id="filter-q">
+        </div>
+        <div class="filter-field">
+<label for="filter-account" class="filter-field-label">Account</label>          <div class="combobox-wrap" id="filter-account">
+            <input type="text" value="" placeholder="All accounts" autocomplete="off" aria-label="Account" role="combobox" aria-expanded="false" aria-haspopup="listbox" aria-autocomplete="list" class="combobox-input">
+            <input type="hidden" name="account" data-name="account" value="" onchange="this.form.submit()">
+            <div role="listbox" class="combobox-list">
+              <div data-value="1000" role="option" class="combobox-option">1000 Assets</div>
+              <div data-value="1100" role="option" class="combobox-option">1100 Current Assets</div>
+              <div data-value="1110" role="option" class="combobox-option">1110 Cash and Cash Equivalents</div>
+              <div data-value="1111" role="option" class="combobox-option">1111 Default Bank Account (Checking)</div>
+              <div data-value="1120" role="option" class="combobox-option">1120 Accounts Receivable</div>
+              <div data-value="1130" role="option" class="combobox-option">1130 Inventory</div>
+              <div data-value="1130-DTY" role="option" class="combobox-option">1130-DTY Inventory - Import Duty Clearing</div>
+              <div data-value="1130-FRT" role="option" class="combobox-option">1130-FRT Inventory - Freight Clearing</div>
+              <div data-value="1130-INS" role="option" class="combobox-option">1130-INS Inventory - Insurance Clearing</div>
+              <div data-value="1130-IVT" role="option" class="combobox-option">1130-IVT Inventory - Non-Recoverable Import VAT Clearing</div>
+              <div data-value="1130-OB" role="option" class="combobox-option">1130-OB Inventory - Opening Balance</div>
+              <div data-value="1130-P" role="option" class="combobox-option">1130-P Inventory - Purchased</div>
+              <div data-value="1130-WIP" role="option" class="combobox-option">1130-WIP Inventory - Work in Progress</div>
+              <div data-value="1140" role="option" class="combobox-option">1140 Prepaid Expenses</div>
+              <div data-value="1150" role="option" class="combobox-option">1150 VAT Receivable (Input VAT)</div>
+              <div data-value="1160" role="option" class="combobox-option">1160 Asset Sale Clearing</div>
+              <div data-value="1170" role="option" class="combobox-option">1170 Disputed Payments</div>
+              <div data-value="1200" role="option" class="combobox-option">1200 Non-Current Assets</div>
+              <div data-value="1210" role="option" class="combobox-option">1210 Property, Plant and Equipment</div>
+              <div data-value="1220" role="option" class="combobox-option">1220 Accumulated Depreciation</div>
+              <div data-value="1230" role="option" class="combobox-option">1230 Intangible Assets</div>
+              <div data-value="1240" role="option" class="combobox-option">1240 Assets Under Construction</div>
+              <div data-value="2000" role="option" class="combobox-option">2000 Liabilities</div>
+              <div data-value="2100" role="option" class="combobox-option">2100 Current Liabilities</div>
+              <div data-value="2110" role="option" class="combobox-option">2110 Accounts Payable</div>
+              <div data-value="2115" role="option" class="combobox-option">2115 Consignor Payable</div>
+              <div data-value="2120" role="option" class="combobox-option">2120 VAT Payable (Output VAT)</div>
+              <div data-value="2130" role="option" class="combobox-option">2130 Withholding Tax Payable</div>
+              <div data-value="2140" role="option" class="combobox-option">2140 Accrued Expenses</div>
+              <div data-value="2150" role="option" class="combobox-option">2150 Social Security Payable</div>
+              <div data-value="2160" role="option" class="combobox-option">2160 Deferred Revenue</div>
+              <div data-value="2200" role="option" class="combobox-option">2200 Non-Current Liabilities</div>
+              <div data-value="2210" role="option" class="combobox-option">2210 Long-term Loans</div>
+              <div data-value="3000" role="option" class="combobox-option">3000 Equity</div>
+              <div data-value="3100" role="option" class="combobox-option">3100 Registered Capital</div>
+              <div data-value="3200" role="option" class="combobox-option">3200 Retained Earnings</div>
+              <div data-value="3300" role="option" class="combobox-option">3300 Current Year Earnings</div>
+              <div data-value="3400" role="option" class="combobox-option">3400 Revaluation Surplus</div>
+              <div data-value="3500" role="option" class="combobox-option">3500 Restricted Net Assets</div>
+              <div data-value="4000" role="option" class="combobox-option">4000 Revenue</div>
+              <div data-value="4100" role="option" class="combobox-option">4100 Sales Revenue</div>
+              <div data-value="4200" role="option" class="combobox-option">4200 Service Revenue</div>
+              <div data-value="4300" role="option" class="combobox-option">4300 Other Income</div>
+              <div data-value="4400" role="option" class="combobox-option">4400 Interest Income</div>
+              <div data-value="5000" role="option" class="combobox-option">5000 Cost of Goods Sold</div>
+              <div data-value="5100" role="option" class="combobox-option">5100 Cost of Goods Sold</div>
+              <div data-value="5200" role="option" class="combobox-option">5200 Direct Labor</div>
+              <div data-value="5300" role="option" class="combobox-option">5300 Manufacturing Overhead</div>
+              <div data-value="6000" role="option" class="combobox-option">6000 Operating Expenses</div>
+              <div data-value="6100" role="option" class="combobox-option">6100 Salaries and Wages</div>
+              <div data-value="6200" role="option" class="combobox-option">6200 Rent</div>
+              <div data-value="6300" role="option" class="combobox-option">6300 Utilities</div>
+              <div data-value="6400" role="option" class="combobox-option">6400 Depreciation</div>
+              <div data-value="6410" role="option" class="combobox-option">6410 Impairment of Assets</div>
+              <div data-value="6500" role="option" class="combobox-option">6500 Professional Fees</div>
+              <div data-value="6600" role="option" class="combobox-option">6600 Marketing and Advertising</div>
+              <div data-value="6700" role="option" class="combobox-option">6700 Insurance</div>
+              <div data-value="6800" role="option" class="combobox-option">6800 Office Supplies</div>
+              <div data-value="6900" role="option" class="combobox-option">6900 Travel and Transportation</div>
+              <div data-value="6940" role="option" class="combobox-option">6940 Online Payment Fees</div>
+              <div data-value="6945" role="option" class="combobox-option">6945 Payment Dispute Losses</div>
+              <div data-value="6950" role="option" class="combobox-option">6950 Miscellaneous Expenses</div>
+              <div data-value="6960" role="option" class="combobox-option">6960 Foreign Exchange Difference</div>
+              <div data-value="6970" role="option" class="combobox-option">6970 Inventory Shrinkage &amp; Write-offs</div>
+              <div data-value="6980" role="option" class="combobox-option">6980 Gain or Loss on Disposal of Assets</div>
+              <div class="combobox-option combobox-option--empty" style="display:none">No results</div>
+            </div>
+          </div>
+        </div>
+        <div class="filter-field">
+<label for="filter-doc_type" class="filter-field-label">Type</label><select name="doc_type" onchange="this.form.submit()" id="filter-doc_type" class="form-input form-input--sm filter-select"><option value="" selected>All</option><option value="invoice">Invoice</option><option value="credit_note">Credit Memo</option><option value="bill">Bill</option><option value="debit_note">Vendor Credit Memo</option><option value="purchase_order">Purchase Order</option><option value="payment">Payment</option><option value="manual">Manual</option></select>        </div>
+        <div class="filter-field">
+<label for="filter-status" class="filter-field-label">Status</label><select name="status" onchange="this.form.submit()" id="filter-status" class="form-input form-input--sm filter-select"><option value="" selected>All</option><option value="posted">Posted</option><option value="voided">Voided</option></select>        </div>
+        <div class="filter-field">
+<label for="filter-min_amount" class="filter-field-label">Min amount</label>          <input type="text" inputmode="decimal" name="min_amount" value="" class="form-input form-input--sm" id="filter-min_amount">
+        </div>
+        <div class="filter-field">
+<label for="filter-max_amount" class="filter-field-label">Max amount</label>          <input type="text" inputmode="decimal" name="max_amount" value="" class="form-input form-input--sm" id="filter-max_amount">
+        </div>
+        <div class="filter-actions">
+<button type="submit" class="btn btn--secondary btn--sm period-custom">Apply</button><a href="/accounting?from=2026-01-01&amp;to=2026-03-31" class="btn btn--ghost btn--sm filter-reset">Clear filters</a>        </div>
+</form>    </div>
     <div data-table="journal-table" data-count-label="{n} selected" data-empty-msg="Select at least one row first." id="bulkbar-journal-table" class="bulkbar bulk-action-bar">
-<span class="bulk-count">0 selected</span><select data-actions='[{"value": "void", "label": "Void selected", "method": "post", "url": "/accounting/journal/bulk-void?date_from=2026-01-01&amp;date_to=2026-03-31", "confirm": "Void the selected journal entries ({n})? A void stays on the record and cannot be undone.", "fields": true}]' class="bulk-action-select"><option value="" disabled selected>Action...</option><option value="void">Void selected</option></select><button type="button" class="btn btn--xs btn--ghost bulk-clear">Clear</button>      <div class="bulk-fields">
+<span class="bulk-count">0 selected</span><select data-actions='[{"value": "void", "label": "Void selected", "method": "post", "url": "/accounting/journal/bulk-void?date_from=2026-01-01&amp;date_to=2026-03-31&amp;limit=50", "confirm": "Void the selected journal entries ({n})? A void stays on the record and cannot be undone.", "fields": true}]' class="bulk-action-select"><option value="" disabled selected>Action...</option><option value="void">Void selected</option></select><button type="button" class="btn btn--xs btn--ghost bulk-clear">Clear</button>      <div class="bulk-fields">
         <input type="text" name="reason" placeholder="Void reason (optional)" onkeydown="if(event.key==='Escape'){this.value='';this.blur();event.preventDefault();}" class="form-input form-input--sm bulk-field bulk-field--reason">
 <button type="button" class="btn btn--xs btn--primary bulk-apply">Apply</button><button type="button" class="btn btn--xs btn--ghost bulk-cancel">Cancel</button>      </div>
 <script>
@@ -110,11 +200,13 @@
   refreshAll();
 })();
 </script>    </div>
-    <table id="journal-table" class="data-table">
-      <thead>
-        <tr>
-          <th class="col-checkbox">
-            <input type="checkbox" class="bulk-select-all" title="Select all">
+    <div data-list-fill="1">
+      <div class="table-scroll-wrap">
+        <table id="journal-table" class="data-table sticky-head">
+          <thead>
+            <tr>
+              <th class="col-checkbox">
+                <input type="checkbox" aria-label="Select all" class="bulk-select-all">
 <script>
 (function(){
   if(window.__celerpBulkbar)return;window.__celerpBulkbar=true;
@@ -202,154 +294,182 @@
   document.addEventListener('htmx:afterSwap',function(){refreshAll();});
   refreshAll();
 })();
-</script>          </th>
-          <th>Date</th>
-          <th>Source</th>
-          <th>Description</th>
-          <th class="cell--number">Debit</th>
-          <th class="cell--number">Credit</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr class="data-row">
-          <td class="col-checkbox">
-            <input type="checkbox" name="selected" value="je:manual:<uuid>" class="bulk-select">
-          </td>
-          <td class="cell--mono">2026-02-15</td>
-          <td>Manual</td>
-          <td class="cell--muted">
-<span>Late delivery charge</span>          </td>
-          <td class="cell--number"></td>
-          <td class="cell--number"></td>
-        </tr>
-        <tr>
-          <td class="col-checkbox"></td>
-          <td></td>
-          <td></td>
-          <td style="padding-left:2rem">1120 Accounts Receivable</td>
-          <td class="cell--number">฿15.00</td>
-          <td class="cell--number"></td>
-        </tr>
-        <tr>
-          <td class="col-checkbox"></td>
-          <td></td>
-          <td></td>
-          <td style="padding-left:2rem">4100 Sales Revenue</td>
-          <td class="cell--number"></td>
-          <td class="cell--number">฿15.00</td>
-        </tr>
-        <tr class="data-row">
-          <td class="col-checkbox">
-            <input type="checkbox" name="selected" value="je:auto:doc:<id>:fin" class="bulk-select">
-          </td>
-          <td class="cell--mono">2026-02-10</td>
-          <td>
-<a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>          </td>
-          <td class="cell--muted">
-<span>Auto JE for INV-<ref> finalized</span>          </td>
-          <td class="cell--number"></td>
-          <td class="cell--number"></td>
-        </tr>
-        <tr>
-          <td class="col-checkbox"></td>
-          <td></td>
-          <td></td>
-          <td style="padding-left:2rem">1120 Accounts Receivable</td>
-          <td class="cell--number">฿30.00</td>
-          <td class="cell--number"></td>
-        </tr>
-        <tr>
-          <td class="col-checkbox"></td>
-          <td></td>
-          <td></td>
-          <td style="padding-left:2rem">4100 Sales Revenue</td>
-          <td class="cell--number"></td>
-          <td class="cell--number">฿30.00</td>
-        </tr>
-        <tr class="data-row">
-          <td class="col-checkbox">
-            <input type="checkbox" name="selected" value="je:manual:<uuid>" class="bulk-select">
-          </td>
-          <td class="cell--mono">2026-02-01</td>
-          <td>Manual</td>
-          <td class="cell--muted">
-<span>February rent</span>          </td>
-          <td class="cell--number"></td>
-          <td class="cell--number"></td>
-        </tr>
-        <tr>
-          <td class="col-checkbox"></td>
-          <td></td>
-          <td></td>
-          <td style="padding-left:2rem">6200 Rent</td>
-          <td class="cell--number">฿25.00</td>
-          <td class="cell--number"></td>
-        </tr>
-        <tr>
-          <td class="col-checkbox"></td>
-          <td></td>
-          <td></td>
-          <td style="padding-left:2rem">1111 Default Bank Account (Checking)</td>
-          <td class="cell--number"></td>
-          <td class="cell--number">฿25.00</td>
-        </tr>
-        <tr class="data-row">
-          <td class="col-checkbox">
-            <input type="checkbox" name="selected" value="je:auto:doc:<id>:pay:0" class="bulk-select">
-          </td>
-          <td class="cell--mono">2026-01-20</td>
-          <td>
-<a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>          </td>
-          <td class="cell--muted">
-<span>Auto JE for INV-<ref> payment</span>          </td>
-          <td class="cell--number"></td>
-          <td class="cell--number"></td>
-        </tr>
-        <tr>
-          <td class="col-checkbox"></td>
-          <td></td>
-          <td></td>
-          <td style="padding-left:2rem">1111 Default Bank Account (Checking)</td>
-          <td class="cell--number">฿40.00</td>
-          <td class="cell--number"></td>
-        </tr>
-        <tr>
-          <td class="col-checkbox"></td>
-          <td></td>
-          <td></td>
-          <td style="padding-left:2rem">1120 Accounts Receivable</td>
-          <td class="cell--number"></td>
-          <td class="cell--number">฿40.00</td>
-        </tr>
-        <tr class="data-row">
-          <td class="col-checkbox">
-            <input type="checkbox" name="selected" value="je:auto:doc:<id>:fin" class="bulk-select">
-          </td>
-          <td class="cell--mono">2026-01-05</td>
-          <td>
-<a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>          </td>
-          <td class="cell--muted">
-<span>Auto JE for INV-<ref> finalized</span>          </td>
-          <td class="cell--number"></td>
-          <td class="cell--number"></td>
-        </tr>
-        <tr>
-          <td class="col-checkbox"></td>
-          <td></td>
-          <td></td>
-          <td style="padding-left:2rem">1120 Accounts Receivable</td>
-          <td class="cell--number">฿100.00</td>
-          <td class="cell--number"></td>
-        </tr>
-        <tr>
-          <td class="col-checkbox"></td>
-          <td></td>
-          <td></td>
-          <td style="padding-left:2rem">4100 Sales Revenue</td>
-          <td class="cell--number"></td>
-          <td class="cell--number">฿100.00</td>
-        </tr>
-      </tbody>
-    </table>
+</script>              </th>
+              <th>Date</th>
+              <th>Number</th>
+              <th>Source</th>
+              <th>Description</th>
+              <th class="cell--number">Debit</th>
+              <th class="cell--number">Credit</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr class="data-row">
+              <td class="col-checkbox">
+                <input type="checkbox" name="selected" value="je:manual:<uuid>" class="bulk-select">
+              </td>
+              <td class="cell--mono">2026-02-15</td>
+              <td class="cell--mono">JE-00003</td>
+              <td>Manual</td>
+              <td class="cell--muted">
+<span>Late delivery charge</span>              </td>
+              <td class="cell--number"></td>
+              <td class="cell--number"></td>
+            </tr>
+            <tr>
+              <td class="col-checkbox"></td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td style="padding-left:2rem">1120 Accounts Receivable</td>
+              <td class="cell--number">฿15.00</td>
+              <td class="cell--number"></td>
+            </tr>
+            <tr>
+              <td class="col-checkbox"></td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td style="padding-left:2rem">4100 Sales Revenue</td>
+              <td class="cell--number"></td>
+              <td class="cell--number">฿15.00</td>
+            </tr>
+            <tr class="data-row">
+              <td class="col-checkbox">
+                <input type="checkbox" name="selected" value="je:auto:doc:<id>:fin" class="bulk-select">
+              </td>
+              <td class="cell--mono">2026-02-10</td>
+              <td class="cell--mono">INV-<ref></td>
+              <td>
+<a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>              </td>
+              <td class="cell--muted">
+<span>Auto JE for INV-<ref> finalized</span>              </td>
+              <td class="cell--number"></td>
+              <td class="cell--number"></td>
+            </tr>
+            <tr>
+              <td class="col-checkbox"></td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td style="padding-left:2rem">1120 Accounts Receivable</td>
+              <td class="cell--number">฿30.00</td>
+              <td class="cell--number"></td>
+            </tr>
+            <tr>
+              <td class="col-checkbox"></td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td style="padding-left:2rem">4100 Sales Revenue</td>
+              <td class="cell--number"></td>
+              <td class="cell--number">฿30.00</td>
+            </tr>
+            <tr class="data-row">
+              <td class="col-checkbox">
+                <input type="checkbox" name="selected" value="je:manual:<uuid>" class="bulk-select">
+              </td>
+              <td class="cell--mono">2026-02-01</td>
+              <td class="cell--mono">JE-00002</td>
+              <td>Manual</td>
+              <td class="cell--muted">
+<span>February rent</span>              </td>
+              <td class="cell--number"></td>
+              <td class="cell--number"></td>
+            </tr>
+            <tr>
+              <td class="col-checkbox"></td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td style="padding-left:2rem">6200 Rent</td>
+              <td class="cell--number">฿25.00</td>
+              <td class="cell--number"></td>
+            </tr>
+            <tr>
+              <td class="col-checkbox"></td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td style="padding-left:2rem">1111 Default Bank Account (Checking)</td>
+              <td class="cell--number"></td>
+              <td class="cell--number">฿25.00</td>
+            </tr>
+            <tr class="data-row">
+              <td class="col-checkbox">
+                <input type="checkbox" name="selected" value="je:auto:doc:<id>:pay:0" class="bulk-select">
+              </td>
+              <td class="cell--mono">2026-01-20</td>
+              <td class="cell--mono">INV-<ref>-2</td>
+              <td>
+<a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>              </td>
+              <td class="cell--muted">
+<span>Auto JE for INV-<ref> payment</span>              </td>
+              <td class="cell--number"></td>
+              <td class="cell--number"></td>
+            </tr>
+            <tr>
+              <td class="col-checkbox"></td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td style="padding-left:2rem">1111 Default Bank Account (Checking)</td>
+              <td class="cell--number">฿40.00</td>
+              <td class="cell--number"></td>
+            </tr>
+            <tr>
+              <td class="col-checkbox"></td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td style="padding-left:2rem">1120 Accounts Receivable</td>
+              <td class="cell--number"></td>
+              <td class="cell--number">฿40.00</td>
+            </tr>
+            <tr class="data-row">
+              <td class="col-checkbox">
+                <input type="checkbox" name="selected" value="je:auto:doc:<id>:fin" class="bulk-select">
+              </td>
+              <td class="cell--mono">2026-01-05</td>
+              <td class="cell--mono">INV-<ref></td>
+              <td>
+<a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>              </td>
+              <td class="cell--muted">
+<span>Auto JE for INV-<ref> finalized</span>              </td>
+              <td class="cell--number"></td>
+              <td class="cell--number"></td>
+            </tr>
+            <tr>
+              <td class="col-checkbox"></td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td style="padding-left:2rem">1120 Accounts Receivable</td>
+              <td class="cell--number">฿100.00</td>
+              <td class="cell--number"></td>
+            </tr>
+            <tr>
+              <td class="col-checkbox"></td>
+              <td></td>
+              <td></td>
+              <td></td>
+              <td style="padding-left:2rem">4100 Sales Revenue</td>
+              <td class="cell--number"></td>
+              <td class="cell--number">฿100.00</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="list-footer">
+        <div class="doc-summary list-footer-totals">
+          <div id="journal-totals" class="valuation-bar">
+<span class="val-chip">Total Debit: ฿210.00</span><span class="val-chip">Total Credit: ฿210.00</span><span class="val-chip">Balanced <svg width="1em" height="1em" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span>          </div>
+        </div>
+<span hidden aria-live="polite" data-n="{n} selected" data-sums="[]" class="doc-summary list-footer-selected"></span>        <nav class="pagination">
+<select onchange='celerpPageSize(this,"","")' class="filter-select per-page-select"><option value="/accounting?from=2026-01-01&amp;to=2026-03-31&amp;limit=25">25 per page</option><option value="/accounting?from=2026-01-01&amp;to=2026-03-31&amp;limit=50" selected>50 per page</option><option value="/accounting?from=2026-01-01&amp;to=2026-03-31&amp;limit=100">100 per page</option><option value="/accounting?from=2026-01-01&amp;to=2026-03-31&amp;limit=250">250 per page</option><option value="/accounting?from=2026-01-01&amp;to=2026-03-31&amp;limit=500">500 per page</option></select><span class="page-count">1-5 of 5</span>          <div class="page-buttons">
+<span aria-disabled="true" class="page-btn page-btn--disabled">Prev</span><a href="/accounting?from=2026-01-01&amp;to=2026-03-31&amp;limit=50" aria-current="page" class="page-btn page-btn--active">1</a><span aria-disabled="true" class="page-btn page-btn--disabled">Next</span>          </div>
+        </nav>
+      </div>
+    </div>
   </div>
 </div>

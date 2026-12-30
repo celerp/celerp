@@ -20,7 +20,7 @@ from datetime import date, timedelta
 
 from playwright.sync_api import Page, expect
 
-from .conftest import htmx_settled, wait_for_topbar
+from .conftest import open_more, htmx_settled, wait_for_topbar
 from .test_demo_items_link import _seed_demo_items
 from ui.i18n import t
 
@@ -180,6 +180,7 @@ def test_converting_a_list_that_already_became_a_document_says_so_in_the_users_l
 
 
 def _click_to_next_page(page: Page, label: str) -> str:
+    open_more(page)
     with page.expect_navigation():
         page.get_by_role("button", name=label, exact=True).click()
     wait_for_topbar(page)
@@ -197,6 +198,7 @@ def test_a_duplicate_of_a_sent_converted_quotation_starts_fresh_and_converts(pag
     wait_for_topbar(page)
     _click_to_next_page(page, t("documents.issue", "en"))
     _click_to_next_page(page, t("btn.mark_as_sent", "en"))
+    open_more(page)
     expect(page.get_by_role("button", name=t("btn.unmark_sent", "en"), exact=True)).to_be_visible()
     _click_to_next_page(page, t("btn.convert", "en"))
     page.goto(f"{ui_server}/lists/{entity_id}")
@@ -207,6 +209,7 @@ def test_a_duplicate_of_a_sent_converted_quotation_starts_fresh_and_converts(pag
     assert copy != entity_id
     expect(page.get_by_text(t("doc.converted_to", "en"))).to_have_count(0)
     _click_to_next_page(page, t("documents.issue", "en"))
+    open_more(page)
     expect(page.get_by_role("button", name=t("btn.mark_as_sent", "en"), exact=True)).to_be_visible()
     expect(page.get_by_role("button", name=t("btn.unmark_sent", "en"), exact=True)).to_have_count(0)
     doc_id = _click_to_next_page(page, t("btn.convert", "en"))
@@ -231,6 +234,7 @@ def test_a_void_quotation_is_converted_the_way_its_refusal_advises(page: Page, u
     wait_for_topbar(page)
     copy = _click_to_next_page(page, t("btn.duplicate", "en"))
     _click_to_next_page(page, t("documents.issue", "en"))
+    open_more(page)
     expect(page.get_by_role("button", name=t("btn.mark_as_sent", "en"), exact=True)).to_be_visible()
     doc_id = _click_to_next_page(page, t("btn.convert", "en"))
     doc = fresh_company.get(f"/docs/{doc_id}").json()
@@ -240,14 +244,15 @@ def test_a_void_quotation_is_converted_the_way_its_refusal_advises(page: Page, u
 def test_new_document_at_a_counter_out_of_numbers_says_why(page: Page, ui_server, fresh_company):
     """A New Document whose next number is too long to store shows the refusal and stays on the page."""
     _seed_demo_items(fresh_company)
-    r = fresh_company.patch("/docs/sequences/quotation",
-                            json={"prefix": "Q" * 95, "pattern": "{PREFIX}-{####}", "next": 9999})
+    # Purchase orders, not quotations: /docs?type=quotation opens the Quotations list (GEN-095).
+    r = fresh_company.patch("/docs/sequences/purchase_order",
+                            json={"prefix": "P" * 95, "pattern": "{PREFIX}-{####}", "next": 9999})
     assert r.status_code == 200, r.text
-    assert fresh_company.post("/docs", json={"doc_type": "quotation", "status": "draft"}).status_code == 200
-    page.goto(f"{ui_server}/docs?type=quotation")
+    assert fresh_company.post("/docs", json={"doc_type": "purchase_order", "status": "draft"}).status_code == 200
+    page.goto(f"{ui_server}/docs?type=purchase_order")
     wait_for_topbar(page)
     with page.expect_response(lambda r: "/docs/create-blank" in r.url) as reply:
-        page.locator('[hx-post="/docs/create-blank?type=quotation"]').click()
+        page.locator('[hx-post="/docs/create-blank?type=purchase_order"]').click()
     assert reply.value.status == 422
     expect(page.locator("#global-ui-error")).to_contain_text("101")
     assert page.url.split("?", 1)[0].endswith("/docs"), page.url

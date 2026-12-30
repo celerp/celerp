@@ -164,6 +164,7 @@ BOOKS_CURRENCY_READERS = {
     ("routes.py", "transfer_entries"): "a writer reading back the source line it just built",
     ("routes.py", "cash_flow"): "the cash flow statement, books currency over every cash account",
     ("routes.py", "matches"): "journal search matching a typed figure against books-currency amounts",
+    ("routes.py", "_posting_matches"): "journal amount filter measuring each posting's books-currency figure, as the journal shows it",
     ("routes.py", "_line_party"): "which side of a note application a control line is on, not how much",
     ("migration_sink.py", "reconcile"): "migration totals against the source books, books currency",
     ("donors.py", "donor_history"): "a donor's gifts as the gift income postings booked them, books currency",

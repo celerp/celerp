@@ -231,3 +231,13 @@ def test_gl_item_without_a_quantity_shows_its_name_alone():
 def test_gl_entry_date_reads_as_a_date_or_as_it_came(value, expected):
     from ui.routes.documents import _readable_date
     assert _readable_date(value) == expected.format(m=t("date.month_short_10"))
+
+
+def test_each_entry_shows_its_number_and_links_to_it_in_the_journal():
+    """ACC-004: the number the journal reads the entry by sits beside its heading, and the link
+    opens the journal on exactly that entry."""
+    entries = [{**_POSTED["entries"][0], "entry_no": "INV-1"},
+               {**_POSTED["entries"][1], "entry_no": "INV-1-2"}]
+    html = to_xml(_doc_gl_impact_section({**_POSTED, "entries": entries}, "doc:inv-1", "USD"))
+    assert "/accounting?q=INV-1-2" in html and "/accounting?q=INV-1\"" in html
+    assert "INV-1-2" in html

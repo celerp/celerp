@@ -6,7 +6,7 @@
   "routes": ["/fixed-assets", "/fixed-assets/intake", "/fixed-assets/assets/new", "/fixed-assets/assets/{asset_id}", "/fixed-assets/assets/{asset_id}/add", "/fixed-assets/assets/{asset_id}/correct", "/fixed-assets/assets/{asset_id}/place-in-service", "/fixed-assets/assets/{asset_id}/reclassify", "/fixed-assets/assets/{asset_id}/remeasure", "/fixed-assets/assets/{asset_id}/transfer", "/fixed-assets/intake/line"],
   "permission": "view_fixed_assets",
   "order": 1,
-  "checked": "a7294efc22681e2752f36869fbd9266f528aa4c9bcf74e2f8034076cc0e156f3",
+  "checked": "f69e20851161b729b3e346bbc7a606ee0f8f917a97ae3768c0464209311e55e7",
   "steps": [
     {
       "text": "Open {fa} from the sidebar to see every registered asset.",

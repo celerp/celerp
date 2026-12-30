@@ -41,7 +41,7 @@ def _from_block(html: str) -> str:
 
 
 def _website_cell(block: str) -> re.Match | None:
-    return re.search(r'<div[^>]*hx-get="/(?:docs|lists)/[^"]+/field/company_website/edit"[^>]*>([^<]*)</div>', block)
+    return re.search(r'<div[^>]*hx-get="/(?:docs|lists)/[^"]+/field/company_website/edit"[^>]*>\s*(?:<span class="cell-empty">)?([^<]*)(?:</span>)?\s*</div>', block)
 
 
 @pytest.mark.parametrize("doc_type", ["invoice", "quotation", "memo", "bill", "purchase_order", "list"])

@@ -18,10 +18,10 @@ from ui.api_client import APIError
 from ui.components.attrs import hx_vals
 from ui.components import bank_groups as BG
 from ui.components.bank_groups import bank_url
-from ui.components.encode import safe_url
+from ui.components.encode import safe_url, static_url
 from ui.components.funds import chosen_fund, funds_in_use
 from ui.components.shell import base_shell, flash, no_access_banner, page_header, page_title, error_flash, refusal_line
-from ui.components.table import EMPTY
+from ui.components.table import EMPTY, breadcrumbs
 from ui.config import get_token as _token
 from ui.i18n import refusal_text, t
 
@@ -105,7 +105,7 @@ def setup_routes(app):
             if e.status == 401:
                 return _login()
             if e.status == 403:
-                return await _no_access(request, e, t("bank.list_title"))
+                return await _no_access(request, e, t("nav.reconcile"))
             banks = []
         rows = [Div(A(f"{b['bank_name']} {b.get('account_number') or ''}".strip(), href=bank_url(b["id"]),
                       cls="bank-list__name"),
@@ -116,11 +116,12 @@ def setup_routes(app):
                     cls="bank-list__row") for b in banks]
         add = A(t("acct.add_bank_account"), href="/settings/accounting?tab=bank-accounts", cls="btn btn--secondary")
         return await base_shell(
-            page_header(t("bank.list_title"), add),
+            breadcrumbs([(t("nav.dashboard"), "/dashboard"), (t("nav.reconcile"), None)]),
+            page_header(t("nav.reconcile"), add),
             *BG.page_flashes(request.query_params),
             P(t("bank.list_intro"), cls="text-muted") if banks else P(t("acct.no_bank_accounts_configured"), cls="empty-state"),
             Div(*rows, cls="bank-list settings-card") if rows else None,
-            title=page_title("bank.list_title"), nav_active="accounting", request=request)
+            title=page_title("nav.reconcile"), nav_active="accounting", request=request)
 
     @app.get("/accounting/reconcile/bank/{bank_id}")
     async def bank_page(request: Request, bank_id: str):
@@ -146,13 +147,13 @@ def setup_routes(app):
                 return await _no_access(request, e, t("nav.reconcile"))
             return RedirectResponse("/accounting/reconcile/start?msg=" + quote(str(e.detail), safe=""), status_code=302)
         return await base_shell(
+            breadcrumbs([(t("nav.reconcile"), "/accounting/reconcile/start"), (bank.get("bank_name", ""), None)]),
             page_header(t("bank.page_title", bank=bank.get("bank_name", "")),
-                        A(t("btn.back"), href="/accounting/reconcile/start", cls="btn btn--secondary"),
                         summary=t("bank.page_intro")),
             *BG.page_flashes(request.query_params),
             BG.relabel_notice(bank, bank_url(bank_id)),
             body,
-            Script(src="/static/bank-page.js"),
+            Script(src=static_url("bank-page.js")),
             title=page_title("nav.reconcile"), nav_active="accounting", request=request)
 
     @app.post("/accounting/reconcile/bank/{bank_id}/drop")

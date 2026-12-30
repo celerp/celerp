@@ -37,10 +37,12 @@ def test_gallery_above_files_and_thumbnail_sets_hero(page, ui_server, api):
     id2 = _fid(api.post(f"/items/{ring}/files?document_tag=product_images", files={"file": ("b.png", _PNG, "image/png")}))
     assert _hero_id(api, ring) == id1
 
-    page.goto(f"{ui_server}/inventory/{ring}?tab=manufacturing", wait_until="domcontentloaded")
+    page.goto(f"{ui_server}/inventory/{ring}?tab=manufacturing&recipe=new", wait_until="domcontentloaded")
     page.wait_for_selector("#wf-gallery .wf-hero-img", timeout=10000)
 
-    # The gallery sits above the Production documents (files) area in the right column.
+    # The gallery sits above the Production documents (files) area: Files is the tab after
+    # Manufacturing (GEN-025), so in list view, where every section shows, it comes below.
+    page.locator(".detail-view-toggle").click()
     sid = ring.replace(":", "-")
     gallery_box = page.locator("#wf-gallery").bounding_box()
     files_box = page.locator(f"#files-section-{sid}").bounding_box()
@@ -57,6 +59,6 @@ def test_gallery_above_files_and_thumbnail_sets_hero(page, ui_server, api):
 
 def test_gallery_empty_state(page, ui_server, api):
     bare = api.post("/items", json={"sku": "GAL-EMPTY", "name": "No Images", "quantity": 0, "sell_by": "piece"}).json()["id"]
-    page.goto(f"{ui_server}/inventory/{bare}?tab=manufacturing", wait_until="domcontentloaded")
+    page.goto(f"{ui_server}/inventory/{bare}?tab=manufacturing&recipe=new", wait_until="domcontentloaded")
     page.wait_for_selector("#wf-gallery.wf-gallery--empty", timeout=10000)
     assert "No product images yet" in page.locator("#wf-gallery").inner_text()

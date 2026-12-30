@@ -121,3 +121,49 @@ def test_phone_search_keeps_its_row_whatever_the_company_name(page: Page, fresh_
         assert fit["need"] <= fit["have"] + 1, f"company '{fit['text']}' is cut: {fit}"
     else:  # a name wider than the screen takes the whole of its row
         assert fit["have"] >= width - 24 - 1, f"company '{fit['text']}' does not take its row: {fit}"
+
+
+@pytest.mark.parametrize("width", [390, 1440])
+def test_top_bar_stays_anchored_when_the_page_scrolls(page: Page, ui_server, api, width):
+    """GEN-043: scrolling a long page keeps the top bar at the top of the window, above the
+    content, and a frozen table header sits directly under it."""
+    for i in range(30):
+        api.post("/items", json={"sku": f"ANCH-{width}-{i:02d}", "name": f"Anchor {i}", "quantity": 1, "sell_by": "piece"})
+    page.set_viewport_size({"width": width, "height": 700})
+    page.goto(f"{ui_server}/inventory", wait_until="domcontentloaded")
+    page.wait_for_selector("#data-table thead th[data-key]")
+    page.evaluate("window.scrollTo(0, 400)")
+    page.wait_for_timeout(300)
+    bar = page.locator(".topbar").bounding_box()
+    assert bar["y"] == 0, bar
+    head = page.locator("table.sticky-head > thead").bounding_box()
+    assert head["y"] >= bar["y"] + bar["height"] - 1, (bar, head)
+    assert page.evaluate("(() => { const b = document.querySelector('.topbar').getBoundingClientRect(); return document.elementFromPoint(b.x + b.width / 2, 4).closest('.topbar') !== null; })()")
+
+
+@pytest.mark.parametrize("width", [769, 1440])
+def test_logo_fits_the_top_bar_height(page: Page, ui_server, width):
+    """GEN-042: the logo block above the menu is as tall as the top bar, and the logo sits inside it."""
+    page.set_viewport_size({"width": width, "height": 800})
+    page.goto(f"{ui_server}/dashboard", wait_until="domcontentloaded")
+    page.wait_for_selector(".sidebar-logo")
+    wrap, logo = page.locator(".sidebar-logo-wrap").bounding_box(), page.locator(".sidebar-logo").bounding_box()
+    bar = page.locator(".topbar").bounding_box()
+    assert abs(wrap["height"] - bar["height"]) <= 1, (wrap, bar)
+    assert logo["y"] >= wrap["y"] and logo["y"] + logo["height"] <= wrap["y"] + wrap["height"], (wrap, logo)
+    assert logo["x"] >= wrap["x"] and logo["x"] + logo["width"] <= wrap["x"] + wrap["width"], (wrap, logo)
+
+
+@pytest.mark.parametrize("width", [1440, 1280])
+@pytest.mark.parametrize("path", ["/docs?type=purchase_order&view=drafts&preset=all", "/docs?type=invoice&view=drafts&preset=all", "/docs?type=bill&view=drafts&preset=all"])
+def test_german_document_lists_do_not_scroll_sideways(page: Page, fresh_company, ui_server, width, path):
+    """German column headers fit: the document lists have no horizontal scroll (GEN-062)."""
+    for dt in ("purchase_order", "invoice", "bill"):
+        assert fresh_company.post("/docs", json={"doc_type": dt, "status": "draft", "issue_date": "2026-11-01"}).status_code < 300
+    page.context.add_cookies([{"name": "celerp_lang", "value": "de", "url": ui_server}])
+    page.set_viewport_size({"width": width, "height": 900})
+    page.goto(path)
+    page.wait_for_selector("#doc-table th", state="attached")
+    page.wait_for_timeout(300)
+    assert page.evaluate("() => [...document.querySelectorAll('*')].some(e => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== 'visible' && e.matches('.table-scroll, .data-table-wrap, main, .content'))") is False
+    assert page.evaluate("() => document.documentElement.scrollWidth <= document.documentElement.clientWidth")

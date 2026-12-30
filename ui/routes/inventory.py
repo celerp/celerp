@@ -8,6 +8,7 @@ import csv
 import io
 import hashlib
 import json
+import math
 import logging
 import re
 import uuid
@@ -21,17 +22,18 @@ from starlette.requests import Request
 from starlette.responses import RedirectResponse, Response
 
 import ui.api_client as api
+from ui.components.attrs import tip_attrs
 from ui.components.module_off import can_open
 from ui.components.deleted_items import deleted_items, deleted_label, is_deleted
 from ui.components.demo_items import DEMO_ITEMS_FILTER
 from ui.components.icons import icon, import_icon
 from ui.api_client import APIError, _flatten_item_attrs, error_message
-from ui.components.cards import section_card, section_header
+from ui.components.cards import detail_view_toggle, detail_views, section_card, section_header
 from ui.components.item_fields import LEGACY_CORE_KEYS, core_field_key, item_detail_schema
 from ui.components.files import files_error, files_section as _shared_files_section, files_session_expired
 from ui.components.operation_key import kept_operation_key, operation_key_vals, required_operation_key
-from ui.components.shell import base_shell, minimal_shell, module_active, page_header, search_help, toast_header, page_title
-from ui.components.list_page import filter_field, filter_panel, list_page_header
+from ui.components.shell import base_shell, info_tip, minimal_shell, module_active, page_header, search_help, toast_header, page_title
+from ui.components.list_page import filter_field, list_footer, list_page_header, list_selection_line, list_toolbar, more_filters, select_field
 from ui.components.encode import (
     as_js,
     call,
@@ -43,7 +45,7 @@ from ui.components.encode import (
     safe_url,
     THIS,
 )
-from ui.components.table import fmt_money, data_table, search_bar, pagination, per_page_value, EMPTY, empty_mark, breadcrumbs, status_cards, empty_state_cta, add_new_option, searchable_select, currency_symbol, SERVER_FILTER_JS, filter_th, sortable_th, table_pager, COLUMN_FILTER_JS, ENHANCED_TABLE_JS, date_range_filter, display_enum, display_unit, doc_href
+from ui.components.table import selection_view, even_rows, shows_empty, fmt_money, data_table, search_bar, pagination, per_page_value, EMPTY, empty_mark, not_set_mark, breadcrumbs, status_cards, empty_state_cta, add_new_option, searchable_select, currency_symbol, SERVER_FILTER_JS, filter_th, sortable_th, table_pager, COLUMN_FILTER_JS, ENHANCED_TABLE_JS, date_range_filter, display_enum, display_unit, doc_href, status_chip
 from ui.config import get_token as _token, get_role as _get_role
 from celerp.services import import_stage
 from celerp.services.ledger_display import run_reference
@@ -59,11 +61,11 @@ from ui.module_slots import (
 from celerp.services.cost_visibility import COST_ITEM_KEYS
 from celerp.services.field_schema import AMOUNT_EDIT_GATED_KEYS, COST_SCHEMA_KEYS, SYSTEM_ITEM_KEYS, builtin_label_keys, cost_columns, out_of_category_keys, out_of_category_refusal
 from celerp.services.field_schema import union_category_attr_keys as _union_category_attr_keys
-from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, PRICE_LISTS_FALLBACK, is_cost_list_name, is_derived, is_price_item_key, price_key, price_lists_in, resolve_price
+from celerp.services.pricing import DEFAULT_PRICE_LIST_NAME, PRICE_LISTS_FALLBACK, is_cost_list_name, is_derived, is_price_item_key, price_key, price_lists_in, resolve_price, stored_price
 from celerp.events.schemas import _WORKFLOW_TIME_UNITS
 from celerp.importers.tabular import known_headers
 from celerp.services.goods_cost import GOODS_COST_UNKNOWN
-from celerp.services.money import currency_dp, rate_dp, to_decimal, to_float
+from celerp.services.money import currency_dp, money_total, rate_dp, to_decimal, to_float
 from celerp.services.lot_origin import is_draft
 from celerp.output.doc_print import fmt_rate, input_money, input_rate
 from ui.i18n import t, t_or, get_lang, is_rtl, field_label, price_list_label, category_label, category_labels, refusal_text, doc_type_label
@@ -641,14 +643,14 @@ def _split_table_form(preview: dict, *, action: str, target: str, form_id: str,
             label = t("inventory.child")
             trailing = Td(
                 Button(icon("x"), type="button", cls="btn btn--ghost btn--xs split-remove-child-btn",
-                       title=t("inventory.remove_child"),
+                       **tip_attrs(t("inventory.remove_child"), label=True),
                        onclick="var f=this.closest('form');var tr=this.closest('tr');if(tr)tr.remove();splitRecalc(f);"),
                 cls="sp-td sp-remove-td",
             )
         elif allow_add_child:
             label = Span(
                 Button("+", type="button", cls="btn btn--ghost btn--xs split-add-child-btn",
-                       title=t("inventory.add_another_child"), onclick="splitAddChild(this)"),
+                       **tip_attrs(t("inventory.add_another_child"), label=True), onclick="splitAddChild(this)"),
                 " ", t("inventory.child"),
             )
             trailing = None
@@ -749,7 +751,7 @@ def _split_table_form(preview: dict, *, action: str, target: str, form_id: str,
                     Span("", cls="sp-delta-val"),
                     Span(delta_unit, cls="sp-delta-unit"),
                     cls="sp-delta sp-delta-badge",
-                    title=t("inv.split_delta_tooltip"),
+                    data_tip=t("inv.split_delta_tooltip"),
                 )]
                 if _show_delta_badge else []
             ),
@@ -795,6 +797,7 @@ def _page_state(q) -> dict:
         "category": q.get("category", ""),
         "inventory_type": q.get("inventory_type", ""),
         "location_id": q.get("location_id", ""),  # column-filter funnel (csv of location ids)
+        **{k: _number_param(q.get(k, "")) for k in _RANGE_PARAMS},
         "source": q.get("source", ""),  # connector source filter (e.g. ?source=shopify)
         "filter": q.get("filter", ""),  # semantic filter (e.g. ?filter=low_stock)
         # Contact-scoped holdings: goods out on memo to a customer, or held on
@@ -810,11 +813,27 @@ def _page_state(q) -> dict:
     }
 
 
+# The filter bar's quantity and price ranges (inclusive, either end may be left empty).
+_RANGE_PARAMS = ("min_qty", "max_qty", "min_price", "max_price")
+
+
+def _number_param(raw: str) -> str:
+    """A range bound as typed when it is a finite number, else empty (a stray word is no filter)."""
+    try:
+        return raw.strip() if math.isfinite(to_float(raw)) else ""
+    except (TypeError, ValueError):
+        return ""
+
+
+# The state keys that order, page or dress the same rows: a view of the list is the rest.
+_SAME_ROWS_KEYS = ("sort", "dir", "per_page", "cols", "page")
+
+
 def _base_state(p: dict, include_page: bool = False) -> dict:
     state = {}
-    for k in ("q", "skus", "tax_codes", "status", "category", "inventory_type", "location_id", "source", "filter",
+    for k in ("q", "skus", "tax_codes", "status", "category", "inventory_type", "location_id", *_RANGE_PARAMS, "source", "filter",
               "on_memo_to", "consigned_from", "sort", "dir"):
-        if p.get(k):
+        if p.get(k) and (k != "dir" or p.get("sort")):  # a direction means nothing without a sort
             state[k] = p[k]
     for akey, aval in (p.get("attr_filters") or {}).items():
         if aval:
@@ -898,7 +917,15 @@ def _inventory_column_filters(eff_schema: list[dict], global_schema: list[dict],
     attribute that has distinct values. Each funnel reloads with ?param=csv (full-dataset filter)."""
     global_keys = {f["key"] for f in global_schema}
     attr_filters = p.get("attr_filters") or {}
-    filters: dict = {}
+    filters: dict = {
+        # Item type was a row of tabs above the table; it is a funnel on its own column now.
+        # An inventory_type URL parameter (one type, or several joined by commas) shows as selected.
+        "inventory_type": {
+            "param": "inventory_type",
+            "options": [(raw, label) for raw, label in _inventory_type_labels().items()],
+            "selected": [v for v in (p.get("inventory_type") or "").split(",") if v],
+        },
+    }
     loc_opts = [(loc.get("id") or loc.get("location_id"), loc.get("name"))
                 for loc in locations if (loc.get("id") or loc.get("location_id"))]
     if loc_opts:
@@ -909,7 +936,7 @@ def _inventory_column_filters(eff_schema: list[dict], global_schema: list[dict],
     for f in eff_schema:
         key = f["key"]
         if key in global_keys:
-            continue  # base fields keep their existing filters (status cards, category/type tabs)
+            continue  # base fields keep their existing filters (status cards, category tabs)
         vals = attribute_facets.get(key)
         if not vals:
             continue
@@ -918,6 +945,11 @@ def _inventory_column_filters(eff_schema: list[dict], global_schema: list[dict],
             "selected": [s for s in (attr_filters.get(key) or "").split(",") if s],
         }
     return filters or None
+
+
+def _selection_view(p: dict) -> dict:
+    """The view a selection belongs to: the search and filters, not the paging, sort or columns."""
+    return selection_view(**{k: v for k, v in _base_state(p).items() if k not in _SAME_ROWS_KEYS})
 
 
 def _inventory_content_error(p: dict, lang: str) -> FT:
@@ -938,6 +970,7 @@ def _inventory_content_error(p: dict, lang: str) -> FT:
         ),
         id="inventory-content",
         cls="empty-state",
+        **_selection_view(p),
     )
 
 
@@ -1043,11 +1076,13 @@ async def _render_inventory_fragment(
             return RedirectResponse("/login", status_code=302)
         return _inventory_content_error(p, lang)
     try:
-        content = await _inventory_content(
+        *around, content = await _inventory_content(
             token, p, schema, cat_schemas, col_prefs, company, locations, units, cat_labels,
             lang=lang, role=role, **content_kwargs,
         )
-        return content, _inventory_toolbar(p, company.get("settings") or {}, role, lang, oob=True)
+        for part in around:
+            part.attrs["hx-swap-oob"] = "true"
+        return content, *around, _inventory_toolbar(p, company.get("settings") or {}, role, lang, oob=True)
     except APIError as e:
         if e.status == 401:
             return RedirectResponse("/login", status_code=302)
@@ -1077,10 +1112,10 @@ def _inventory_page_error(request: Request, lang: str) -> FT:
     )
 
 
-# The demo list offers Delete, and the bulk selection outlives the list it was made
-# on. So the demo list starts with nothing selected whenever it renders (the link,
-# Back, a refresh, a reload after Delete, a page restored from the back cache), and a
-# row ticked on another list never rides into Delete with the samples.
+# The demo list offers Delete. A selection is kept to the view it was made on (INV-038), and
+# the demo list goes further: it starts with nothing selected whenever it renders (the link,
+# Back, a refresh, a reload after Delete, a page restored from the back cache), so a row
+# ticked earlier never rides into Delete with the samples.
 _CLEAR_SELECTION_JS = """(function(){
   function clear(){ document.body.dispatchEvent(new CustomEvent('celerpSelectionClear')); }
   clear();
@@ -1212,72 +1247,65 @@ async def _inventory_content(
     category_display_names: dict,
     lang: str = "en",
     role: str = "owner",
-) -> FT:
-    """Build the #inventory-content fragment (tabs + valuation + cards + table + pagination).
+) -> tuple[FT, FT, FT, FT]:
+    """The inventory list's moving parts: (status cards, filters, Columns, #inventory-content).
 
     Shared by GET /inventory (full page), GET /inventory/content (HTMX partial), and
-    GET /inventory/search (legacy alias). All tab/sort/search HTMX actions target
-    #inventory-content so the entire dynamic section re-renders consistently.
+    GET /inventory/search (legacy alias). Search, sort and paging swap #inventory-content (the
+    table and its footer) and send the other three again out of band, so the search box beside
+    them is never replaced while someone types in it.
+
+    A failed read raises APIError: both callers show _inventory_content_error for it, and send a
+    signed-out person to the login page.
     """
-    try:
-        # One filter set for the rows and their counts: the tabs and status cards count
-        # exactly what the list shows for the same search and filters.
-        row_filters: dict = {}
-        if p["q"]:
-            row_filters["q"] = p["q"]
-        if p.get("skus"):
-            row_filters["skus"] = p["skus"]
-        if p.get("tax_codes"):
-            row_filters["tax_codes"] = p["tax_codes"]
-        if p["status"]:
-            row_filters["status"] = p["status"]
-        if p["category"]:
-            row_filters["category"] = p["category"]
-        if p.get("inventory_type"):
-            row_filters["inventory_type"] = p["inventory_type"]
-        if p.get("location_id"):
-            row_filters["location_id"] = p["location_id"]
-        if p.get("source"):
-            row_filters["source"] = p["source"]
-        if p.get("filter"):
-            row_filters["filter"] = p["filter"]
-        if p.get("on_memo_to"):
-            row_filters["on_memo_to"] = p["on_memo_to"]
-        if p.get("consigned_from"):
-            row_filters["consigned_from"] = p["consigned_from"]
-        for akey, aval in (p.get("attr_filters") or {}).items():
-            if aval:
-                row_filters[f"attr.{akey}"] = aval
-        valuation = await api.get_valuation(token, row_filters)
-        params: dict = {**row_filters, "limit": p["per_page"], "offset": (p["page"] - 1) * p["per_page"]}
-        if p["sort"]:
-            params["sort"] = p["sort"]
-            params["dir"] = p["dir"]
-        items_resp = await api.list_items(token, params)
-        items = items_resp.get("items", [])
-        # Pagination must reflect the SAME filters as the rows (incl. the search `q`), not the
-        # valuation's unfiltered item_count - otherwise a search shows pages that don't exist
-        # and clicking them lands on a blank page.
-        list_total = items_resp.get("total", len(items))
-        # Present only under a contact holdings scope: the value of the whole scoped set.
-        holdings_total = items_resp.get("value_total")
-        holdings_missing = int(items_resp.get("value_total_missing") or 0)
-        # Present only on the sold view: realized value of the whole filtered set.
-        sold_total = items_resp.get("sold_total")
-        sold_total_missing = int(items_resp.get("sold_total_missing") or 0)
-        attribute_facets = items_resp.get("attribute_facets", {})
-        # Totals of the same filtered set as the rows, refreshed with them.
-        aggregates = items_resp.get("aggregates") or {}
-        # Scoped barcode/RFID/GTIN/SKU values that matched no item (a scan with no lot).
-        not_found = items_resp.get("not_found") or []
-    except APIError as e:
-        # 401 belongs to the caller's auth handler; every other read failure gets
-        # an explicit, retryable error - never a blank table pretending the
-        # catalog is empty. The static metadata (units, category labels) is
-        # already resolved by the shared snapshot before this function runs.
-        if e.status == 401:
-            raise
-        return _inventory_content_error(p, lang)
+    # One filter set for the rows and their counts: the tabs and status cards count
+    # exactly what the list shows for the same search and filters.
+    row_filters: dict = {}
+    if p["q"]:
+        row_filters["q"] = p["q"]
+    if p.get("skus"):
+        row_filters["skus"] = p["skus"]
+    if p.get("tax_codes"):
+        row_filters["tax_codes"] = p["tax_codes"]
+    if p["status"]:
+        row_filters["status"] = p["status"]
+    if p["category"]:
+        row_filters["category"] = p["category"]
+    if p.get("inventory_type"):
+        row_filters["inventory_type"] = p["inventory_type"]
+    if p.get("location_id"):
+        row_filters["location_id"] = p["location_id"]
+    row_filters.update({k: p[k] for k in _RANGE_PARAMS if p.get(k)})
+    if p.get("source"):
+        row_filters["source"] = p["source"]
+    if p.get("filter"):
+        row_filters["filter"] = p["filter"]
+    if p.get("on_memo_to"):
+        row_filters["on_memo_to"] = p["on_memo_to"]
+    if p.get("consigned_from"):
+        row_filters["consigned_from"] = p["consigned_from"]
+    for akey, aval in (p.get("attr_filters") or {}).items():
+        if aval:
+            row_filters[f"attr.{akey}"] = aval
+    valuation = await api.get_valuation(token, row_filters)
+    params: dict = {**row_filters, "limit": p["per_page"], "offset": (p["page"] - 1) * p["per_page"]}
+    if p["sort"]:
+        params["sort"] = p["sort"]
+        params["dir"] = p["dir"]
+    items_resp = await api.list_items(token, params)
+    items = items_resp.get("items", [])
+    # Pagination must reflect the SAME filters as the rows (incl. the search `q`), not the
+    # valuation's unfiltered item_count - otherwise a search shows pages that don't exist
+    # and clicking them lands on a blank page.
+    list_total = items_resp.get("total", len(items))
+    # Present only under a contact holdings scope: the value of the whole scoped set.
+    holdings_total = items_resp.get("value_total")
+    holdings_missing = int(items_resp.get("value_total_missing") or 0)
+    attribute_facets = items_resp.get("attribute_facets", {})
+    # Totals of the same filtered set as the rows, refreshed with them.
+    aggregates = items_resp.get("aggregates") or {}
+    # Scoped barcode/RFID/GTIN/SKU values that matched no item (a scan with no lot).
+    not_found = items_resp.get("not_found") or []
     # Units and category display names come from the shared metadata snapshot,
     # not a per-render round-trip.
     category_label_map: dict = category_labels(category_display_names)
@@ -1288,7 +1316,6 @@ async def _inventory_content(
     vertical = company.get("settings", {}).get("vertical", "") if isinstance(company.get("settings"), dict) else ""
 
     category_counts = valuation.get("category_counts", {})
-    total_scoped = valuation.get("total_scoped_count", sum(category_counts.values()))
     count_by_status = valuation.get("count_by_status", {})
     active_cat = p.get("category", "")
     eff_schema, visible_cols, table_args = _inventory_table(
@@ -1301,21 +1328,17 @@ async def _inventory_content(
     extra_params = urlencode(_base_state(p_with_cols))
     total_items = valuation.get("item_count", 0)
 
-    return Div(
+    cards = Div(_inventory_status_cards(count_by_status, p.get("status", ""), vertical, p, lang=lang,
+                                        currency=currency, cost_by_status=valuation.get("cost_by_status")),
+                id="inventory-cards")
+    filters = _inventory_filters(p, category_counts, category_label_map, locations, lang)
+    columns = Div(_column_manager(eff_schema, active_cat, visible_cols, col_prefs.get("inventory")),
+                  id="inventory-columns")
+    return cards, filters, columns, Div(
         _holdings_scope_banner(p, holdings_total, currency, holdings_missing),
         _filter_scope_banner(p),
-        _category_tabs(category_counts, p, total_scoped=total_scoped, label_map=category_label_map),
-        _inventory_type_tabs(p),
-        _valuation_bar(aggregates, currency, lang),
-        _inventory_status_cards(count_by_status, p.get("status", ""), vertical, p, lang=lang,
-                                sold_total=sold_total, sold_total_missing=sold_total_missing,
-                                currency=currency),
         _bulk_toolbar(locations, p, total_items, settings=_settings, role=role,
                       connected_connectors=connected_connectors),
-        Div(
-            _column_manager(eff_schema, active_cat, visible_cols, col_prefs.get("inventory")),
-            cls="column-manager-row",
-        ),
         P(t("inventory.search_not_found", codes=", ".join(not_found)), cls="flash flash--warning")
         if not_found else None,
         data_table(
@@ -1330,11 +1353,19 @@ async def _inventory_content(
             layout=col_prefs.get("inventory"),
             **table_args,
         ) if items else _inventory_empty_state(p, _settings, role),
-        pagination(p["page"], list_total, p["per_page"], "/inventory", extra_params),
+        list_footer(
+            _inventory_totals(aggregates, currency, lang),
+            pagination(p["page"], list_total, p["per_page"], "/inventory", extra_params),
+            # The selection spans pages (CelerpSelection): its quantities and weights by unit.
+            selection=list_selection_line(
+                [("qty", t("th.quantity", lang), "sell_by"), ("weight", t("th.weight", lang), "weight_unit")],
+                units={u.get("name", ""): display_unit(u.get("name", "")) for u in units or []}, lang=lang),
+        ),
         Script(SERVER_FILTER_JS),
         Script(_CLEAR_SELECTION_JS) if p.get("filter") == DEMO_ITEMS_FILTER else None,
         Div(id="modal-container"),
-        id="inventory-content",
+        id="inventory-content", data_list_fill="1",
+        **_selection_view(p),
     )
 
 
@@ -1465,23 +1496,21 @@ def setup_routes(app):
             schema, cat_schemas, col_prefs, locations, units, cat_labels = (
                 await _load_inventory_static_metadata(token)
             )
-            content = await _inventory_content(
+            cards, filters, columns, content = await _inventory_content(
                 token, p, schema, cat_schemas, col_prefs, company, locations, units, cat_labels,
                 lang=lang, role=_role,
             )
         except APIError as e:
             if e.status == 401:
                 return RedirectResponse("/login", status_code=302)
+            # The retry sends these three with the list, so their places are kept.
+            cards, filters, columns = Div(id="inventory-cards"), Div(id="inventory-filters"), Div(id="inventory-columns")
             content = _inventory_content_error(p, lang)
 
-        # Search must carry the active filters (status/category/type/location/demo list), so searching
-        # inside e.g. Sold inventory stays scoped to sold instead of falling back to the default active set.
-        _search_filters = {k: v for k, v in (
-            ("status", p.get("status")), ("category", p.get("category")),
-            ("inventory_type", p.get("inventory_type")), ("location_id", p.get("location_id")),
-            ("filter", p.get("filter")),
-        ) if v}
-        _search_url = "/inventory/content" + (f"?{urlencode(_search_filters)}" if _search_filters else "")
+        # Search keeps everything else the page shows (its filters, contact scope, sort and columns), so
+        # searching inside Sold stays in Sold instead of falling back to the default active set.
+        _search_state = urlencode(_base_state({**p, "q": ""}))
+        _search_url = "/inventory/content" + (f"?{_search_state}" if _search_state else "")
 
         search = search_bar(
             placeholder=t("msg.search_inventory_placeholder", lang),
@@ -1490,25 +1519,30 @@ def setup_routes(app):
             help=search_help(lang, panel_id="page-search-help-panel"),
             value=p.get("q", ""),
         )
-        search_label = t(_STATUS_SEARCH_LABELS.get(p.get("status") or "available", "inventory.search_any"), lang)
-        # A menu entry fixes the status view (Sold, Archived...), so Reset keeps it and clears the rest.
-        reset_href = "/inventory" + (f"?{urlencode({'status': p['status']})}" if p.get("status") else "")
+        search_label = _search_label(p.get("status") or "", lang)
+        # Sold, Archived and Disposed are the same page as Inventory under their own menu entry,
+        # and their title is that entry's name (INV-005).
+        title_key = _STATUS_VIEW_TITLES.get(p.get("status") or "", "page.inventory")
         return await base_shell(
             Div(
-                list_page_header(t("page.inventory", lang), _inventory_toolbar(p, _settings, _role, lang)),
-                filter_panel("/inventory", filter_field(search_label, search, field_id="search-input", wide=True),
-                             reset_href=reset_href, lang=lang, panel_id="inventory-filters"),
+                list_page_header(t(title_key, lang), _inventory_toolbar(p, _settings, _role, lang)),
+                cards,
+                # One row (GEN-069): the search, its filters and Columns.
+                list_toolbar(Form(filter_field(search_label, search, field_id="search-input", wide=True), filters,
+                                  method="get", action="/inventory", cls="list-filters inventory-filters"),
+                             columns),
                 content,
                 Script(_SPLIT_DELTA_JS),
                 Script(_BULK_SPLIT_JS),
                 Script(_BULK_TRANSFORM_JS),
                 cls="list-page",
             ),
-            title=page_title("nav.inventory"),
+            title=page_title(_STATUS_VIEW_TITLES.get(p.get("status") or "", "nav.inventory")),
             nav_active="inventory",
             lang=lang,
             request=request,
             company_settings=_settings,
+            company_name=company.get("name"),
         )
 
     @app.get("/inventory/content")
@@ -1801,6 +1835,34 @@ def setup_routes(app):
             token, csv_ref, notice="" if saved else t("inventory.import_draft_changed"),
         )
 
+    @app.post("/inventory/import/use-category")
+    async def inventory_import_use_category(request: Request):
+        """One click from a category warning: every row whose category matches ``category``
+        ignoring case takes ``use`` instead, and the draft is reviewed again (INV-014)."""
+        token = _token(request)
+        if not token:
+            return RedirectResponse("/login", status_code=302)
+        if not await _import_export_allowed(request, token):
+            return RedirectResponse("/inventory", status_code=302)
+        form = await request.form()
+        csv_ref = str(form.get("csv_ref") or "")
+        loaded = await load_import_draft(token, csv_ref)
+        if loaded is None:
+            return _import_upload_form(error=t("inventory.csv_expired"))
+        rows, cols, draft, _revision = _draft_rows(loaded)
+        folded, use = str(form.get("category") or "").strip().casefold(), str(form.get("use") or "").strip()
+        if folded and use and use.casefold() == folded:
+            rows = [{**r, "category": use} if str(r.get("category") or "").strip().casefold() == folded else r
+                    for r in rows]
+        try:
+            submitted = int(str(form.get("revision") or ""))
+        except ValueError:
+            submitted = -1
+        saved = await save_import_draft(token, csv_ref, _rows_to_csv(rows, cols), draft, submitted)
+        return await _item_import_review(
+            token, csv_ref, notice="" if saved else t("inventory.import_draft_changed"),
+        )
+
     @app.post("/inventory/import/errors")
     async def inventory_import_errors(request: Request):
         token = _token(request)
@@ -1984,6 +2046,13 @@ def setup_routes(app):
         pricing_fields = [f for f in schema if f.get("key") in pricing_keys]
 
         active_tab = request.query_params.get("tab", "details")
+        _mfg_on = module_active(company.get("settings") or {}, "celerp-manufacturing")
+        _starting_recipe = (request.query_params.get("recipe") == "new" and _mfg_on
+                            and (item.get("inventory_type") or "stocked") == "stocked")
+        _show_mfg = _manufacturing_applies(item, _mfg_on) or _starting_recipe
+        if active_tab == "manufacturing" and not _show_mfg:
+            # An old link to a tab this item no longer shows opens the item instead.
+            return RedirectResponse(f"/inventory/{entity_id}", status_code=302)
 
         units_list = units_resp if isinstance(units_resp, list) else []
         unit_names = [u["name"] for u in units_list]
@@ -2021,30 +2090,43 @@ def setup_routes(app):
         )
         return await base_shell(
             breadcrumbs([(t("nav.dashboard"), "/dashboard"), (t("nav.inventory"), "/inventory"), (item.get("name") or item.get("sku") or entity_id, None)]),
-            page_header(item.get("name") or item.get("sku") or entity_id),
-            Div(
-                Div(_make_available_btn, cls="doc-actions-left"),
-                Div(
-                    Div(
-                        A(icon("clipboard-list"), href=f"/inventory/{entity_id}/worksheet/print", target="_blank",
-                          cls="btn btn--ghost btn--icon", title=t("inventory.print_production_worksheet")),
-                        _print_label_dropdown(entity_id),
-                        A(t("inv.back_to_inventory"), href="/inventory", cls="btn btn--secondary"),
-                        cls="doc-actions-print",
-                    ),
-                    cls="doc-actions-right-group",
-                ),
-                cls="doc-actions",
-            ),
-            Span("", id="item-header-error"),
+            # Before the Split menu, which works out its running difference as it is drawn.
             Script(_SPLIT_DELTA_JS),
             Script(_BULK_SPLIT_JS),
-            _item_detail_tabs(entity_id, item, detail_fields, pricing_fields, ledger, currency, active_tab, category_names, price_lists=price_lists, cell_renderers=detail_renderers, base_price_list=base_price_list, split_preview=split_preview, role=_item_role, settings=_item_settings, connected_connectors=_item_connectors,
-                              deleted_parents=deleted_parents, manufacturing=module_active(_item_settings, "celerp-manufacturing")),
+            page_header(
+                Span(item.get("name") or item.get("sku") or entity_id, " ",
+                     status_chip("item", item.get("status"), domain="item_status")),
+                _make_available_btn,
+                _advanced_panel(entity_id, item, split_preview, role=_item_role, settings=_item_settings,
+                                connected_connectors=_item_connectors),
+                _print_label_dropdown(entity_id),
+                detail_view_toggle(),
+            ),
+            Span("", id="item-header-error"),
+            Span("", id="item-action-error"),
+            _item_summary_strip(entity_id, item, price_lists, currency, category_names),
+            _item_detail_tabs(entity_id, item, detail_fields, pricing_fields, ledger, currency, active_tab, category_names, price_lists=price_lists, cell_renderers=detail_renderers, base_price_list=base_price_list, role=_item_role, settings=_item_settings, connected_connectors=_item_connectors,
+                              deleted_parents=deleted_parents, manufacturing=_show_mfg),
             title=page_title("page.item_detail"),
             nav_active="inventory",
             request=request,
         )
+
+    @app.get("/api/items/{entity_id}/summary-strip")
+    async def item_summary_strip(request: Request, entity_id: str):
+        """The item page's key facts again, after a field on the page was saved."""
+        token = _token(request)
+        if not token:
+            return Response("", status_code=401)
+        try:
+            item, company, price_lists, category_names = await asyncio.gather(
+                api.get_item(token, entity_id), api.get_company(token), api.get_price_lists(token),
+                api.get_category_labels(token),
+            )
+        except APIError as e:
+            return api.refusal_response(e)
+        price_lists = _with_draft_cost_list(price_lists, item, company.get("settings") or {}, _get_role(request))
+        return _item_summary_strip(entity_id, item, price_lists, company.get("currency"), category_names)
 
     @app.get("/inventory/{entity_id}/history")
     async def item_history_page(request: Request, entity_id: str):
@@ -3231,8 +3313,8 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
 
     @app.get("/api/items/{entity_id}/advanced-panel")
     async def item_advanced_panel(request: Request, entity_id: str):
-        """Return the item operations (actions) card fragment. Used by the item-detail page to
-        refresh the Split card in place after the allow_splitting toggle changes."""
+        """Return the item header's actions fragment. Used by the item-detail page to
+        refresh Split in place after the allow_splitting toggle changes."""
         token = _token(request)
         if not token:
             return Response("", status_code=401)
@@ -4037,7 +4119,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
                         Span("", cls="sp-delta-val"),
                         Span(_tr_delta_unit, cls="sp-delta-unit"),
                         cls="sp-delta sp-delta-badge",
-                        title=t("inv.split_delta_tooltip"),
+                        data_tip=t("inv.split_delta_tooltip"),
                     )]
                     if _tr_delta else []
                 ),
@@ -4875,7 +4957,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             item = await api.get_item(token, entity_id)
         except APIError as e:
             return files_error(str(e.detail), e.status)
-        return _item_files_section(entity_id, item, show_preview=_item_files_preview(request))
+        return _item_files_section(entity_id, item, show_preview=True)
 
     @app.post("/items/{entity_id}/files/{file_id}/tag")
     async def item_tag_file(request: Request, entity_id: str, file_id: str):
@@ -4889,7 +4971,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             item = await api.get_item(token, entity_id)
         except APIError as e:
             return files_error(str(e.detail), e.status)
-        return _item_files_section(entity_id, item, show_preview=_item_files_preview(request))
+        return _item_files_section(entity_id, item, show_preview=True)
 
     @app.post("/items/{entity_id}/files/{file_id}/description")
     async def item_describe_file(request: Request, entity_id: str, file_id: str):
@@ -4903,7 +4985,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             item = await api.get_item(token, entity_id)
         except APIError as e:
             return files_error(str(e.detail), e.status)
-        return _item_files_section(entity_id, item, show_preview=_item_files_preview(request))
+        return _item_files_section(entity_id, item, show_preview=True)
 
     @app.post("/items/{entity_id}/files/{file_id}/hero")
     async def item_set_file_hero(request: Request, entity_id: str, file_id: str):
@@ -4915,7 +4997,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             item = await api.get_item(token, entity_id)
         except APIError as e:
             return files_error(str(e.detail), e.status)
-        return _item_files_section(entity_id, item, show_preview=_item_files_preview(request))
+        return _item_files_section(entity_id, item, show_preview=True)
 
     @app.delete("/items/{entity_id}/files/{file_id}")
     async def item_delete_file(request: Request, entity_id: str, file_id: str):
@@ -4927,7 +5009,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             item = await api.get_item(token, entity_id)
         except APIError as e:
             return files_error(str(e.detail), e.status)
-        return _item_files_section(entity_id, item, show_preview=_item_files_preview(request))
+        return _item_files_section(entity_id, item, show_preview=True)
 
     @app.get("/items/{entity_id}/files/_section")
     async def item_files_section_partial(request: Request, entity_id: str):
@@ -4940,7 +5022,7 @@ function celerpPrintLabel(link, ev, entityId, templateId) {
             return files_error(str(e.detail), e.status)
         qp = request.query_params
         return _item_files_section(
-            entity_id, item, show_preview=_item_files_preview(request),
+            entity_id, item, show_preview=True,
             tag_filter=qp.get("tag_filter", ""), search=qp.get("search", ""),
             sort_dir=qp.get("sort_dir", "desc"), page=int(qp.get("page") or 1),
             date_from=qp.get("date_from", ""), date_to=qp.get("date_to", ""),
@@ -5152,6 +5234,8 @@ def _bulk_toolbar(locations: list[dict], p: dict | None = None, total_items: int
             cls="form-input form-input--sm",
             onchange="bulkActionChanged(this.value)",
         ),
+        # Why an action the menu shows is disabled for the selection (INV-031, updateBulkToolbar).
+        Span(id="bulk-action-hint", cls="form-hint bulk-action-hint", hidden=True, aria_live="polite"),
         # Context area - swapped by JS based on action selection
         Div(id="bulk-context", cls="bulk-context"),
         Div(id="bulk-action-result"),
@@ -5230,7 +5314,7 @@ def _bulk_context_templates(
                 Span("←" if is_rtl() else "→", id="merge-sku-arrow", style="display:none"),
                 Input(
                     type="text", id="merge-resulting-sku", cls="form-input form-input--sm",
-                    placeholder=t("inv.enter_sku"), title=t("inv.enter_sku"), style="display:none",
+                    placeholder=t("inv.enter_sku"), data_tip=t("inv.enter_sku"), style="display:none",
                 ),
                 style="display:flex;align-items:center;gap:0.5rem",
             ),
@@ -5370,8 +5454,16 @@ _VERTICAL_STATUS_TABS: dict[str, list[tuple[str, str]]] = {
 # language can word it naturally. Any other status gets the plain "Search inventory".
 _STATUS_SEARCH_LABELS: dict[str, str] = {
     s: f"inventory.search_{s}"
-    for s in ("available", "reserved", "sold", "archived", "all", "expired", "memo_out", "draft", "deleted")
+    for s in ("available", "reserved", "sold", "archived", "disposed", "all", "expired", "memo_out", "draft", "deleted")
 }
+
+
+def _search_label(status: str, lang: str | None = None) -> str:
+    """The search box's label on an inventory view: "Search <view> inventory" (INV-036), or
+    "Search inventory" for a view whose label no catalog has yet (t gives the key back)."""
+    key = _STATUS_SEARCH_LABELS.get(status or "available", "inventory.search_any")
+    label = t(key, lang)
+    return label if label != key else t("inventory.search_any", lang)
 
 _DEFAULT_STATUS_TABS: list[tuple[str, str]] = [
     ("", "chip.available"), ("reserved", "inventory.status_reserved"), ("sold", "chip.sold"),
@@ -5385,11 +5477,6 @@ _VERTICAL_STATUS_CARDS: dict[str, list[tuple[str, str, str]]] = {
         ("available", "chip.available", "green"),
         ("reserved", "inventory.status_reserved", "blue"),
         ("memo_out", "inventory.status_on_memo", "yellow"),
-        ("draft", "status.drafts", "gray"),
-    ],
-    "wine_spirits": [
-        ("available", "chip.available", "green"),
-        ("reserved", "inventory.status_reserved", "blue"),
         ("draft", "status.drafts", "gray"),
     ],
     "food_beverage": [
@@ -5426,6 +5513,7 @@ _VERTICAL_STATUS_CARDS: dict[str, list[tuple[str, str, str]]] = {
 _DEFAULT_STATUS_CARDS: list[tuple[str, str, str]] = [
     ("available", "chip.available", "green"),
     ("reserved", "inventory.status_reserved", "blue"),
+    ("memo_out", "inventory.status_on_memo", "yellow"),
     ("draft", "status.drafts", "gray"),
 ]
 
@@ -5438,15 +5526,76 @@ def _vertical_status_card_defs(vertical: str) -> list[tuple[str, str, str]]:
     return _VERTICAL_STATUS_CARDS.get(vertical, _DEFAULT_STATUS_CARDS)
 
 
+# The filters the bar under the status cards sets.
+_FILTER_BAR_PARAMS = ("category", "inventory_type", "location_id", *_RANGE_PARAMS)
+
+
+def _inventory_filters(p: dict, category_counts: dict, label_map: dict | None, locations: list,
+                       lang: str = "en") -> FT:
+    """The filters beside the inventory search: Category, Type and Location, the quantity and price
+    ranges under More filters, and Clear filters. They live in the URL with the search and the
+    status card, so the list, its totals and its cards follow them (the API filters before
+    paging). Every status view (Sold, Archived, Disposed ...) keeps the same bar. Category is the
+    only way to pick a category (GEN-069 took out the tab row), so each one shows its count."""
+    # The search box sends its own text.
+    keep = {k: v for k, v in _base_state(p).items() if k not in _FILTER_BAR_PARAMS and k != "q"}
+
+    def select(name: str, label: str, options: list[tuple[str, str]]) -> FT:
+        chosen = p.get(name) or ""
+        # A column's own filter can hold several values at once (comma-joined), and a category may
+        # hold no item now: the box keeps whatever is applied instead of dropping it on submit.
+        if chosen and chosen not in dict(options):
+            options = [*options, (chosen, ", ".join(dict(options).get(v) or names.get(v, v) for v in chosen.split(",")))]
+        return select_field(name, label, [("", t("doc.all", lang)), *options], chosen, lang=lang,
+                            on_change=call("this.form.requestSubmit"))
+
+    names = label_map or {}
+    cats = sorted(category_counts or {})
+    locs = [(str(l.get("id") or l.get("location_id")), l.get("name") or "") for l in locations or []
+            if l.get("id") or l.get("location_id")]
+
+    def span(label: str, low: str, high: str) -> FT:
+        """A min and a max box that filter on Enter or when left, in the URL like the selects."""
+        def box(name: str, placeholder: str) -> FT:
+            return Input(type="number", name=name, value=p.get(name) or "", placeholder=placeholder, step="any",
+                         min="0", cls="form-input form-input--sm filter-range-input",
+                         aria_label=f"{label} {placeholder}", onchange="this.form.requestSubmit()")
+        return Div(Span(label, cls="filter-field-label"),
+                   Div(box(low, t("inventory.filter_min", lang)), Span("-", cls="text-muted"),
+                       box(high, t("inventory.filter_max", lang)), cls="filter-range"),
+                   cls="filter-field")
+
+    return Div(
+        *[Input(type="hidden", name=k, value=v) for k, v in keep.items()],
+        select("category", t("field.label.category", lang),
+               [(c, f"{names.get(c, c)} ({int((category_counts or {}).get(c) or 0)})") for c in cats]),
+        select("inventory_type", t("th.type", lang),
+               [(v, display_enum(v, "inventory_type")) for v in _INVENTORY_TYPE_SLUGS]),
+        select("location_id", t("label.location", lang), locs),
+        more_filters(span(t("field.label.quantity", lang), "min_qty", "max_qty"),
+                     span(t("th.price", lang), "min_price", "max_price"),
+                     applied=sum(1 for k in _RANGE_PARAMS if p.get(k)), lang=lang),
+        A(t("acct.filter_clear", lang), href="/inventory" + (f"?{urlencode(keep)}" if keep else ""),
+          cls="btn btn--ghost btn--sm filter-reset"),
+        id="inventory-filters", cls="filter-group",
+    )
+
+
+# The inventory views with a menu entry of their own, named as that entry (INV-005).
+_STATUS_VIEW_TITLES = {"sold": "nav.sold_inventory", "archived": "nav.archived_inventory",
+                       "disposed": "nav.disposed_inventory"}
+
+
 def _inventory_status_cards(count_by_status: dict, active_status: str, vertical: str = "", p: dict | None = None, lang: str = "en",
-                            sold_total: float | None = None, sold_total_missing: int = 0, currency: str | None = None) -> FT:
+                            currency: str | None = None, cost_by_status: dict | None = None) -> FT:
     """Status cards driven by backend count_by_status dict (scoped to active category/status filter).
+    Each card also shows its stock value at cost (GEN-095), from cost_by_status, which the API
+    sends only to a role that may see costs; without it the cards show their counts alone.
 
     When a specific status filter is active (sold/archived/etc.), shows a single
-    'All' card with the total count for that filtered view instead of the
-    available/reserved breakdown (which would all be 0 and is meaningless).
-    On the sold view that card also carries the realized money total of the
-    whole filtered set (sold_total) and says how many rows have no price.
+    Total card with the count and value of that filtered view instead of the
+    available/reserved breakdown (which would all be 0 and is meaningless); Sold,
+    Archived and Disposed read alike (INV-036).
     """
     # Strip skus/tax_codes/q: clicking a status card is a catalog navigation action and should
     # clear any transient item-specific filters (post-split/merge result views etc.)
@@ -5457,101 +5606,95 @@ def _inventory_status_cards(count_by_status: dict, active_status: str, vertical:
     # defs are irrelevant. Show a single total card instead.
     _HIDDEN = {"sold", "archived", "merged", "expired", "disposed"}
     if active_status and active_status not in ("", "all"):
-        total = sum(count_by_status.values())
-        label = t("chip.total", lang)
-        if sold_total is not None and sold_total_missing:
-            label += " (" + t("inventory.sold_without_price", lang, n=sold_total_missing) + ")"
-        card = {"label": label, "count": total, "status": active_status, "color": "gray"}
-        if sold_total is not None:
-            card["total"] = sold_total
-        return status_cards([card], base_url, active_status, currency=currency)
+        card = {"label": t("chip.total", lang), "count": sum(count_by_status.values()), "status": active_status,
+                "color": "gray", **({"total": money_total(cost_by_status.values())} if cost_by_status is not None else {})}
+        # Its one card, selected: an All card here would count this view yet lead back to the
+        # whole inventory.
+        return status_cards([card], base_url, active_status, currency=currency, show_all_card=False)
 
     _CARD_DEFS = _vertical_status_card_defs(vertical)
     cards = [
-        {"label": t(label_key, lang), "count": count_by_status.get(key, 0), "status": key, "color": color}
+        {"label": t(label_key, lang), "count": count_by_status.get(key, 0), "status": key, "color": color,
+         **({"total": to_decimal(cost_by_status.get(key))} if cost_by_status is not None else {})}
         for key, label_key, color in _CARD_DEFS
     ]
-    return status_cards(cards, base_url, active_status or None)
+    # The All card counts and values what the cards after it count and value.
+    every = {"label": t("doc.all", lang), "count": sum(c["count"] for c in cards), "status": "", "color": "blue",
+             **({"total": money_total(c["total"] for c in cards)} if cost_by_status is not None else {})}
+    return status_cards([every, *cards], base_url, active_status or None, currency=currency, show_all_card=False)
 
 
 def _inventory_empty_state(p: dict, settings: dict, role: str) -> FT:
-    """Context-aware empty state: only show import CTA on unfiltered views."""
+    """The shared empty-state card for an empty list, whatever emptied it: the sentence for the
+    view, and on the unfiltered one Add item (the toolbar's own rule) with Import beside it."""
     active_status = p.get("status", "")
     active_q = p.get("q", "")
     scope = _FILTER_SCOPES.get(p.get("filter") or "")
     if scope:
         _label, _basis, empty, permission, withheld = scope
         msg = withheld if permission and not role_has_permission(settings, role, permission) else empty
-        return Div(P(t(msg), cls="empty-state-msg"), cls="empty-state", id="data-table")
+        return Div(empty_state_cta(t(msg)), id="data-table")
     if active_status:
         label = display_enum(active_status, domain="item_status")
-        return Div(P(t("inventory.no_status_items", status=label.lower()), cls="empty-state-msg"), cls="empty-state", id="data-table")
+        return Div(empty_state_cta(t("inventory.no_status_items", status=label.lower())), id="data-table")
     if active_q:
-        return Div(P(t("inventory.no_results_for", q=active_q), cls="search-empty--table"), cls="empty-state", id="data-table")
-    return empty_state_cta(t("msg.no_items_inventory"), t("inventory.import_from_csv"), "/inventory/import",
-                           icon=import_icon())
+        return Div(empty_state_cta(t("inventory.no_results_for", q=active_q)), id="data-table")
+    # Any other filter in the URL (the bar's, a column's, a contact's goods, a source) found nothing.
+    shown = {k: v for k, v in _base_state(p).items() if k in ("sort", "dir", "per_page", "cols")}
+    if shown != _base_state(p):
+        return Div(empty_state_cta(t("msg.no_results"), t("acct.filter_clear"),
+                                   "/inventory" + (f"?{urlencode(shown)}" if shown else "")), id="data-table")
+    can_add = role_has_permission(settings, role, "edit_inventory")
+    can_import = role_has_permission(settings, role, "import_export_data")
+    more = (A(import_icon(), t("inventory.import_from_csv"), href="/inventory/import",
+              cls="btn btn--secondary"),) if can_import else ()
+    return Div(empty_state_cta(
+        t("msg.no_items_inventory"), t("btn.add_item") if can_add else None, "/inventory/create-blank",
+        hx_post=True, more=more), id="data-table")
 
 
-def _category_tabs(category_counts: dict, p: dict, total_scoped: int | None = None,
-                   label_map: dict | None = None) -> FT:
-    if not category_counts and not total_scoped:
-        return ""
-    label_map = label_map or {}
-
-    # Strip skus/tax_codes/q: clicking a category tab is a catalog navigation action and should
-    # clear any transient item-specific filters (post-split/merge result views etc.)
-    base = {k: v for k, v in _base_state(p).items() if k not in ("category", "skus", "tax_codes", "q")}
-
-    def _tab(label: str, cat: str, active: bool) -> FT:
-        state = {**base, "category": cat} if cat else base
-        content_url = "/inventory/content" + (f"?{urlencode(state)}" if state else "")
-        page_url = "/inventory" + (f"?{urlencode(state)}" if state else "")
-        return A(
-            label,
-            href=page_url,
-            hx_get=content_url,
-            hx_target="#inventory-content",
-            hx_swap="outerHTML",
-            hx_push_url=page_url,
-            cls=f"category-tab {'category-tab--active' if active else ''}",
-        )
-
-    total = total_scoped if total_scoped is not None else sum(category_counts.values())
-    tabs = [_tab(f"{t('doc.all')} ({total})", "", not p.get("category"))]
-    for cat, count in sorted(category_counts.items()):
-        # cat is the schema key (a slug); show its human display label, keep the slug as the filter value.
-        tabs.append(_tab(f"{label_map.get(cat, cat)} ({count})", cat, p.get("category") == cat))
-    return Div(*tabs, cls="category-tabs", id="category-tabs")
-
-
-def _valuation_bar(aggregates: dict, currency: str | None = None, lang: str = "en") -> FT:
-    """Totals chips for exactly the rows the current search and filters return
-    (the list endpoint's ``aggregates``). Each unit keeps its own chip; units are
-    never added together."""
+def _inventory_totals(aggregates: dict, currency: str | None = None, lang: str = "en") -> FT:
+    """The list footer's figures for exactly the rows the current search and filters return (the
+    list endpoint's ``aggregates``): the items, their quantities and weights, and the value at
+    the first sell price list, with every other price list under All price lists. Each unit keeps
+    its own figure; units are never added together."""
     from ui.components.activity import fmt_qty
 
-    def _per_unit(label: str, unit: str, value) -> FT:
-        # The unit heads the chip ("Quantity (piece): 8"): unit names are company data with
+    def figure(text: str) -> FT:
+        return Span(text, cls="doc-summary-item")
+
+    def per_unit(label: str, unit: str, value) -> FT:
+        # The unit heads the figure ("Quantity (piece): 8"): unit names are company data with
         # no plural forms, so "8 piece" cannot be made to agree with its count.
         unit = display_unit(unit)
-        return Span(f"{label} ({unit}): {fmt_qty(value)}" if unit else f"{label}: {fmt_qty(value)}", cls="val-chip")
+        return figure(f"{label} ({unit}): {fmt_qty(value)}" if unit else f"{label}: {fmt_qty(value)}")
 
-    chips = [Span(f"{t('th.items', lang)}: {int(aggregates.get('item_count') or 0):,}", cls="val-chip")]
-    for unit, value in (aggregates.get("quantity_by_unit") or {}).items():
-        chips.append(_per_unit(t("th.quantity", lang), unit, value))
-    for unit, value in (aggregates.get("weight_by_unit") or {}).items():
-        chips.append(_per_unit(t("th.weight", lang), unit, value))
-    if aggregates.get("pieces_total") is not None:
-        chips.append(Span(f"{t('inventory.th_pieces', lang)}: {fmt_qty(aggregates['pieces_total'])}", cls="val-chip"))
     missing = aggregates.get("price_missing") or {}
-    for name, total in (aggregates.get("price_totals") or {}).items():
+
+    def price(name: str, total) -> FT:
         label = f"{price_list_label(name, lang)}: {fmt_money(total, currency)}"
         if missing.get(name):
             # An item missing from the cost list has an unknown cost, not a missing sale price.
             gap = "inventory.cost_unknown_count" if is_cost_list_name(name) else "inventory.sold_without_price"
             label += " (" + t(gap, lang, n=missing[name]) + ")"
-        chips.append(Span(label, cls="val-chip"))
-    return Div(*chips, cls="valuation-bar")
+        return figure(label)
+
+    figures = [figure(f"{t('th.items', lang)}: {int(aggregates.get('item_count') or 0):,}")]
+    figures += [per_unit(t("th.quantity", lang), u, v) for u, v in (aggregates.get("quantity_by_unit") or {}).items()]
+    figures += [per_unit(t("th.weight", lang), u, v) for u, v in (aggregates.get("weight_by_unit") or {}).items()]
+    if aggregates.get("pieces_total") is not None:
+        figures.append(figure(f"{t('inventory.th_pieces', lang)}: {fmt_qty(aggregates['pieces_total'])}"))
+    prices = aggregates.get("price_totals") or {}
+    first = next((n for n in prices if not is_cost_list_name(n)), next(iter(prices), None))
+    if first is not None:
+        figures.append(price(first, prices[first]))
+    if len(prices) > 1:
+        figures.append(Details(
+            Summary(t("inventory.all_price_lists", lang), icon("chevron-down"), cls="btn btn--ghost btn--sm"),
+            Div(*[price(n, v) for n, v in prices.items()], cls="doc-more-menu"),
+            cls="doc-more doc-more--up",
+        ))
+    return Div(*figures, cls="list-figures")
 
 
 def _status_tabs(p: dict, vertical: str = "") -> FT:
@@ -5588,29 +5731,6 @@ def _inventory_type_labels() -> dict[str, str]:
     """Raw inventory_type slug -> translated display label, built per request."""
     return {raw: display_enum(raw, domain="inventory_type") for raw in _INVENTORY_TYPE_SLUGS}
 
-
-def _inventory_type_tabs(p: dict) -> FT:
-    """Filter tabs for inventory_type (all / stocked / component / service / non_stocked)."""
-    active = p.get("inventory_type", "")
-    _TABS = [("", t("inventory.all_types"))] + [(k, display_enum(k, domain="inventory_type"))
-                                   for k in _INVENTORY_TYPE_SLUGS]
-    base = {k: v for k, v in _base_state(p).items() if k != "inventory_type"}
-
-    def _tab(it: str, label: str) -> FT:
-        state = {**base, "inventory_type": it} if it else base
-        content_url = "/inventory/content" + (f"?{urlencode(state)}" if state else "")
-        page_url = "/inventory" + (f"?{urlencode(state)}" if state else "")
-        return A(
-            label,
-            href=page_url,
-            cls=f"category-tab {'category-tab--active' if active == it else ''}",
-            hx_get=content_url,
-            hx_target="#inventory-content",
-            hx_swap="outerHTML",
-            hx_push_url=page_url,
-        )
-
-    return Div(*[_tab(it, label) for it, label in _TABS], cls="category-tabs inventory-type-tabs", id="inventory-type-tabs")
 # Item fields whose value is a unit name: edited by a unit select, shown via display_unit.
 _UNIT_FIELDS: frozenset[str] = frozenset({"sell_by", "purchase_unit", "weight_unit", "gross_weight_unit"})
 _PAIRED_TABLE: dict[str, str] = {"quantity": "sell_by", "weight": "weight_unit", "gross_weight": "gross_weight_unit", "purchase_unit": "purchase_conversion_factor"}
@@ -5898,7 +6018,7 @@ def _inventory_cell_renderers(schema: list[dict], unit_names: list[str] | None =
                 return Td(
                     Span(
                         f"{fmt} {display_unit(sell_by)}" if fmt not in ("", None) else EMPTY,
-                        title=t("inventory.derived_from_qty"),
+                        data_tip=t("inventory.derived_from_qty"),
                         cls="cell-derived" if fmt not in ("", None) else "cell-derived cell-empty",
                     ),
                     id=f"cell-{_safe_id}-weight",
@@ -5927,7 +6047,7 @@ def _inventory_cell_renderers(schema: list[dict], unit_names: list[str] | None =
                 return Td(
                     Span(
                         fmt if fmt not in ("", None) else EMPTY,
-                        title=t("inventory.derived_from_qty"),
+                        data_tip=t("inventory.derived_from_qty"),
                         cls="cell-derived" if fmt not in ("", None) else "cell-derived cell-empty",
                     ),
                     id=f"cell-{_safe_id}-pieces",
@@ -6169,7 +6289,7 @@ def _column_manager(schema: list[dict], active_cat: str = "", visible_cols: list
       var show = prefs[key] !== false;
       th.style.display = show ? '' : 'none';
       rows.forEach(function(tr) {
-        var td = tr.querySelector('[data-col="' + key + '"]');
+        var td = tr.querySelector('[data-col="' + CSS.escape(key) + '"]');
         if (td) td.style.display = show ? '' : 'none';
       });
     });
@@ -6178,9 +6298,10 @@ def _column_manager(schema: list[dict], active_cat: str = "", visible_cols: list
 
   // Sync checkboxes in menu to the saved visibility
   function syncCheckboxes() {
+    // A column the saved setup does not name keeps its default, as the page drew it.
     var prefs = loadVis() || {};
     menu.querySelectorAll('input[type=checkbox]').forEach(function(cb) {
-      cb.checked = prefs[cb.value] !== false;
+      if (cb.value in prefs) cb.checked = prefs[cb.value] !== false;
     });
   }
 
@@ -6194,11 +6315,11 @@ def _column_manager(schema: list[dict], active_cat: str = "", visible_cols: list
     var actionsTh = thead_tr.querySelector('.col-actions');
     // Move TH elements into order (before actions column); each primary drags its virtual followers
     order.forEach(function(key) {
-      var th = thead_tr.querySelector('th[data-key="' + key + '"]');
+      var th = thead_tr.querySelector('th[data-key="' + CSS.escape(key) + '"]');
       if (th && actionsTh) thead_tr.insertBefore(th, actionsTh);
       // Place virtual followers immediately after their primary
       (VIRTUAL_FOLLOWERS[key] || []).forEach(function(vk) {
-        var vth = thead_tr.querySelector('th[data-key="' + vk + '"]');
+        var vth = thead_tr.querySelector('th[data-key="' + CSS.escape(vk) + '"]');
         if (vth && actionsTh) thead_tr.insertBefore(vth, actionsTh);
       });
     });
@@ -6227,7 +6348,7 @@ def _column_manager(schema: list[dict], active_cat: str = "", visible_cols: list
     var parent = labels[0].parentNode;
     // Move labels into the declared order; unmentioned keys stay at end
     order.forEach(function(key) {
-      var lbl = menu.querySelector('label[data-col="' + key + '"]');
+      var lbl = menu.querySelector('label[data-col="' + CSS.escape(key) + '"]');
       if (lbl) parent.appendChild(lbl);
     });
     // Always keep reset button and custom-col link at the bottom
@@ -6247,7 +6368,7 @@ def _column_manager(schema: list[dict], active_cat: str = "", visible_cols: list
     e.stopPropagation();
     var isOpen = menu.style.display !== 'none';
     menu.style.display = isOpen ? 'none' : '';
-    if (!isOpen) syncCheckboxes();
+    if (!isOpen) { syncCheckboxes(); celerpFitMenu(menu); }
   });
 
   // Close on outside click
@@ -6326,7 +6447,7 @@ def _column_manager(schema: list[dict], active_cat: str = "", visible_cols: list
 """
 
     return Div(
-        Button(t("btn.manage_columns"), id="col-mgr-btn", cls="btn btn--secondary", type="button"),
+        Button(t("btn.columns"), id="col-mgr-btn", cls="btn btn--secondary", type="button"),
         Div(
             *checkboxes,
             Button(
@@ -6335,7 +6456,7 @@ def _column_manager(schema: list[dict], active_cat: str = "", visible_cols: list
                 cls="btn btn--sm btn--ghost col-mgr-reset-btn",
                 type="button",
                 onclick=call("celerpResetColumns", ["inventory"]),
-                title=t("btn.reset_columns_title"),
+                data_tip=t("btn.reset_columns_title"),
             ),
             A(
                 (t("inventory.add_custom_column") if active_cat else t("inventory.manage_category_columns")),
@@ -6491,7 +6612,7 @@ def _print_label_dropdown(entity_id: str) -> FT:
     return Div(
         Button(icon("printer"),
             cls="btn btn--secondary btn--icon",
-            title=t("btn._print_labels"),
+            **tip_attrs(t("btn._print_labels"), label=True),
             onclick=call("celerpToggleOpen", dropdown_id),
         ),
         Div(
@@ -6505,17 +6626,6 @@ def _print_label_dropdown(entity_id: str) -> FT:
         ),
         cls="print-label-wrapper",
     )
-
-
-def _item_files_preview(request: Request) -> bool:
-    """Whether the item files table should show inline thumbnails.
-
-    Thumbnails show on the Details tab (the default); they stay hidden on the
-    Manufacturing tab, whose gallery already shows images large. HTMX file
-    mutations echo the originating tab back via the HX-Current-URL header, so the
-    re-rendered section keeps thumbnails on Details and omits them on Manufacturing.
-    """
-    return "tab=manufacturing" not in request.headers.get("HX-Current-URL", "")
 
 
 def _item_files_section(entity_id: str, item: dict, *, title: str | None = None, show_preview: bool = False, tag_filter: str = "", search: str = "", sort_dir: str = "desc", page: int = 1, date_from: str = "", date_to: str = "") -> FT:
@@ -6733,7 +6843,7 @@ def _workflow_gallery(entity_id: str, item: dict) -> FT:
     thumbs = (
         Div(*[
             Button(Img(src=safe_url(_src(f)), alt=f.get("filename", ""), cls="wf-thumb-img", loading="lazy"),
-                   type="button", title=t("inventory.set_main_image"),
+                   type="button", **tip_attrs(t("inventory.set_main_image"), label=True),
                    hx_post=f"/api/items/{entity_id}/gallery-hero/{f['id']}",
                    hx_target="#wf-gallery", hx_swap="outerHTML",
                    cls="wf-thumb" + (" wf-thumb--active" if f is hero else ""))
@@ -6870,8 +6980,8 @@ def _workflow_section(entity_id: str, item: dict) -> FT:
             src = f"/items/{entity_id}/files/{ref['id']}/download"
             inner = [
                 A(Img(src=src, alt=ref.get("filename", ""), cls="wf-ref-img", loading="lazy"),
-                  href=src, target="_blank", title=ref.get("filename", "")),
-                Button("×", type="button", title=t("inventory.remove_reference"), cls="btn btn--xs btn--ghost",
+                  href=src, target="_blank", data_tip=ref.get("filename", "")),
+                Button("×", type="button", **tip_attrs(t("inventory.remove_reference"), label=True), cls="btn btn--xs btn--ghost",
                        hx_post=f"{base}?action=clear_ref&index={idx}", **{k: v for k, v in _struct.items() if k != "hx_post"}),
             ]
         else:
@@ -6881,13 +6991,13 @@ def _workflow_section(entity_id: str, item: dict) -> FT:
     def _row(idx: int, step: dict) -> FT:
         # Cell order must match the filter/sort column indices below (0-based, drag handle is 0).
         return Tr(
-            Td(Span("⠿", cls="wf-drag", draggable="true", title=t("inventory.drag_reorder")), cls="wf-col-drag"),
+            Td(Span("⠿", cls="wf-drag", draggable="true", data_tip=t("inventory.drag_reorder")), cls="wf-col-drag"),
             _workflow_cell(entity_id, idx, "station", step.get("station")),
             _workflow_cell(entity_id, idx, "instructions", step.get("instructions")),
             _workflow_cell(entity_id, idx, "time_value", step.get("time_value")),
             _workflow_cell(entity_id, idx, "time_unit", step.get("time_unit") or "min"),
             _ref_cell(idx, step),
-            Td(Button("×", type="button", title=t("inventory.remove_step"), cls="btn btn--xs btn--ghost",
+            Td(Button("×", type="button", **tip_attrs(t("inventory.remove_step"), label=True), cls="btn btn--xs btn--ghost",
                       hx_post=f"{base}?action=remove&index={idx}", **{k: v for k, v in _struct.items() if k != "hx_post"}),
                cls="cell--actions"),
             cls="wf-row data-row", **{"data-step-id": step.get("id") or f"idx-{idx}"},
@@ -7178,7 +7288,7 @@ def _recipe_section(entity_id: str, item: dict, items: list[dict], currency: str
             # Unit cost + extended cost are read-only: they come from the component's catalog cost.
             Td(_recipe_money(c.get("unit_cost"), currency), cls="recipe-amount"),
             Td(_recipe_money(c.get("line_cost"), currency), cls="recipe-amount"),
-            Td(Button("×", type="button", title=t("inventory.remove_component"), cls="btn btn--xs btn--ghost",
+            Td(Button("×", type="button", **tip_attrs(t("inventory.remove_component"), label=True), cls="btn btn--xs btn--ghost",
                       hx_post=f"{sec}?action=remove_component&index={i}", **_htmx), cls="cell--actions"),
             cls="data-row recipe-row--orphan" if orphan else "data-row",
         )
@@ -7189,7 +7299,7 @@ def _recipe_section(entity_id: str, item: dict, items: list[dict], currency: str
         # The Total column therefore always shows a value — never a hidden "--".
         kind = l.get("kind") or "hourly"
         rate_based = kind in _LABOR_RATE_KINDS
-        _na = lambda: Td(EMPTY, cls="recipe-cell--na", title=t("inventory.not_used_labor_type"))
+        _na = lambda: Td(EMPTY, cls="recipe-cell--na", data_tip=t("inventory.not_used_labor_type"))
         if rate_based:
             qty_cell = _recipe_cell(entity_id, "labor", i, "hours", l.get("hours"))
             rate_cell = _recipe_cell(entity_id, "labor", i, "rate", l.get("rate"))
@@ -7202,7 +7312,7 @@ def _recipe_section(entity_id: str, item: dict, items: list[dict], currency: str
             _recipe_cell(entity_id, "labor", i, "operation", l.get("operation")),
             _recipe_cell(entity_id, "labor", i, "kind", kind),
             qty_cell, rate_cell, total_cell,
-            Td(Button("×", type="button", title=t("inventory.remove_operation"), cls="btn btn--xs btn--ghost",
+            Td(Button("×", type="button", **tip_attrs(t("inventory.remove_operation"), label=True), cls="btn btn--xs btn--ghost",
                       hx_post=f"{sec}?action=remove_labor&index={i}", **_htmx), cls="cell--actions"),
             cls="data-row",
         )
@@ -7211,7 +7321,7 @@ def _recipe_section(entity_id: str, item: dict, items: list[dict], currency: str
         return Tr(
             _recipe_cell(entity_id, "overhead", i, "description", o.get("description")),
             _recipe_cell(entity_id, "overhead", i, "amount", o.get("amount")),
-            Td(Button("×", type="button", title=t("inventory.remove_cost"), cls="btn btn--xs btn--ghost",
+            Td(Button("×", type="button", **tip_attrs(t("inventory.remove_cost"), label=True), cls="btn btn--xs btn--ghost",
                       hx_post=f"{sec}?action=remove_overhead&index={i}", **_htmx), cls="cell--actions"),
             cls="data-row",
         )
@@ -7227,7 +7337,7 @@ def _recipe_section(entity_id: str, item: dict, items: list[dict], currency: str
             _recipe_cell(entity_id, "also_produces", i, "cost_share", x.get("cost_share")),
             # The standard cost the share gives it, derived by the roll-up.
             Td(_recipe_money(x.get("unit_cost"), currency), cls="recipe-amount"),
-            Td(Button("×", type="button", title=t("btn.remove"), cls="btn btn--xs btn--ghost",
+            Td(Button("×", type="button", **tip_attrs(t("btn.remove"), label=True), cls="btn btn--xs btn--ghost",
                       hx_post=f"{sec}?action=remove_also&index={i}", **_htmx), cls="cell--actions"),
             cls="data-row",
         )
@@ -7340,14 +7450,19 @@ def _recipe_section(entity_id: str, item: dict, items: list[dict], currency: str
     # Mark-to-market is automatic: changing a component's cost recosts every item that uses it
     # (see the inventory pricing endpoint + manufacturing set_item_recipe), so there is no
     # manual "re-cost dependents" control here.
-    # Right column, top to bottom: product images, then the drop-files area directly under them.
-    # The Cost summary sits under the recipe (left column), right-aligned like a totals block.
+    # Under the recipe, top to bottom: product images, then the drop-files area.
+    # The item's files have their own tab (GEN-025): one files section per page.
     right_col = [
         _workflow_gallery(entity_id, item),
-        _item_files_section(entity_id, item),
     ]
 
     has_rows = bool(components or labor_rows or overhead_rows)
+
+    def _section_total(key: str):
+        # An unset total is left off: a bare "--" beside a heading has no label to explain it.
+        value = recipe.get(key)
+        return None if value in (None, "") else Span(_recipe_money(value, currency), cls="recipe-section-total ml-auto")
+
     flash_el = Div(flash_msg, cls=f"flash flash--{flash_kind}", role="status") if flash_msg else ""
 
     # No Save button: every change persists automatically. Clear keeps an inline confirm.
@@ -7387,14 +7502,13 @@ def _recipe_section(entity_id: str, item: dict, items: list[dict], currency: str
                 P(t("inventory.unit_cost_formula"), cls="hint"),
                 cls="doc-section recipe-block",
             ),
-            section_card(t("inventory.materials"), materials, header_extra=Span(_recipe_money(recipe.get("materials_cost"), currency), cls="recipe-section-total ml-auto"), body_cls="recipe-block"),
-            section_card(t("inventory.labor"), labor, header_extra=Span(_recipe_money(recipe.get("labor_cost"), currency), cls="recipe-section-total ml-auto"), body_cls="recipe-block"),
+            section_card(t("inventory.materials"), materials, header_extra=_section_total("materials_cost"), body_cls="recipe-block"),
+            section_card(t("inventory.labor"), labor, header_extra=_section_total("labor_cost"), body_cls="recipe-block"),
             section_card(t("inventory.also_produces"), also_produces,
                          P(t("inventory.main_share", share=f"{main_pct:g}"), cls="hint"),
                          body_cls="recipe-block"),
-            section_card(t("inventory.overhead"), overhead, header_extra=Span(_recipe_money(recipe.get("overhead_cost"), currency), cls="recipe-section-total ml-auto"), body_cls="recipe-block"),
-            # Cost summary as a right-aligned totals block under the recipe (like a document's totals).
-            Div(_recipe_cost_card(entity_id, item, currency), cls="recipe-totals-wrap"),
+            section_card(t("inventory.overhead"), overhead, header_extra=_section_total("overhead_cost"), body_cls="recipe-block"),
+            _recipe_cost_card(entity_id, item, currency),
             clear_action,
             id="recipe-form",
         ),
@@ -7557,6 +7671,21 @@ def _production_block(entity_id: str, item: dict, hub: dict, cur: str,
     )
 
 
+# INV-013 (option A): the item types a recipe or a production run can be about.
+_MANUFACTURED_TYPES = frozenset({"stocked", "component"})
+
+
+def _manufacturing_applies(item: dict, manufacturing_on: bool) -> bool:
+    """Whether the item's Manufacturing tab is shown: only while the module is on, and only for a
+    stock item that has a recipe (what a production run makes) or a component. A plain stock
+    item starts a recipe from Add recipe instead; nothing new is stored on the item."""
+    kind = item.get("inventory_type") or "stocked"
+    if not manufacturing_on or kind not in _MANUFACTURED_TYPES:
+        return False
+    recipe = item.get("recipe") or {}
+    return kind == "component" or any(recipe.get(k) for k in ("components", "labor", "overhead"))
+
+
 def _item_detail_tabs(
     entity_id: str,
     item: dict,
@@ -7569,7 +7698,6 @@ def _item_detail_tabs(
     price_lists: list[dict] | None = None,
     cell_renderers: dict | None = None,
     base_price_list: str = "",
-    split_preview: dict | None = None,
     role: str = "owner",
     settings: dict | None = None,
     connected_connectors: set[str] | None = None,
@@ -7577,84 +7705,63 @@ def _item_detail_tabs(
     deleted_parents: dict[str, dict] | None = None,
     manufacturing: bool,
 ) -> FT:
-    """Tabbed item detail: Details | Pricing | Manufacturing | Activity. The Manufacturing
-    tab exists only while the manufacturing module is on; asking for it otherwise shows Details."""
-    tabs = [("details", t("th.details")), ("pricing", t("page.pricing")),
-            *([("manufacturing", t("nav.manufacturing"))] if manufacturing else []), ("activity", t("inventory.tab_activity"))]
-    if active_tab not in {key for key, _ in tabs}:
-        active_tab = "details"
-    tab_bar = Div(
-        *[
-            A(
-                label,
-                href=f"/inventory/{entity_id}?tab={key}",
-                cls=f"category-tab{'  category-tab--active' if key == active_tab else ''}",
-            )
-            for key, label in tabs
-        ],
-        cls="category-tabs",
-    )
-    if active_tab == "pricing":
-        if price_lists:
-            # _pricing_form owns its own Cost / Sell-prices grid; no single-column wrapper.
-            panel = _pricing_form(entity_id, item, price_lists, currency, pricing_fields, base_price_list,
-                                  role=role, settings=settings, connected_connectors=connected_connectors)
-        else:
-            panel = Div(
-                _detail_table(entity_id, item, pricing_fields, title=t("page.pricing"), currency=currency),
-                cls="detail-grid detail-grid--single",
-            )
-    elif active_tab == "manufacturing":
-        # Lazy-loaded sections. recipe-section holds the recipe (left) plus the image gallery,
-        # drop-files area, and cost summary (right column). The workflow renders full-width below
-        # the cost summary, then the production hub (demand + runs).
-        panel = Div(
-            Div(
-                P(t("inventory.loading"), cls="hint"),
-                hx_get=f"/api/items/{entity_id}/recipe-section",
-                hx_trigger="load", hx_swap="outerHTML", id="recipe-section",
-            ),
-            Div(
-                P(t("inventory.loading"), cls="hint"),
-                hx_get=f"/api/items/{entity_id}/workflow-section",
-                hx_trigger="load", hx_swap="outerHTML", id="workflow-section",
-            ),
-            Div(
-                hx_get=f"/api/items/{entity_id}/production-block",
-                hx_trigger="load", hx_swap="outerHTML", id="production-block",
-            ),
-        )
-    elif active_tab == "activity":
-        panel = Div(
-            _undo_merge_block(entity_id, ledger),
-            _ledger_table(ledger, entity_id=entity_id, currency=currency, category_names=category_names,
-                          deleted=deleted_parents, docs_on=can_open({"settings": settings}, "celerp-docs")),
+    """The item's sections in the shared tab and list views (GEN-025): Details, Pricing,
+    Manufacturing (only where it applies: _manufacturing_applies), Files and History. Every section is in the
+    page; ``active_tab`` (an old ?tab= link) opens its tab first."""
+    if price_lists:
+        # _pricing_form owns its own Cost / Sell-prices grid; no single-column wrapper.
+        pricing = _pricing_form(entity_id, item, price_lists, currency, pricing_fields, base_price_list,
+                                role=role, settings=settings, connected_connectors=connected_connectors)
+    else:
+        pricing = Div(
+            _detail_table(entity_id, item, pricing_fields, title=t("page.pricing"), currency=currency),
             cls="detail-grid detail-grid--single",
         )
-    else:
-        # Details tab: two-column layout — core fields left, attributes right
-        left = [f for f in detail_fields if f.get("key") in _ITEM_CORE_KEYS]
-        right = [f for f in detail_fields if f.get("key") not in _ITEM_CORE_KEYS]
-        panel = Div(
+    # Lazy-loaded sections. recipe-section holds the recipe and cost summary, then the image
+    # gallery. The workflow renders below them, then the production hub (demand + runs).
+    production = (
+        Div(
+            P(t("inventory.loading"), cls="hint"),
+            hx_get=f"/api/items/{entity_id}/recipe-section",
+            hx_trigger="load", hx_swap="outerHTML", id="recipe-section",
+        ),
+        Div(
+            P(t("inventory.loading"), cls="hint"),
+            hx_get=f"/api/items/{entity_id}/workflow-section",
+            hx_trigger="load", hx_swap="outerHTML", id="workflow-section",
+        ),
+        Div(
+            hx_get=f"/api/items/{entity_id}/production-block",
+            hx_trigger="load", hx_swap="outerHTML", id="production-block",
+        ),
+    ) if manufacturing else ()
+    activity = Div(
+        _undo_merge_block(entity_id, ledger),
+        _ledger_table(ledger, entity_id=entity_id, currency=currency, category_names=category_names,
+                      deleted=deleted_parents, docs_on=can_open({"settings": settings}, "celerp-docs")),
+        cls="detail-grid detail-grid--single",
+    )
+    # Details: core fields left, attributes right.
+    left = [f for f in detail_fields if f.get("key") in _ITEM_CORE_KEYS]
+    right = [f for f in detail_fields if f.get("key") not in _ITEM_CORE_KEYS]
+    details = (
+        Div(
             _detail_table(entity_id, item, left, title=t("inventory.core_details"), currency=currency, cell_renderers=cell_renderers),
             Div(
                 _detail_table(entity_id, item, right, title=t("inventory.attributes"), currency=currency),
                 id="item-attributes-section",
             ) if right else Div(id="item-attributes-section"),
             cls="detail-grid",
-        )
-    # Files + item operations belong with the item's core details — keep them off the
-    # Pricing / Manufacturing / Activity tabs so each tab shows only its own concern.
-    extras = (
-        _item_files_section(entity_id, item, show_preview=True),
-        _advanced_panel(entity_id, item, split_preview, role=role, settings=settings,
-                        connected_connectors=connected_connectors),
-    ) if active_tab == "details" else ()
-    return Div(
-        tab_bar,
-        panel,
-        *extras,
+        ),
     )
+    return detail_views([
+        ("details", t("th.details"), None, details),
+        ("pricing", t("page.pricing"), None, (pricing,)),
+        ("manufacturing", t("nav.manufacturing"), None, production),
+        ("files", t("label.files"), len(item.get("files") or item.get("attachments") or []),
+         (_item_files_section(entity_id, item, show_preview=True),)),
+        ("activity", t("inventory.breadcrumb_history"), None, (activity,)),
+    ], label=t("page.item_detail"), initial=active_tab)
 
 
 def _readonly_price_cells(conventional_key: str, price_val, qty: float,
@@ -7928,14 +8035,61 @@ def _detail_table(entity_id: str, item: dict, fields: list[dict], title: str | N
                 domain="item_status",
             )
         return Tr(
-            Td(field_label(f), (Span("?", cls="field-tooltip", title=t(f["tooltip_key"])) if f.get("tooltip_key") else ""),
+            Td(field_label(f), (info_tip(t(f["tooltip_key"]), glyph="?") if f.get("tooltip_key") else ""),
                P(f["help_text"], cls="form-hint") if f.get("help_text") else None, cls="detail-label"),
             cell,
         )
+    rows = [_row(f) for f in fields]
+    filled = [row for row in rows if not shows_empty(row.children[1])]
+    empty = [row for row in rows if shows_empty(row.children[1])]
+
+    def table(some: list) -> FT:
+        return Table(Tbody(*some), cls="detail-table doc-card-table")
+
+    # Fields with nothing in them fold away behind one line; a draft is still being filled in.
     return section_card(
         title,
-        Table(Tbody(*[_row(f) for f in fields]), cls="detail-table doc-card-table"),
-        icon_name="package",
+        table(filled) if filled else "",
+        Details(Summary(t("inventory.empty_fields", n=len(empty)), cls="empty-fields-toggle"), table(empty),
+                cls="empty-fields", open=is_draft(item) or None) if empty else "",
+        icon_name="package", collapsible=True, open=True,
+    )
+
+
+def _item_summary_strip(entity_id: str, item: dict, price_lists: list[dict] | None, currency: str | None,
+                        category_names: dict) -> FT:
+    """The six facts an item is looked up for, under its title. A role that may not see costs
+    reads the reorder point in the cost's place. A saved field on the page loads them again."""
+    from ui.components.activity import fmt_qty
+
+    def fact(label: str, value, key: bool = False) -> FT:
+        return Div(Div(label, cls="meta-label"), Div(not_set_mark() if value in (None, "") else value, cls="meta-value"),
+                   cls="doc-summary-fact" + (" doc-summary-fact--key" if key else ""))
+
+    def unit_price(name: str):
+        price = stored_price(item, name)
+        return None if price is None else fmt_rate(price, currency)
+
+    def measure(value):
+        return None if value in (None, "") else f"{fmt_qty(value)} {display_unit(item.get('sell_by') or '')}".strip()
+
+    names = [pl.get("name", "") for pl in price_lists or []]
+    cost = next((n for n in names if is_cost_list_name(n)), None)
+    sell = next((n for n in names if not is_cost_list_name(n)), None)
+    category = item.get("category") or ""
+    facts = [
+        fact(t("field.label.quantity"), measure(item.get("quantity"))),
+        fact(t("label.location"), item.get("location_name")),
+        fact(t("field.label.category"), category_labels(category_names).get(category, category)),
+        fact(t("th.type"), display_enum(item.get("inventory_type") or "stocked", "inventory_type")),
+        fact(price_list_label(cost), unit_price(cost)) if cost else fact(t("field.label.reorder_point"), measure(item.get("reorder_point"))),
+        *([fact(price_list_label(sell), unit_price(sell), key=True)] if sell else []),
+    ]
+    return Div(
+        *facts,
+        id="item-summary", cls="doc-summary-strip", **even_rows(len(facts)),
+        hx_get=f"/api/items/{quote(entity_id, safe='')}/summary-strip", hx_swap="outerHTML",
+        hx_trigger="htmx:afterRequest[detail.successful&&detail.requestConfig.verb!='get'] from:body delay:150ms",
     )
 
 
@@ -8105,8 +8259,37 @@ async def _item_import_review(token: str, csv_ref: str, *, notice: str = ""):
         cancel_action="/inventory/import/cancel",
         upload_href="/inventory/import",
         notice=notice,
-        extra=_import_cost_changes(plan.get("cost_changes") or []),
+        extra=Div(_import_category_warnings(plan.get("category_warnings") or [], csv_ref, revision),
+                  _import_cost_changes(plan.get("cost_changes") or [])),
     )
+
+
+def _import_category_warnings(warnings: list[dict], csv_ref: str, revision: int) -> FT | str:
+    """The plan's category warnings (INV-014), above the rows. They never block the import; a
+    category that differs only by case from another offers one click to use the one to keep."""
+    if not warnings:
+        return ""
+
+    def rows(w: dict) -> str:
+        return ", ".join(str(n) for n in w.get("rows") or [])
+
+    items = []
+    for w in warnings:
+        if w.get("code") == "category_case":
+            items.append(Li(
+                t("inventory.import_category_case", category=w["category"], use=w["use"], rows=rows(w)), " ",
+                Form(Input(type="hidden", name="csv_ref", value=csv_ref),
+                     Input(type="hidden", name="revision", value=str(revision)),
+                     Input(type="hidden", name="category", value=w["category"]),
+                     Input(type="hidden", name="use", value=w["use"]),
+                     Button(t("inventory.import_use_category", category=w["use"]), type="submit",
+                            cls="btn btn--secondary btn--sm", hx_disabled_elt="this"),
+                     hx_post="/inventory/import/use-category", hx_target="#import-preview", hx_swap="outerHTML",
+                     cls="d-inline")))
+        elif w.get("code") == "category_no_schema":
+            items.append(Li(t("inventory.import_category_no_schema", category=w["category"], rows=rows(w))))
+    return Div(P(t("inventory.import_category_warnings"), cls="hint"), Ul(*items),
+               cls="import-category-warnings flash flash--warning", role="status")
 
 
 def _import_cost_changes(changes: list[dict]) -> FT | str:
@@ -8307,7 +8490,8 @@ function batchSplitSubmit(form) {
 
 def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = None, role: str = "owner", settings: dict | None = None,
                     connected_connectors: set[str] | None = None) -> FT:
-    """Compact item operations grid: Split, Duplicate, Expire, Dispose."""
+    """The item header's actions: Split and Duplicate, then every other one under More. Each
+    opens its own small form; one is open at a time (celerp-page.js, .doc-more)."""
     current_qty = float(item.get("quantity", 0) or 0)
 
     module_item_actions = [
@@ -8322,10 +8506,6 @@ def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = Non
     sell_by = item.get("sell_by") or "piece"
     # Splittable only when the server preview resolved and the parcel can be carved.
     can_split = bool(allow_splitting and split_preview and not split_preview.get("cannot_split"))
-    if not allow_splitting:
-        split_refusal = t("inv.splitting_disabled_hint")
-    else:
-        split_refusal = (split_preview or {}).get("reason") or t("inventory.cannot_split_one_piece")
     if can_split:
         sell_by_label = sell_by.capitalize()
         # Batch Split reuses the unit classification for its optional complement field.
@@ -8377,12 +8557,12 @@ def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = Non
                 Div(
                     Input(type="number", name="batch_qty",
                           placeholder=t("inventory.ph_per_child", unit=sell_by_label),
-                          title=_batch_qty_title,
+                          data_tip=_batch_qty_title,
                           step="any", min="0.001",
                           cls="form-input form-input--sm split-qty-main",
                           oninput="batchSplitPreview(this.form)"),
                     *([Input(type="number", name="batch_complement",
-                             placeholder=_comp_ph, title=_comp_title,
+                             placeholder=_comp_ph, data_tip=_comp_title,
                              step=_comp_step, min="0",
                              cls="form-input form-input--sm split-complement",
                              oninput="batchSplitPreview(this.form)")]
@@ -8390,12 +8570,12 @@ def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = Non
                     Span("×", cls="batch-split-sep"),
                     Input(type="number", name="batch_count",
                           placeholder=t("inventory.ph_count"),
-                          title=_batch_count_title,
+                          data_tip=_batch_count_title,
                           step="1", min="2",
                           cls="form-input form-input--sm batch-split-count",
                           oninput="batchSplitPreview(this.form)"),
                     Button(t("btn.confirm"), type="button",
-                           title=t("inv.tooltip.batch_submit"),
+                           data_tip=t("inv.tooltip.batch_submit"),
                            cls="btn btn--primary btn--xs", data_batch_submit=True,
                            onclick="batchSplitSubmit(this.closest('form'))"),
                     cls="action-card-row",
@@ -8415,10 +8595,12 @@ def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = Non
             ), data_split_mode="batch", hidden=True),
             cls="action-card split-control",
         )
+    elif not allow_splitting:
+        split_card = None
     else:
         split_card = Div(
             Strong(icon("scissors"), " ", t("inv.u2702_split"), cls="action-card-title"),
-            P(split_refusal, cls="action-card-hint"),
+            P((split_preview or {}).get("reason") or t("inventory.cannot_split_one_piece"), cls="action-card-hint"),
             cls="action-card action-card--disabled",
         )
 
@@ -8442,7 +8624,7 @@ def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = Non
             Strong(icon("hourglass"), " ", t("inv.u23f3_expire"), cls="action-card-title"),
             Div(
                 Input(type="text", name="reason", placeholder=t("inventory.ph_reason"), cls="form-input form-input--sm"),
-                Button(t("btn.go"), type="submit", cls="btn btn--danger btn--xs"),
+                Button(t("btn.go"), type="submit", cls="btn btn--secondary btn--xs"),
                 cls="action-card-row",
             ),
             hx_post=f"/api/items/{entity_id}/expire",
@@ -8458,7 +8640,7 @@ def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = Non
             Strong(icon("archive"), " ", t("inv.u1f4e6_archive"), cls="action-card-title"),
             Div(
                 Input(type="text", name="reason", placeholder=t("inventory.ph_reason"), cls="form-input form-input--sm"),
-                Button(t("btn.go"), type="submit", cls="btn btn--danger btn--xs"),
+                Button(t("btn.go"), type="submit", cls="btn btn--secondary btn--xs"),
                 cls="action-card-row",
             ),
             hx_post=f"/api/items/{entity_id}/archive",
@@ -8533,7 +8715,7 @@ def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = Non
                 Div(
                     Input(type="number", name="quantity", value=str(current_qty),
                           step="any", min="0", max=str(current_qty), cls="form-input form-input--sm"),
-                    Button(t("btn.go"), type="submit", cls="btn btn--danger btn--xs"),
+                    Button(t("btn.go"), type="submit", cls="btn btn--secondary btn--xs"),
                     cls="action-card-row",
                 ),
                 hx_post=f"/api/items/{entity_id}/return-to-vendor",
@@ -8562,24 +8744,26 @@ def _advanced_panel(entity_id: str, item: dict, split_preview: dict | None = Non
             cls="action-card",
         )
 
-    return section_card(
-        t("th.actions"),
-        Span("", id="item-action-error"),
-        Div(
-            split_card,
-            duplicate_card,
-            Div(Strong(t("inventory.lifecycle_actions"), cls="action-card-title"),
-                *lifecycle_cards, cls="action-card") if lifecycle_cards else None,
-            rtv_card,
-            bbi_card,
-            cls="action-cards-grid",
-        ),
+    def menu(label: str, tip: str, *content, wide: bool = False) -> FT:
+        return Details(Summary(label, icon("chevron-down"), cls="btn btn--secondary", **tip_attrs(tip)),
+                       Div(*content, cls="doc-more-menu item-action-menu" + (" item-action-menu--wide" if wide else "")),
+                       cls="doc-more")
+
+    more = [
+        A(t("inventory.print_production_worksheet"), href=f"/inventory/{entity_id}/worksheet/print",
+          target="_blank", cls="btn btn--ghost"),
+        A(t("inventory.add_recipe"), href=f"/inventory/{entity_id}?tab=manufacturing&recipe=new", cls="btn btn--ghost")
+        if module_active(settings or {}, "celerp-manufacturing") and not _manufacturing_applies(item, True)
+        and (item.get("inventory_type") or "stocked") == "stocked"
+        and role_has_permission(settings or {}, role, "edit_inventory") else None,
+        *module_item_actions,
+        *lifecycle_cards, rtv_card, bbi_card,
         P(t("inv.to_merge_items_select_multiple_from_the_inventory"), cls="form-hint"),
-        *([Div(*module_item_actions, cls="actions-group", style="margin-top:0.5rem")] if module_item_actions else []),
-        id="item-advanced-panel",
-        collapsible=True,
-        open=True,
-        icon_name="scissors",
-        body_cls="recipe-block",
+    ]
+    return Div(
+        menu(t("inv.u2702_split"), t("inventory.tip_split"), split_card, wide=True) if split_card else "",
+        menu(t("inv.u0001f4cb_duplicate"), t("inventory.tip_duplicate"), duplicate_card),
+        menu(t("btn.more"), t("inventory.tip_more"), *[m for m in more if m]),
+        id="item-advanced-panel", cls="filter-group",
     )
 

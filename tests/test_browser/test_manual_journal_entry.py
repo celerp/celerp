@@ -14,6 +14,8 @@ Proves:
    the company currency is refused rather than plugged.
 8. The selection toolbar counts entries, not the postings under them.
 9. Voiding a selection asks first, then voids every entry in it at once.
+10. The entry just posted lands on screen and stays there through a real resize, whether its
+    table box or the page scrolls, until the reader scrolls themselves.
 """
 from __future__ import annotations
 
@@ -33,11 +35,13 @@ def seeded_chart(api):
     assert r.status_code in (200, 409), f"Chart seed failed: {r.text}"
 
 
-@pytest.fixture(scope="module")
-def party(api):
-    """A contact for a hand-posted line to be attributed to."""
-    r = api.post("/crm/contacts",
-                 json={"name": "Browser Party Co", "contact_type": "customer"})
+@pytest.fixture
+def own_books(fresh_company):
+    """A company of its own with a seeded chart and a contact: the journal opens on its newest
+    page, and on the shared company other tests' newer entries would push a journey's own away."""
+    r = fresh_company.post("/accounting/chart/seed")
+    assert r.status_code in (200, 409), f"Chart seed failed: {r.text}"
+    r = fresh_company.post("/crm/contacts", json={"name": "Browser Party Co", "contact_type": "customer"})
     assert r.status_code == 200, r.text
     return r.json()["id"]
 
@@ -113,7 +117,8 @@ def _clear_currency(page, idx: int) -> None:
     page.fill(f'#je-lines [name="rate_{idx}"]', "")
 
 
-def test_manual_je_post_and_void_journey(page, ui_server, seeded_chart, party):
+def test_manual_je_post_and_void_journey(page, ui_server, own_books):
+    party = own_books
     page.goto(f"{ui_server}/accounting/journal/new", wait_until="domcontentloaded")
     page.wait_for_selector("#je-lines", timeout=10000)
 
@@ -172,7 +177,7 @@ def test_manual_je_post_and_void_journey(page, ui_server, seeded_chart, party):
 
 
 def test_manual_je_fx_journey_converts_per_line_and_refuses_to_plug(
-    page, ui_server, seeded_chart
+    page, ui_server, own_books
 ):
     """The foreign-currency journey.
 
@@ -331,3 +336,198 @@ def test_journal_bulk_void_confirms_then_posts(page, ui_server, api, two_posted_
     for je_id in je_ids:
         assert voided[je_id]["status"] == "void", voided[je_id]
         assert voided[je_id].get("void_reason") == "Duplicate batch", voided[je_id]
+
+
+def _post_entries(company, ts: str, memo: str, n: int) -> None:
+    for i in range(n):
+        r = company.post("/accounting/journal-entries", json={
+            "ts": ts, "memo": f"{memo} {i}",
+            "entries": [{"account": "6200", "debit": 1.0, "credit": 0},
+                        {"account": "1111", "debit": 0, "credit": 1.0}],
+            "idempotency_token": uuid.uuid4().hex})
+        assert r.status_code == 200, r.text
+
+
+def _post_through_the_form(page, ui_server, ts: str, memo: str) -> None:
+    """Post a balanced entry through the form opened directly, and wait for the journal."""
+    page.goto(f"{ui_server}/accounting/journal/new", wait_until="domcontentloaded")
+    _fill_and_post(page, ts, memo)
+
+
+def _post_through_new_entry(page, ui_server, d_from: str, d_to: str, ts: str, memo: str) -> None:
+    """Post a balanced entry through the journal's New entry button, which carries the range the
+    journal shows, and wait for the journal."""
+    page.goto(f"{ui_server}/accounting?tab=journal&from={d_from}&to={d_to}", wait_until="domcontentloaded")
+    page.get_by_role("link", name="New entry", exact=True).click()
+    page.wait_for_url("**/accounting/journal/new?*", timeout=10000)
+    _fill_and_post(page, ts, memo)
+
+
+def _fill_and_post(page, ts: str, memo: str) -> None:
+    page.wait_for_selector("#je-lines", timeout=10000)
+    page.fill('input[name="ts"]', ts)
+    page.fill('input[name="memo"]', memo)
+    _pick_account(page, 0, "6200")
+    page.fill('#je-lines [name="debit_0"]', "7.00")
+    _pick_account(page, 1, "1111")
+    page.fill('#je-lines [name="credit_1"]', "7.00")
+    page.wait_for_function(
+        "document.getElementById('je-balance-chip').className === 'val-chip'", timeout=3000)
+    page.click('button[type="submit"]')
+    page.wait_for_url("**/accounting?*", timeout=10000)
+
+
+def test_a_back_dated_entry_is_on_screen_after_it_is_posted(page, ui_server, own_books, fresh_company):
+    """ACC-013: the journal opens on its newest page. With a full page of newer entries, an entry
+    posted with an earlier date belongs pages back; posting it lands on the page that holds it,
+    with its row marked as the one just posted."""
+    _post_entries(fresh_company, "2026-06-20", "Newer entry", 51)
+    _post_through_the_form(page, ui_server, "2026-01-05", "Back-dated adjustment")
+    row = page.locator("#journal-table tr", has_text="Back-dated adjustment")
+    expect(row).to_have_count(1)
+    expect(row).to_have_class(css_class("journal-row--posted"))
+    expect(row).to_be_in_viewport()
+    # It is the older page, not the newest one with the back-dated row added on top.
+    expect(page.locator("#journal-table tr", has_text="Newer entry 50")).to_have_count(0)
+
+
+_ROW_IN_VIEW = """() => {
+    const row = document.getElementById('journal-posted-entry');
+    const wrap = row && row.closest('.table-scroll-wrap');
+    if (!wrap) return false;
+    const r = row.getBoundingClientRect(), w = wrap.getBoundingClientRect();
+    return r.top >= 0 && r.bottom <= window.innerHeight && r.top >= w.top && r.bottom <= w.bottom;
+}"""
+
+
+@pytest.mark.parametrize("width,height", [(1440, 900), (390, 844)])
+def test_a_back_dated_entry_deep_in_its_page_is_scrolled_into_view(page, ui_server, own_books,
+                                                                   fresh_company, width, height):
+    """ACC-013: the entry just posted can sit deep in its page. On a roomy window only the rows
+    scroll, inside the table's own box, which the page's fragment does not scroll: the row is
+    brought into that box and the window alike. On a phone the page itself scrolls to it."""
+    page.set_viewport_size({"width": width, "height": height})
+    _post_entries(fresh_company, "2026-01-01", "Older entry", 25)
+    _post_entries(fresh_company, "2026-06-20", "Newer entry", 25)
+    _post_through_the_form(page, ui_server, "2026-03-15", "Mid-page adjustment")
+    row = page.locator("#journal-posted-entry")
+    expect(row).to_contain_text("Mid-page adjustment")
+    page.wait_for_function(_ROW_IN_VIEW, timeout=5000)
+
+
+def _row_in_view_after_settling(page) -> bool:
+    """Whether the posted row is inside the window and its scroll box once the page has re-fitted:
+    a refit runs on the next animation frame, so a check made at once could pass before it."""
+    page.wait_for_timeout(400)
+    return page.evaluate(_ROW_IN_VIEW)
+
+
+def _post_deep_entry(page, ui_server, fresh_company) -> None:
+    _post_entries(fresh_company, "2026-01-01", "Older entry", 25)
+    _post_entries(fresh_company, "2026-06-20", "Newer entry", 25)
+    _post_through_the_form(page, ui_server, "2026-03-15", "Mid-page adjustment")
+    page.wait_for_function(_ROW_IN_VIEW, timeout=5000)
+
+
+def test_the_posted_row_stays_in_view_when_the_window_is_resized(page, ui_server, own_books, fresh_company):
+    """ACC-013: a roomy window re-fits the table box on a resize. The box keeps where it was
+    scrolled to, so the entry just posted is still on screen."""
+    page.set_viewport_size({"width": 1440, "height": 900})
+    _post_deep_entry(page, ui_server, fresh_company)
+    page.set_viewport_size({"width": 1440, "height": 860})
+    assert _row_in_view_after_settling(page)
+
+
+def test_the_posted_row_stays_in_view_when_the_health_banner_shows(page, ui_server, own_books, fresh_company):
+    """ACC-013: the host-health banner opens above the page just after it loads and pushes the
+    table box down, and the box is re-fitted after it. The entry just posted stays on screen."""
+    page.route("**/health/system", lambda route: route.fulfill(json={
+        "overall": "warning", "ram": {"status": "warning", "message": "Low memory"}}))
+    page.set_viewport_size({"width": 1440, "height": 900})
+    _post_deep_entry(page, ui_server, fresh_company)
+    expect(page.locator("#sys-health-banner")).to_be_visible()
+    # A later swap or resize re-fits the box under the banner, as on a live page.
+    page.evaluate("document.dispatchEvent(new Event('htmx:afterSettle'))")
+    assert _row_in_view_after_settling(page)
+
+
+_ROW_FULLY_VISIBLE = """() => {
+    // The posted row's whole box is inside the window and, when only the rows scroll, inside its
+    // table box below the header that sticks to the top of it.
+    const row = document.getElementById('journal-posted-entry');
+    const wrap = row && row.closest('.table-scroll-wrap');
+    if (!wrap) return false;
+    const r = row.getBoundingClientRect();
+    let top = 0, bottom = window.innerHeight;
+    if (wrap.classList.contains('rows-scroll')) {
+        const w = wrap.getBoundingClientRect(), head = wrap.querySelector('thead');
+        top = Math.max(top, w.top + (head ? head.getBoundingClientRect().height : 0));
+        bottom = Math.min(bottom, w.bottom);
+    }
+    return r.top >= top - 0.5 && r.bottom <= bottom + 0.5;
+}"""
+
+
+def _settled_view(page) -> dict:
+    """Once the page has re-fitted after a resize (on the next animation frame): whether the
+    posted row is fully on screen, and whether only the rows scroll."""
+    page.wait_for_timeout(400)
+    return {"visible": page.evaluate(_ROW_FULLY_VISIBLE),
+            "rowsScroll": page.evaluate("document.querySelector('#journal-posted-entry')"
+                                        ".closest('.table-scroll-wrap').classList.contains('rows-scroll')")}
+
+
+@pytest.mark.parametrize("where", ["last", "mid"])
+@pytest.mark.parametrize("height,rows_scroll", [(920, True), (750, False)], ids=["shrink-40", "750"])
+def test_the_posted_row_stays_anchored_through_a_real_resize(page, ui_server, own_books, fresh_company,
+                                                             where, height, rows_scroll):
+    """ACC-013: an entry posted from New entry with a date before the journal's range widens the
+    range to start at it, so it is the oldest entry there: the last row of the page, at the very
+    bottom of the table box. The host-health banner opens above the page once it has loaded and
+    pushes the box down. A real resize re-fits the box; the posted row stays fully on screen until
+    the reader scrolls, whether the box shrinks (920) or the window gets too short for it and the
+    page scrolls instead (750), and back again."""
+    page.route("**/health/system", lambda route: route.fulfill(json={
+        "overall": "warning", "ram": {"status": "warning", "message": "Low memory"}}))
+    # 960 high: with the banner and the trail above the title (GEN-093) the rows keep their own
+    # box, and still do 40px shorter.
+    page.set_viewport_size({"width": 1440, "height": 960})
+    if where == "last":
+        _post_entries(fresh_company, "2026-05-15", "In-range entry", 40)
+        ts, memo = "2026-03-10", "Oldest adjustment"
+    else:
+        _post_entries(fresh_company, "2026-04-10", "Older entry", 20)
+        _post_entries(fresh_company, "2026-06-20", "Newer entry", 20)
+        ts, memo = "2026-05-15", "Mid-page adjustment"
+    _post_through_new_entry(page, ui_server, "2026-04-01", "2026-06-30", ts, memo)
+    expect(page.locator("#journal-posted-entry")).to_contain_text(memo)
+    if where == "last":
+        page.wait_for_url("**from=2026-03-10*", timeout=5000)
+        # The last entry on the page (its postings follow it, each a row of its own).
+        assert page.evaluate("[...document.querySelectorAll('#journal-table tr.data-row')].pop().id") \
+            == "journal-posted-entry"
+    expect(page.locator("#sys-health-banner")).to_be_visible()
+    page.wait_for_function(_ROW_FULLY_VISIBLE, timeout=5000)
+    assert _settled_view(page) == {"visible": True, "rowsScroll": True}
+
+    page.set_viewport_size({"width": 1440, "height": height})
+    assert _settled_view(page) == {"visible": True, "rowsScroll": rows_scroll}
+    # Back to the first size: from page scroll back to the rows' own box.
+    page.set_viewport_size({"width": 1440, "height": 960})
+    assert _settled_view(page) == {"visible": True, "rowsScroll": True}
+
+
+def test_the_posted_row_is_let_go_once_the_reader_scrolls(page, ui_server, own_books, fresh_company):
+    """ACC-013: the posted row is held on screen only until the reader scrolls. Scrolled away from
+    it, a resize keeps them where they went rather than pulling them back to it."""
+    page.set_viewport_size({"width": 1440, "height": 900})
+    _post_entries(fresh_company, "2026-05-15", "In-range entry", 40)
+    _post_through_new_entry(page, ui_server, "2026-04-01", "2026-06-30", "2026-03-10", "Oldest adjustment")
+    page.wait_for_function(_ROW_FULLY_VISIBLE, timeout=5000)
+    page.locator("#journal-table tbody tr").first.hover()
+    page.mouse.wheel(0, -5000)
+    page.wait_for_function("document.querySelector('#journal-posted-entry')"
+                           ".closest('.table-scroll-wrap').scrollTop === 0", timeout=5000)
+    page.set_viewport_size({"width": 1440, "height": 860})
+    page.wait_for_timeout(400)
+    assert not page.evaluate(_ROW_FULLY_VISIBLE)

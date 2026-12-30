@@ -40,9 +40,9 @@ def test_list_derived_weight_names_the_unit_in_german(german):
 
 
 def test_valuation_chips_name_the_unit_in_german(german):
-    from ui.routes.inventory import _valuation_bar
-    xml = to_xml(_valuation_bar({"item_count": 1, "quantity_by_unit": {"piece": 3},
-                                 "weight_by_unit": {"gram": 100}}, "USD", "de"))
+    from ui.routes.inventory import _inventory_totals
+    xml = to_xml(_inventory_totals({"item_count": 1, "quantity_by_unit": {"piece": 3},
+                                    "weight_by_unit": {"gram": 100}}, "USD", "de"))
     assert "(Stück): 3" in xml and "(Gramm): 100" in xml, xml
 
 

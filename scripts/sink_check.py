@@ -51,7 +51,7 @@ THE INVARIANT: the raw primitives are named only in the encoder module.
                is not a string constant, call(...) or as_js(...); call(...) whose name
                is not a constant dotted identifier
   PY-CSSHOLE   a non-constant value in Style(...), ft("style") or a style attribute, other
-               than a numeric expression or css_color(...)
+               than a numeric expression, css_color(...) or css_string(...)
   PY-URLHOLE   a non-constant URL attribute value, before or after construction, that
                neither starts with a literal same-origin path ("/x", "?", "#") nor is
                safe_url(...); a meta refresh with a non-constant content; a safe_url(...)
@@ -134,7 +134,7 @@ RAW_FRAMEWORK_ONLY = {"raw"}  # an ordinary word: refused only when imported fro
 RAW_STRINGS = {"NotStr", "Safe", "Markup", "__html__"}
 ENCODERS_JS = {"call", "as_js"}  # what a script position takes besides a string constant
 ENCODERS_URL = {"safe_url"}
-ENCODERS_CSS = {"css_color"}
+ENCODERS_CSS = {"css_color", "css_string"}
 LOWER_BUILDERS = {"ft", "ft_hx", "ft_html", "ft_datastar"}
 RESPONSES = {"Response", "StreamingResponse", "FileResponse"}
 URL_ATTR_TAG = {"data": "object", "poster": "video"}  # these names are URLs only on one element

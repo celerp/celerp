@@ -18,3 +18,9 @@ def hx_vals(values: dict) -> str:
     the JSON object and injecting new keys.
     """
     return json.dumps(values, separators=(",", ":"))
+
+
+def tip_attrs(text: str, *, label: bool = False) -> dict:
+    """Attributes giving a control the shared tooltip (shell.py ``_INFO_TIP_JS``), for use in place of a
+    native title. ``label=True`` also names the control, for one that shows only an icon."""
+    return {"data-tip": text, **({"aria-label": text} if label else {})}

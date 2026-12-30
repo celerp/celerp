@@ -227,7 +227,7 @@ def bulk_toolbar(bank_id: str, currency: str, view: str, q: str, outcome: FT | N
                     hx_confirm=t("bank.undo_all_confirm", n=len(undo_ids)), cls="inline-form")
     attrs = {"data_testid": "outcome"} if outcome is not None else {}
     return Div(post, Span(outcome, cls="bulk-toolbar__outcome") if outcome is not None else None, undo,
-               cls="bulk-toolbar", data_bank=bank_id, **attrs)
+               cls="bulk-toolbar" + (" is-active" if outcome is not None else ""), data_bank=bank_id, **attrs)
 
 
 # ── Groups and lines ────────────────────────────────────────────────────────
