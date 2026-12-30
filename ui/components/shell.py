@@ -177,7 +177,11 @@ document.addEventListener('htmx:beforeOnLoad', function(e) {
 });
 // Also sent when no answer came: the connection was lost, or the request was stopped.
 document.addEventListener('htmx:afterRequest', function(e) {
-  if (_isRecoveryRequest(e)) _recoveryAnswered(e);
+  if (!_isRecoveryRequest(e)) return;
+  _recoveryAnswered(e);
+  // The answer sits below the button that asked for it, so a short window would not show it.
+  var answer = document.getElementById('backup-flash');
+  if (answer && answer.textContent) answer.scrollIntoView({block: 'nearest'});
 });
 // Post one line action for the chosen rows (their .li-select checkboxes) as ONE request.
 // Each row is named by its line id. ``fields`` are extra [name, value] pairs. The request carries

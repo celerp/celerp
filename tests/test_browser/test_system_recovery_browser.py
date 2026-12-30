@@ -21,6 +21,7 @@ from urllib.parse import urlsplit
 import httpx
 import psycopg2
 import pytest
+from playwright.sync_api import expect
 
 from test_helpers import released_migration_history
 from ui.i18n import t
@@ -132,6 +133,19 @@ def test_system_recovery_safety_failure_confirm_browser(page, recovery, tmp_path
                            timeout=_WAIT_MS)
     assert _company_names(url) == names
     assert (tmp_path / "data" / "static" / "attachments" / "new.pdf").read_bytes() == b"NEW"
+
+
+def test_recovery_answer_is_scrolled_into_view_browser(page, recovery, tmp_path):
+    """The answer sits below the import button. In a short window it, and the button
+    that continues without a safety copy, would be out of sight."""
+    dump, _, _ = recovery
+    page.set_viewport_size({"width": 1280, "height": 420})
+    page.evaluate("window.scrollTo(0, 0)")
+    answer_confirms(page)
+    page.set_input_files("#backup-import-input", _archive(tmp_path / "whole.celerp-backup", dump))
+    button = page.locator('button:has-text("Restore without safety copy")')
+    button.wait_for(timeout=_WAIT_MS)
+    expect(button).to_be_in_viewport()
 
 
 def test_system_recovery_refuses_a_cut_short_dump_browser(page, recovery, tmp_path):
