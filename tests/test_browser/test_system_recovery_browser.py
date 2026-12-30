@@ -321,7 +321,7 @@ def _pending_upload(page, open_watched_page, live_dump, tmp_path):
     refusal will be the answer, so no database replacement can cause a redirect."""
     held, navigations = [], []
     glob = "**/backup/import"
-    page.route(glob, held.append)
+    page.route(glob, lambda route: held.append(route))
     try:
         open_watched_page(page)
         page.on("request", lambda r: navigations.append(r.url) if r.is_navigation_request() else None)
@@ -356,7 +356,7 @@ def test_late_topbar_redirect_cannot_interrupt_an_upload_browser(page, open_watc
     """A load-triggered HTMX request can return an auth redirect independently of SSE."""
     held = []
     glob = "**/topbar-company-switcher"
-    page.route(glob, held.append)
+    page.route(glob, lambda route: held.append(route))
     try:
         with _pending_upload(page, open_watched_page, live_dump, tmp_path):
             assert _wait_until(page, lambda: bool(held), 5000)
