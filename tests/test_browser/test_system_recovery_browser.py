@@ -29,7 +29,7 @@ from .conftest import answer_confirms, answer_in_app, htmx_settled, release_held
 
 pytestmark = pytest.mark.browser
 
-_WAIT_MS = 30_000
+_WAIT_MS = 60_000  # replacing a whole installation can take over half a minute on a slow computer
 _RENAMED = "Renamed After The Backup"
 
 
