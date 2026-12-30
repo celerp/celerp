@@ -9297,10 +9297,11 @@ def _doc_detail(doc: dict, locations: list | None = None, ledger: list | None = 
         else:
             action_btns_print.append(A(raw_html(_ICON_PRINT), href=_print_href, target="_blank", cls="btn btn--ghost btn--icon", title=t("btn.print")))
         if not is_list and doc_type in EINVOICE_TYPE_CODES:
-            # A draft shows the button too; its download answers with the reason it is refused.
+            # The e-invoice downloads go with the page's other actions, into More. A draft shows
+            # them too; its download answers with the reason it is refused.
             for _fmt in _EINVOICE_SYNTAXES:
-                action_btns_print.append(A(t(f"doc.download_{_fmt}"), href=f"/docs/{entity_id}/{_fmt}.xml",
-                                           cls="btn btn--ghost btn--sm", title=t(f"doc.download_{_fmt}_tip")))
+                action_btns_left.append(A(t(f"doc.download_{_fmt}"), href=f"/docs/{entity_id}/{_fmt}.xml",
+                                          cls="btn btn--secondary", title=t(f"doc.download_{_fmt}_tip")))
         action_btns_print.append(detail_view_toggle())
         # CSV line items export/import icons
         action_btns_print.append(

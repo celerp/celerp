@@ -229,6 +229,7 @@ def test_l10n_b_journey(page, api_server, ui_server, zz_modules, data_dir, monke
     assert "article 84" in reverse_printed.lower() or "inversión del sujeto pasivo" in reverse_printed.lower()
     ctx, tab = _tab(page, ui_server, token, f"/docs/{d['irpf']['id']}")
     try:
+        tab.locator(".doc-actions-left .doc-more > summary").click()
         expect(tab.get_by_text(t("doc.download_ubl"), exact=True)).to_be_visible()
         expect(tab.get_by_text(t("doc.download_cii"), exact=True)).to_be_visible()
     finally:
@@ -317,6 +318,7 @@ def test_l10n_b_journey(page, api_server, ui_server, zz_modules, data_dir, monke
     assert reads == [200, 200, 200] and edits == [403] * len(edits), (reads, edits)
     ctx, tab = _tab(page, ui_server, vtoken, f"/docs/{d['irpf']['id']}")
     try:
+        tab.locator(".doc-actions-left .doc-more > summary").click()
         expect(tab.get_by_text(t("doc.download_ubl"), exact=True)).to_be_visible()
     finally:
         ctx.close()
