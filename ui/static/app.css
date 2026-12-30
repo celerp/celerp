@@ -658,7 +658,9 @@ input[type="number"] { text-align: right; }
    word in --not-set, so the mark itself stays "--" for the cell's editor and for copy; where no
    word is set it shows "--". A "does not apply" mark (plain .cell-empty) keeps its dashes. */
 .cell-unset { font-size: 0; }
-.cell-unset::after { content: var(--not-set, "--"); font-size: 13px; color: var(--c-text2); }
+/* line-height 1: in a table with smaller text the mark must not make its row taller than a row
+   with a value, or opening the cell's editor moves the rows below (GEN-045). */
+.cell-unset::after { content: var(--not-set, "--"); font-size: 13px; line-height: 1; color: var(--c-text2); }
 .cell-money { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .cell-weight { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 .cell-actions { display: flex; gap: 4px; align-items: center; }
