@@ -1674,6 +1674,7 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .list-filters .search-input { height: var(--control-h); }
 .list-filters .page-search-wrap { width: fit-content; max-width: 100%; }
 @media (max-width: 768px) {
+  .list-filters { padding-inline: var(--spacing-sm); }
   .list-filters .search-input,
   .list-filters .page-search-wrap { width: 100%; }
   .list-filters .filter-field--wide { flex-basis: 100%; }
