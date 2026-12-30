@@ -2680,6 +2680,7 @@
   "documents.refund_in_stripe": "Nhận qua Stripe: hoàn tiền hoặc đảo ngược trong Stripe.",
   "documents.stripe_released": "Không còn liên kết với Stripe: ghi nhận hoàn tiền hoặc hủy tại đây.",
   "documents.refunded_amount": "Đã hoàn {amount}",
+  "documents.payment_no_entry": "Khoản thanh toán này không có bút toán riêng, nên việc hoàn lại đã ghi nhận đúng số tiền của nó. Hãy kiểm tra tài khoản ngân hàng.",
   "documents.void_this_payment": "Hủy thanh toán này",
   "documents.word_list": "báo giá",
   "documents.your_company": "Công ty của bạn",

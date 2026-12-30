@@ -7031,7 +7031,8 @@ def _payment_section(doc: dict, bank_accounts: list[dict] | None = None, is_oper
             Td(format_value(p_date, "date")),
             Td(format_value(p_method, "badge")),
             link_col,
-            Td(p_ref or EMPTY, *dispute_notes(p.get("disputes"))),
+            Td(p_ref or EMPTY, *dispute_notes(p.get("disputes")),
+               Div(t("documents.payment_no_entry"), cls="text-muted small") if p.get("no_entry") else ""),
             Td(fmt_money(p_amount, currency),
                Div(t("documents.refunded_amount", amount=fmt_money(p["refunded"], currency)), cls="text-muted small")
                if p.get("refunded") else "", cls="cell--number"),

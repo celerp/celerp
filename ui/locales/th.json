@@ -2680,6 +2680,7 @@
   "documents.refund_in_stripe": "รับผ่าน Stripe: คืนเงินหรือยกเลิกได้ใน Stripe",
   "documents.stripe_released": "ไม่เชื่อมโยงกับ Stripe แล้ว: บันทึกการคืนเงินหรือการยกเลิกที่นี่",
   "documents.refunded_amount": "คืนเงินแล้ว {amount}",
+  "documents.payment_no_entry": "การชำระเงินนี้ไม่มีรายการบัญชีของตัวเอง การคืนเงินจึงบันทึกตามยอดของการชำระเงินนี้ โปรดตรวจสอบบัญชีธนาคาร",
   "documents.void_this_payment": "ยกเลิกการชำระเงินนี้",
   "documents.word_list": "ใบเสนอราคา",
   "documents.your_company": "บริษัทของคุณ",

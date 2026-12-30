@@ -2915,6 +2915,7 @@
   "documents.refund_in_stripe": "በStripe በኩል የተቀበለ፡ ገንዘቡን በStripe ውስጥ ይመልሱ ወይም ይሰርዙ።",
   "documents.stripe_released": "ከStripe ጋር አይያያዝም፤ ተመላሹን ወይም ስረዛውን እዚህ ይመዝግቡ።",
   "documents.refunded_amount": "ተመላሽ የተደረገ {amount}",
+  "documents.payment_no_entry": "ይህ ክፍያ የራሱ የሂሳብ መዝገብ አልነበረውም፣ ስለዚህ መመለሱ የራሱን መጠን አንቀሳቅሷል። የባንክ ሂሳቡን ያረጋግጡ።",
   "documents.void_this_payment": "ይህን ክፍያ ውድቅ አድርግ",
   "documents.word_list": "የዋጋ ጥቅስ",
   "documents.your_company": "የእርስዎ ኩባንያ",

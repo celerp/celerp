@@ -2680,6 +2680,7 @@
   "documents.refund_in_stripe": "Diterima melalui Stripe: kembalikan atau batalkan di Stripe.",
   "documents.stripe_released": "Tidak lagi terhubung ke Stripe: catat pengembalian dana atau pembatalan di sini.",
   "documents.refunded_amount": "Dikembalikan {amount}",
+  "documents.payment_no_entry": "Pembayaran ini tidak memiliki entri jurnal sendiri, sehingga pengembaliannya memindahkan jumlahnya sendiri. Periksa rekening bank.",
   "documents.void_this_payment": "Batalkan pembayaran ini",
   "documents.word_list": "penawaran",
   "documents.your_company": "Perusahaan Anda",

@@ -2681,6 +2681,7 @@
   "documents.refund_in_stripe": "Reçu via Stripe : remboursez-le ou annulez-le dans Stripe.",
   "documents.stripe_released": "N'est plus lié à Stripe : enregistrez ici le remboursement ou l'annulation.",
   "documents.refunded_amount": "Remboursé {amount}",
+  "documents.payment_no_entry": "Ce paiement n'avait pas d'écriture propre, donc son remboursement a déplacé son propre montant. Vérifiez le compte bancaire.",
   "documents.void_this_payment": "Annuler ce paiement",
   "documents.word_list": "devis",
   "documents.your_company": "Votre entreprise",

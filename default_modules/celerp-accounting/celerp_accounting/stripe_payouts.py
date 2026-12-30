@@ -162,8 +162,8 @@ async def _source_entries(session, cid: uuid.UUID, move: dict) -> list[str] | No
                 LedgerEntry.company_id == cid, LedgerEntry.event_type == "doc.payment.received",
                 ledger_field(PAYMENT_REFERENCE) == reference).order_by(LedgerEntry.entity_id))).scalars():
             row = await session.get(Projection, {"company_id": cid, "entity_id": doc_id})
-            ids = await payment_entry_ids(session, cid, row) if row else {}
-            entries += [ids[p["index"]]
+            ids = (await payment_entry_ids(session, cid, row) if row else None) or {}
+            entries += [ids.get(p["index"])
                         for p in ((row.state or {}) if row else {}).get("payments", [])
                         if records_receipt(p, reference) and p.get("status") == "active"]
         return None if None in entries else entries or None

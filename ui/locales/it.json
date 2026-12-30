@@ -2681,6 +2681,7 @@
   "documents.refund_in_stripe": "Ricevuto tramite Stripe: rimborsalo o stornalo in Stripe.",
   "documents.stripe_released": "Non più collegato a Stripe: registra qui il rimborso o lo storno.",
   "documents.refunded_amount": "Rimborsato {amount}",
+  "documents.payment_no_entry": "Questo pagamento non aveva una registrazione propria, quindi la restituzione ha movimentato il suo importo. Controlla il conto bancario.",
   "documents.void_this_payment": "Annulla questo pagamento",
   "documents.word_list": "preventivo",
   "documents.your_company": "La tua azienda",

@@ -2681,6 +2681,7 @@
   "documents.refund_in_stripe": "Über Stripe eingegangen: Erstattung oder Storno in Stripe.",
   "documents.stripe_released": "Nicht mehr mit Stripe verknüpft: Erstattung oder Storno hier erfassen.",
   "documents.refunded_amount": "Erstattet {amount}",
+  "documents.payment_no_entry": "Diese Zahlung hatte keine eigene Buchung, daher wurde bei der Rückgabe ihr eigener Betrag bewegt. Bitte das Bankkonto prüfen.",
   "documents.void_this_payment": "Diese Zahlung stornieren",
   "documents.word_list": "Angebot",
   "documents.your_company": "Ihr Unternehmen",

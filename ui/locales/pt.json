@@ -2680,6 +2680,7 @@
   "documents.refund_in_stripe": "Recebido pelo Stripe: reembolse ou estorne no Stripe.",
   "documents.stripe_released": "Não está mais vinculado ao Stripe: registre aqui o reembolso ou o estorno.",
   "documents.refunded_amount": "Reembolsado {amount}",
+  "documents.payment_no_entry": "Este pagamento não tinha um lançamento próprio, por isso a devolução movimentou o seu próprio valor. Verifique a conta bancária.",
   "documents.void_this_payment": "Anular este pagamento",
   "documents.word_list": "cotação",
   "documents.your_company": "Sua empresa",

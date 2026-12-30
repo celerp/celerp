@@ -2680,6 +2680,7 @@
   "documents.refund_in_stripe": "Stripe経由で受領: 返金や取消はStripeで行ってください。",
   "documents.stripe_released": "Stripeとの連携は終了しました: 返金や取消はここで記録してください。",
   "documents.refunded_amount": "返金済み {amount}",
+  "documents.payment_no_entry": "この支払いには独自の仕訳がなかったため、返金ではこの支払いの金額が計上されました。銀行口座を確認してください。",
   "documents.void_this_payment": "この支払いを取り消す",
   "documents.word_list": "見積書",
   "documents.your_company": "貴社",

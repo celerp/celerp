@@ -2680,6 +2680,7 @@
   "documents.refund_in_stripe": "Recibido a través de Stripe: reembólselo o reviértalo en Stripe.",
   "documents.stripe_released": "Ya no está vinculado a Stripe: registre aquí el reembolso o la anulación.",
   "documents.refunded_amount": "Reembolsado {amount}",
+  "documents.payment_no_entry": "Este pago no tenía un asiento propio, así que al devolverlo se movió su propio importe. Revise la cuenta bancaria.",
   "documents.void_this_payment": "Anular este pago",
   "documents.word_list": "presupuesto",
   "documents.your_company": "Su empresa",

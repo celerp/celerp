@@ -2680,6 +2680,7 @@
   "documents.refund_in_stripe": "تم استلامها عبر Stripe: يتم ردها أو عكسها في Stripe.",
   "documents.stripe_released": "لم تعد مرتبطة بـ Stripe: سجّل الاسترداد أو الإلغاء هنا.",
   "documents.refunded_amount": "تم استرداد {amount}",
+  "documents.payment_no_entry": "لم يكن لهذه الدفعة قيد خاص بها، لذا حرّك ردّها مبلغها نفسه. تحقق من الحساب البنكي.",
   "documents.void_this_payment": "إلغاء هذا الدفع",
   "documents.word_list": "عرض سعر",
   "documents.your_company": "شركتك",

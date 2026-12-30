@@ -2064,6 +2064,13 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
     if returnable := await returnable_payments(session, company_id, entity_id, doc.get("payments") or []):
         doc["payments"] = [p | {"unmatched": True} if p.get("index") in returnable and p.get("status") == "active"
                            else p for p in doc.get("payments") or []]
+    # Given back with no entry of its own: the page says so beside the payment.
+    from celerp.services import auto_je
+    given_back = {p.get("index") for p in doc.get("payments") or []
+                  if (p.get("status") == "voided" or p.get("refunded"))
+                  and p.get("method") not in CREDIT_APPLICATION_METHODS}
+    if bare := await auto_je.payments_given_back_without_entry(session, company_id, row, given_back):
+        doc["payments"] = [p | {"no_entry": True} if p.get("index") in bare else p for p in doc["payments"]]
     if doc.get("doc_type") == "memo":
         try:
             labels = await _derive_shipped_labels(session, company_id, entity_id, doc.get("line_items") or [])
@@ -5267,7 +5274,7 @@ async def _books_from_entry(session, company_id, entity_id: str, row: Projection
 
     company = await session.get(Company, company_id)
     base = books_currency((company.settings or {}) if company else {})
-    entry_id = (await auto_je.payment_entry_ids(session, company_id, row)).get(payment.get("index"))
+    entry_id = (await auto_je.payment_entry_ids(session, company_id, row) or {}).get(payment.get("index"))
     entry = await session.get(Projection, (company_id, entry_id)) if entry_id else None
 
     def lines(entries) -> list[tuple]:
@@ -5705,7 +5712,8 @@ async def _payment_entry(session: AsyncSession, company_id, row: Projection, pay
     """The posted entry of the active *payment* on the document *row*, or None when it has
     none. The index a payment was recorded under names its entry, whatever amount that entry
     posted (the last instalment of a foreign document takes the rounding left, withheld tax
-    and a rate of its own split it). Entries of the oldest payments carry another number: one
+    and a rate of its own split it); a payment recorded under a number used before has none
+    (auto_je.payment_entry_ids). Entries of the oldest payments carry another number: one
     of those is looked for among the entries no payment names, by its day and amount; 409
     (``documents.err_payment_entry_unknown``), with nothing changed, when they do not single
     one out, since removing the payment would leave its entry on the books or take another
@@ -5715,8 +5723,10 @@ async def _payment_entry(session: AsyncSession, company_id, row: Projection, pay
     entries = {e.entity_id: e for e in (await session.execute(_sa.select(Projection).where(
         Projection.company_id == company_id,
         Projection.entity_id.startswith(f"{PREFIX}{row.entity_id}:pay:", autoescape=True)))).scalars()}
-    named = {index: entries.pop(entry_id, None) for index, entry_id in
-             (await auto_je.payment_entry_ids(session, company_id, row)).items()}
+    ids = await auto_je.payment_entry_ids(session, company_id, row)
+    if ids is not None and ids.get(payment.get("index"), "") is None:
+        return None
+    named = {index: entries.pop(entry_id, None) for index, entry_id in (ids or {}).items()}
     own = named.get(payment.get("index"))
     if own is not None:
         return own if own.state.get("status") == "posted" else None

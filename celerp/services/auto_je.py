@@ -2661,43 +2661,72 @@ def _reversal_template(entry: dict) -> dict:
     return out
 
 
-async def payment_entry_ids(session, company_id, doc: Projection) -> dict[int, str | None]:
-    """By the index of each payment of the document row ``doc``, the id of the entry it posted:
-    entries keep the number their payment was recorded under. That is the payment's index,
+async def payment_entry_ids(session, company_id, doc: Projection) -> dict[int, str | None] | None:
+    """By the index of each payment of the document row ``doc``, the id of the entry that
+    payment posted, or None for a payment with no entry of its own.
+
+    An entry keeps the number its payment was recorded under. That is the payment's index,
     except on a document whose payments an older deletion renumbered (one without the tombstone
-    flag): there it is read back from the payment events. None for a payment recorded under a
-    number an earlier one holds, whose entry that is, and for every payment when the events do
-    not add up to the list."""
+    flag). There the whole history is replayed: a number names the entry of the first payment
+    recorded under it, for good. A later payment recorded under a number used before, whether
+    its first holder is still on the list or was deleted since, posted nothing, and neither
+    did a payment the created document carried.
+
+    None for the whole document when its events do not add up to its list, so no payment's
+    entry can be told."""
     from celerp.models.ledger import LedgerEntry
 
     indexes = [p.get("index") for p in (doc.state or {}).get("payments") or []]
+    prefix = _doc_je_prefix(doc.entity_id)
     events = (await session.execute(
         _select(LedgerEntry.event_type, LedgerEntry.data).where(
             LedgerEntry.company_id == company_id, LedgerEntry.entity_id == doc.entity_id,
-            LedgerEntry.event_type.in_(("doc.payment.received", "doc.payment.deleted")),
+            LedgerEntry.event_type.in_(("doc.created", "doc.payment.received", "doc.payment.deleted")),
         ).order_by(LedgerEntry.id))).all()
-    recorded: list[int | None] = []
+    own: list[int | None] = []  # per payment in list order, the number of the entry it posted
+    used: set[int] = set()
     renumbered = False
     for event_type, data in events:
-        if event_type == "doc.payment.received":
-            recorded.append(data.get("index", len(recorded)))
+        if event_type == "doc.created":
+            own = [None] * len((data or {}).get("payments") or [])
+        elif event_type == "doc.payment.received":
+            number = data.get("index", len(own))
+            own.append(None if number in used else number)
+            used.add(number)
         elif not data.get("tombstone"):
             renumbered = True
-            del recorded[data["payment_index"]:data["payment_index"] + 1]
+            del own[data["payment_index"]:data["payment_index"] + 1]
     if not renumbered:
-        recorded = indexes
-    elif len(recorded) != len(indexes):
-        recorded = [None] * len(indexes)
-    return {index: None if number is None or number in recorded[:place]
-            else f"{_doc_je_prefix(doc.entity_id)}pay:{number}"
-            for place, (index, number) in enumerate(zip(indexes, recorded))}
+        return {index: f"{prefix}pay:{index}" for index in indexes}
+    if len(own) != len(indexes):
+        return None
+    return {index: None if number is None else f"{prefix}pay:{number}" for index, number in zip(indexes, own)}
 
 
 async def posted_payment_entry_id(session, company_id, doc_id: str, payment_index: int) -> str | None:
     """The id of the entry the document's payment ``payment_index`` posted (payment_entry_ids)."""
     doc = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
     ids = await payment_entry_ids(session, company_id, doc) if doc is not None else {}
-    return ids.get(payment_index, f"{_doc_je_prefix(doc_id)}pay:{payment_index}")
+    return None if ids is None else ids.get(payment_index, f"{_doc_je_prefix(doc_id)}pay:{payment_index}")
+
+
+async def payments_given_back_without_entry(session, company_id, doc: Projection, indexes: set[int]) -> set[int]:
+    """Of the payments ``indexes`` of the document row ``doc``, those with no posted entry of
+    their own (payment_entry_ids): giving one back moved its own amount, which nothing had
+    put on the books. A payment an imported snapshot carried is not one of them: what it
+    settled has an entry of its own kind (imported_payment_indexes)."""
+    if not indexes:
+        return set()
+    ids = await payment_entry_ids(session, company_id, doc) or {}
+    wanted = {index: ids.get(index) for index in indexes}
+    posted = {row.entity_id for row in (await session.execute(_select(Projection).where(
+        Projection.company_id == company_id,
+        Projection.entity_id.in_([i for i in wanted.values() if i])))).scalars()
+        if (row.state or {}).get("status") == "posted"} if any(wanted.values()) else set()
+    without = {index for index, entry_id in wanted.items() if entry_id not in posted}
+    if not without:
+        return without
+    return without - (await imported_payment_indexes(session, company_id, doc.entity_id)).get(doc.entity_id, set())
 
 
 async def payment_return_entries(session, company_id, *, doc_id: str, payment_index: int, doc_type: str,
@@ -2707,9 +2736,11 @@ async def payment_return_entries(session, company_id, *, doc_id: str, payment_in
     """The balanced lines that give back *amount* of a payment's cash after
     *already_given_back* of it was given back, on the accounts the
     payment's own entry posted to - its bank, its receivable or payable, and its exchange
-    difference - never on what the company's roles point at today. A payment with no entry
-    of its own (recorded before automatic entries existed) gives back on its document's
-    origin account and *bank_account_code*. A restored piece posts these lines swapped.
+    difference - never on what the company's roles point at today, and never on the entry of
+    another payment. A payment with no entry of its own (recorded before automatic entries
+    existed, or under a number an older release had used before) gives back its own amount on
+    its document's origin account and *bank_account_code*. A restored piece posts these
+    lines swapped.
 
     Each side is what the running total given back comes to, less what *already_given_back*
     came to: its conversion (``payment_amounts``), or with *final* (nothing of the payment is

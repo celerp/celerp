@@ -3000,6 +3000,7 @@
   "documents.refund_in_stripe": "Received through Stripe: refund or reverse it in Stripe.",
   "documents.stripe_released": "No longer linked to Stripe: record any refund or void here.",
   "documents.refunded_amount": "Refunded {amount}",
+  "documents.payment_no_entry": "This payment had no journal entry of its own, so giving it back moved its own amount. Check the bank account.",
   "documents.void_this_payment": "Void this payment",
   "documents.word_list": "quotation",
   "documents.your_company": "Your Company",
