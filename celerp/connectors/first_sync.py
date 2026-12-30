@@ -285,16 +285,19 @@ async def _preview_products(
         for remote in remote_products:
             row = {"key": remote.key, "sku": remote.sku or None, "name": remote.name or None,
                    "modified": remote.modified, "price": remote.price, "stock": remote.stock}
-            if not remote.sku:
-                preview.no_sku.append(row)
-                continue
-            store_skus.add(normalize_sku(remote.sku))
+            if remote.sku:
+                store_skus.add(normalize_sku(remote.sku))
+            # The link comes before the SKU: an item linked to a store product that has no SKU
+            # is sent to it as any linked item is, so it is shown with the matches.
             try:
                 found = await resolve_external_product(
                     session, cid, connector.name, remote.product_id, remote.variation_id, sku=remote.sku,
                     items=items)
             except ValueError as exc:
                 preview.problems.append({**row, "reason": stored_refusal(exc, connector.name)})
+                continue
+            if found is None and not remote.sku:
+                preview.no_sku.append(row)
                 continue
             if found is None:
                 preview.new.append({**row, "sends_stock": stock_goes_out and preview.new_created})

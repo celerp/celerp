@@ -600,10 +600,32 @@ async def upsert_contact_from_xero(company_id: str, contact: dict) -> str:
 
 # -- Outbound: read the Celerp-side list of records to push ---------------------
 
+async def _shown_to_first_sync(company_id: str, platform: str, items: list) -> list:
+    """Of ``items`` the ones a running first sync may send to their store product: those its
+    preview showed (ConnectorFirstSync.reviewed), as its import acts on those only. An item
+    linked to a store product the preview could not show goes with the next sync. Outside a
+    running first sync, all of them."""
+    from celerp.db import SessionLocal as AsyncSessionLocal
+    from celerp.models.connector_first_sync import ConnectorFirstSync
+    from celerp_inventory.services import external_identity_key
+
+    async with AsyncSessionLocal() as session:
+        row = await session.get(ConnectorFirstSync, (str(company_id), platform))
+        if row is None or row.state != "running":
+            return items
+        reviewed = set(row.reviewed or {})
+
+    def key(item: dict) -> str:
+        product_id, variant = external_identity_key(platform, item.get("external_link") or {})
+        return f"{product_id}:{variant}" if variant else product_id
+
+    return [item for item in items if key(item) in reviewed]
+
+
 async def list_items_with_external_id(company_id: str, platform: str) -> list:
     from celerp_inventory import services as items_svc
-    return await _without_held_stock(
-        company_id, platform, await items_svc.list_items_with_external_id(company_id, platform=platform))
+    return await _shown_to_first_sync(company_id, platform, await _without_held_stock(
+        company_id, platform, await items_svc.list_items_with_external_id(company_id, platform=platform)))
 
 
 async def items_awaiting_shop_sync(company_id: str) -> list:
@@ -640,7 +662,8 @@ async def list_item_for_external_identity(
 
 async def list_items_modified_since_last_sync(company_id: str, platform: str) -> list:
     from celerp_inventory import services as items_svc
-    return await items_svc.list_items_modified_since_last_sync(company_id, platform=platform)
+    return await _shown_to_first_sync(
+        company_id, platform, await items_svc.list_items_modified_since_last_sync(company_id, platform=platform))
 
 
 async def record_link_push(ctx, platform: str, item: dict, link: dict, updates: dict) -> None:
