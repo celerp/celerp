@@ -984,6 +984,7 @@
   "label.method": "ዘዴ",
   "label.monthly": "ወርሃዊ",
   "label.n_selected": "{n} ተመርጠዋል",
+  "label.n_selected_hidden": "{n} ተመርጠዋል ({hidden} በዚህ ገጽ ላይ የሉም)",
   "label.select_rows_first": "መጀመሪያ ቢያንስ አንድ ረድፍ ይምረጡ።",
   "label.name": "ስም",
   "label.name_required": "ስም *",

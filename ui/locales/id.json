@@ -919,6 +919,7 @@
   "label.method": "Metode",
   "label.monthly": "Bulanan",
   "label.n_selected": "{n} dipilih",
+  "label.n_selected_hidden": "{n} dipilih ({hidden} tidak di halaman ini)",
   "label.select_rows_first": "Pilih setidaknya satu baris terlebih dahulu.",
   "label.name": "Nama",
   "label.name_required": "Nama *",

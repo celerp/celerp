@@ -919,6 +919,7 @@
   "label.method": "Método",
   "label.monthly": "Mensal",
   "label.n_selected": "{n} selecionados",
+  "label.n_selected_hidden": "{n} selecionados ({hidden} fora desta página)",
   "label.select_rows_first": "Selecione pelo menos uma linha primeiro.",
   "label.name": "Nome",
   "label.name_required": "Nome *",

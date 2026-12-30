@@ -919,6 +919,7 @@
   "label.method": "方法",
   "label.monthly": "毎月",
   "label.n_selected": "{n} 件選択",
+  "label.n_selected_hidden": "{n} 件選択（{hidden} 件はこのページ外）",
   "label.select_rows_first": "先に少なくとも1行を選択してください。",
   "label.name": "名前",
   "label.name_required": "名前 *",

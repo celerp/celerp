@@ -919,6 +919,7 @@
   "label.method": "วิธี",
   "label.monthly": "รายเดือน",
   "label.n_selected": "เลือกแล้ว {n} รายการ",
+  "label.n_selected_hidden": "เลือกแล้ว {n} รายการ ({hidden} รายการไม่อยู่ในหน้านี้)",
   "label.select_rows_first": "โปรดเลือกอย่างน้อยหนึ่งรายการก่อน",
   "label.name": "ชื่อ",
   "label.name_required": "ชื่อ *",

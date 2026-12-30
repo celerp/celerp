@@ -919,6 +919,7 @@
   "label.method": "طريقة",
   "label.monthly": "شهريا",
   "label.n_selected": "تم تحديد {n}",
+  "label.n_selected_hidden": "تم تحديد {n} ({hidden} ليست في هذه الصفحة)",
   "label.select_rows_first": "حدد صفًا واحدًا على الأقل أولاً.",
   "label.name": "اسم",
   "label.name_required": "اسم *",

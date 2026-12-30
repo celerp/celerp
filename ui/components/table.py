@@ -2075,11 +2075,24 @@ var I18N_NEW_DOC_TYPE=_CELERP_BULK_CFG.newDocType;
 var I18N_N_SELECTED=_CELERP_BULK_CFG.nSelected;
 
 var CelerpSelection=(function(){
-  var KEY=_CELERP_BULK_CFG.selectionKey,_map={};
-  function _save(){try{sessionStorage.setItem(KEY,JSON.stringify(_map))}catch(e){}}
+  var KEY=_CELERP_BULK_CFG.selectionKey,VIEW_KEY=KEY+'_view',_map={};
+  // A selection belongs to one view of the list (INV-038): its address less the paging and the
+  // sort, which show the same rows. Another view, search or filter starts with nothing selected,
+  // so no bulk action takes a row the reader cannot see.
+  function _view(){
+    var q=new URLSearchParams(location.search);
+    ['page','per_page','sort','dir'].forEach(function(k){q.delete(k)});
+    q.sort();
+    return location.pathname.replace(/\/content$/,'')+'?'+q.toString();
+  }
+  function _save(){try{sessionStorage.setItem(KEY,JSON.stringify(_map));sessionStorage.setItem(VIEW_KEY,_view())}catch(e){}}
   function _load(){try{_map=JSON.parse(sessionStorage.getItem(KEY)||'{}')}catch(e){_map={}}}
   _load();
   return {
+    keepToView:function(){
+      var made=null;try{made=sessionStorage.getItem(VIEW_KEY)}catch(e){}
+      if(made!==_view()){_map={};_save()}
+    },
     add:function(id,meta){_map[id]=meta;_save()},
     remove:function(id){delete _map[id];_save()},
     has:function(id){return id in _map},
@@ -2414,11 +2427,16 @@ function sendToTypeChanged(docType, docLabel){
   function refuseOn(all,action){var ids=Object.keys(all);for(var i=0;i<ids.length;i++){
     var r=(all[ids[i]].refuse||{})[action];if(r)return r;}return '';}
   function updateBulkToolbar(){
-    var n=CelerpSelection.count();
+    var n=CelerpSelection.count(),shown={};
+    document.querySelectorAll('.row-select').forEach(function(cb){shown[cb.value]=true});
     var toolbar=document.getElementById('bulk-toolbar');
     var countEl=document.getElementById('bulk-count');
     var clearBtn=document.getElementById('bulk-clear-btn');
-    if(countEl) countEl.textContent=I18N_N_SELECTED.replace('{n}',n);
+    // Rows of the selection on other pages of this view are named, with Clear beside the count.
+    var away=CelerpSelection.ids().filter(function(id){return !shown[id]}).length;
+    if(countEl) countEl.textContent=away
+      ?_CELERP_BULK_CFG.nSelectedHidden.replace('{n}',n).replace('{hidden}',away)
+      :I18N_N_SELECTED.replace('{n}',n);
     if(toolbar){if(n>0){toolbar.classList.add('is-active')}else{toolbar.classList.remove('is-active')}}
     if(clearBtn){clearBtn.style.display=n>0?'':'none'}
     var all=CelerpSelection.all();
@@ -2477,12 +2495,20 @@ function sendToTypeChanged(docType, docLabel){
     updateBulkToolbar();
     _resetBulkActions();
   });
-  document.body.addEventListener('htmx:afterSwap',function(e){
+  // The selection as this page may show it: none from another view, and each selected row on
+  // the page with its current figures (a quantity changed since it was ticked).
+  function keepSelectionCurrent(){
+    CelerpSelection.keepToView();
+    document.querySelectorAll('.row-select').forEach(function(cb){
+      if(CelerpSelection.has(cb.value)) CelerpSelection.add(cb.value,_meta(cb));
+    });
+    CelerpSelection.syncCheckboxes();updateBulkToolbar();
+  }
+  // After the settle, when a search or filter has put its own address in place.
+  document.body.addEventListener('htmx:afterSettle',function(e){
     if(e.detail&&e.detail.target){
       var tid=e.detail.target.id;
-      if(tid==='inventory-content'||tid==='data-table'){
-        CelerpSelection.syncCheckboxes();updateBulkToolbar();
-      }
+      if(tid==='inventory-content'||tid==='data-table') keepSelectionCurrent();
     }
   });
   // Guard: register body-level htmx handlers only once per page load
@@ -2551,8 +2577,7 @@ function sendToTypeChanged(docType, docLabel){
     });
   });
   } // end if(!window.__celerpHtmxHandlers)
-  CelerpSelection.syncCheckboxes();
-  updateBulkToolbar();
+  keepSelectionCurrent();
 })();
 """
     # The top scrollbar mirrors .table-scroll-wrap. A 1px shim provides its scrollable width.
@@ -2598,6 +2623,7 @@ function sendToTypeChanged(docType, docLabel){
             "aNewSku": t("table.a_new_sku"),
             "newDocType": t("table.new_doc_type"),
             "nSelected": t("label.n_selected"),
+            "nSelectedHidden": t("label.n_selected_hidden"),
             "selectionKey": selection_key,
             "confirmArchive": t("table.confirm_archive_selected"),
             "confirmRestore": t("table.confirm_restore_selected"),
