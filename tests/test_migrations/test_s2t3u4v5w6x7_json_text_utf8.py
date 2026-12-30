@@ -261,7 +261,6 @@ _ASCII_DUMPS = {
     ("celerp/routers/events.py", "_stream"): _WIRE,
     ("celerp/services/backup_export.py", "_build_archive"): _FILE,
     ("celerp/services/backup_import.py", "_prepare_sync"): _FILE,
-    ("celerp/services/backup_import.py", "_write_restore_notice"): _FILE,
     ("celerp/services/backup_import.py", "run_recovery"): _FILE,
     ("celerp/services/backup_repo.py", "run_snapshot"): _FILE,
     ("celerp/services/backup_repo.py", "reassemble_snapshot"): _FILE,
