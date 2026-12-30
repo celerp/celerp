@@ -112,7 +112,7 @@
 
   Function celerpOpenLatestInstaller
     Pop $0
-    ${StdUtils.ExecShellAsUser} $0 "https://celerp.com/download" "open" ""
+    ExecShell "open" "https://celerp.com/download"
   FunctionEnd
 !macroend
 

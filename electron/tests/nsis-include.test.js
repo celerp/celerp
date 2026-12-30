@@ -910,7 +910,8 @@ test("the install mode page links to the latest installer, opened in the user's 
     const open = page.split("Function celerpOpenLatestInstaller")[1].split("FunctionEnd")[0];
     expect(open.trim().split(/\s*\n\s*/)).toEqual([
       "Pop $0",
-      '${StdUtils.ExecShellAsUser} $0 "https://celerp.com/download" "open" ""',
+      // StdUtils.ExecShellAsUser opens files only: it answers "not_found" for a web address
+      'ExecShell "open" "https://celerp.com/download"',
     ]);
     // no request and no version check of its own
     expect(nsh).not.toMatch(/inetc|NSISdl/i);

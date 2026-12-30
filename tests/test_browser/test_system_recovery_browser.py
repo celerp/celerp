@@ -287,6 +287,23 @@ def _only_first_point_sent(page, held):
     assert not held
 
 
+def test_a_lost_connection_does_not_scroll_to_the_answer_of_the_attempt_before_browser(
+        page, recovery_points, held_recoveries):
+    page.set_viewport_size({"width": 1280, "height": 420})
+    _answer(held_recoveries.pop(), ok=False)
+    earlier = page.locator("#backup-flash.flash--error")
+    expect(earlier).to_be_in_viewport()
+    recovery_points.click()
+    _confirm_recovery(page)
+    _waiting_for(page, held_recoveries, "/backup/restore/two")
+    page.evaluate("window.scrollTo(0, 0)")
+    expect(earlier).not_to_be_in_viewport()
+    held_recoveries.pop().abort()
+    page.wait_for_function("!celerpPageKept()", timeout=5000)
+    expect(earlier).to_be_attached()
+    expect(earlier).not_to_be_in_viewport()
+
+
 def test_waiting_restore_blocks_another_recovery_point_browser(page, recovery_points, held_recoveries):
     recovery_points.click()
     _confirm_recovery(page)

@@ -180,8 +180,9 @@ document.addEventListener('htmx:afterRequest', function(e) {
   if (!_isRecoveryRequest(e)) return;
   _recoveryAnswered(e);
   // The answer sits below the button that asked for it, so a short window would not show it.
+  // With no answer, what stands there belongs to the attempt before.
   var answer = document.getElementById('backup-flash');
-  if (answer && answer.textContent) answer.scrollIntoView({block: 'nearest'});
+  if (e.detail.xhr.status && answer && answer.textContent) answer.scrollIntoView({block: 'nearest'});
 });
 // Post one line action for the chosen rows (their .li-select checkboxes) as ONE request.
 // Each row is named by its line id. ``fields`` are extra [name, value] pairs. The request carries
