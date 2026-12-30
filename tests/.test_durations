@@ -45820,5 +45820,8 @@
     "tests/test_routers/test_payment_credit_note_numbers.py::test_voiding_the_cash_says_nothing_of_a_missing_entry[after]": 0.5884890248999,
     "tests/test_routers/test_payment_credit_note_numbers.py::test_voiding_the_cash_says_nothing_of_a_missing_entry[before]": 0.5539725290145725,
     "tests/test_routers/test_payment_oldest_entries.py::test_a_payment_recorded_without_an_entry_does_not_use_its_number_up": 0.4090569489635527,
-    "tests/test_routers/test_payment_oldest_entries.py::test_an_entry_numbered_by_its_amount_stays_with_its_payment": 0.3684992897324264
+    "tests/test_routers/test_payment_oldest_entries.py::test_an_entry_numbered_by_its_amount_stays_with_its_payment": 0.3684992897324264,
+    "tests/test_routers/test_ledger.py::test_a_rebuild_keeps_a_record_whose_entries_fall_in_several_batches": 0.7593502670060843,
+    "tests/test_services/test_outbound_queue.py::test_no_stock_is_queued_for_a_company_that_is_gone": 0.039984299102798104,
+    "tests/test_browser/test_help_capture.py::test_records_written_together_still_share_one_time_once_dated": 1.0466363360174
 }
