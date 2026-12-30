@@ -93,7 +93,7 @@ _FIELD_TYPE_MAP = {k: t for k, _label, t in _COMMON_FIELDS}
 from .service import _SIZES, BARCODE_HEIGHT_DEFAULT, FIELD_NUMBERS, LABEL_NUMBERS, LabelNumberError, label_number, label_size, printable_template
 from .service import display_label as _svc_display_label
 from ui.components.attrs import tip_attrs
-from ui.components.encode import html_response, js_value, safe_url
+from ui.components.encode import html_response, js_value, safe_url, static_url
 
 # The human-readable barcode number is a fallback for keying the code by hand, so it
 # defaults small and leaves the label's vertical space for actual content. A size set
@@ -1161,7 +1161,7 @@ def _print_page(back_url: str, *content, print_button: bool = False, status_code
         Head(
             Meta(charset="utf-8"),
             Title(t("labels.print_labels")),
-            Link(rel="stylesheet", href="/static/app.css"),
+            Link(rel="stylesheet", href=static_url("app.css")),
             Style(_PRINT_SHEET_CSS),
         ),
         Body(

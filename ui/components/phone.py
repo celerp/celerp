@@ -17,12 +17,12 @@ from __future__ import annotations
 from fasthtml.common import *
 
 from ui.components.cards import cell_edit_actions
-from ui.components.encode import js_value
+from ui.components.encode import js_value, static_url
 
 
 # Static asset paths (served by Starlette StaticFiles at /static/...)
-_CSS = "/static/vendor/intl-tel-input/intlTelInput.min.css"
-_JS  = "/static/vendor/intl-tel-input/intlTelInputWithUtils.min.js"
+_CSS = static_url("vendor/intl-tel-input/intlTelInput.min.css")
+_JS  = static_url("vendor/intl-tel-input/intlTelInputWithUtils.min.js")
 
 
 def phone_head_items() -> list:

@@ -28,7 +28,7 @@ from ui.routes.company_backup import SETTINGS as _RESTORE
 from ui.routes.migrations import COMPANY as _MIGRATE
 from ui.routes.setup import has_business_type
 from urllib.parse import urlencode as _urlencode
-from ui.components.encode import js_value, raw_html, safe_url
+from ui.components.encode import js_value, raw_html, safe_url, static_url
 from decimal import Decimal
 from celerp.services.money import to_decimal, to_float
 
@@ -1189,7 +1189,7 @@ def _secondary_kpi_grid(cfg: dict, values: dict, role: str = "owner", settings: 
 # Charts
 # ---------------------------------------------------------------------------
 
-_CHARTJS = "/static/vendor/chartjs/chart.umd.min.js"
+_CHARTJS = static_url("vendor/chartjs/chart.umd.min.js")
 
 
 _MONTH_ABBR = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]

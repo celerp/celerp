@@ -35,7 +35,7 @@ from ui.config import COOKIE_NAME
 from ui.i18n import t, get_lang
 from celerp.services.vertical_presets import list_presets, load_preset
 from celerp.tax_regimes import country_name, country_refusal, tax_countries, tax_country
-from ui.components.encode import js_value, safe_url
+from ui.components.encode import js_value, safe_url, static_url
 
 logger = logging.getLogger(__name__)
 
@@ -186,7 +186,7 @@ def company_choice_script() -> FT:
     JavaScript the server default timezone applies, the currency is simply required
     and the country stays Other country."""
     return (
-        Script(src="/static/currency-guess.js"),
+        Script(src=static_url("currency-guess.js")),
         Script("""
 (function () {
   var tz = '';

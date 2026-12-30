@@ -18,7 +18,7 @@ from ui.api_client import APIError
 from ui.components.attrs import hx_vals
 from ui.components import bank_groups as BG
 from ui.components.bank_groups import bank_url
-from ui.components.encode import safe_url
+from ui.components.encode import safe_url, static_url
 from ui.components.funds import chosen_fund, funds_in_use
 from ui.components.shell import base_shell, flash, no_access_banner, page_header, page_title, error_flash, refusal_line
 from ui.components.table import EMPTY, breadcrumbs
@@ -153,7 +153,7 @@ def setup_routes(app):
             *BG.page_flashes(request.query_params),
             BG.relabel_notice(bank, bank_url(bank_id)),
             body,
-            Script(src="/static/bank-page.js"),
+            Script(src=static_url("bank-page.js")),
             title=page_title("nav.reconcile"), nav_active="accounting", request=request)
 
     @app.post("/accounting/reconcile/bank/{bank_id}/drop")
