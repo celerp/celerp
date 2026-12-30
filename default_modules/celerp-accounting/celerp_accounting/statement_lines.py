@@ -433,7 +433,7 @@ async def _doc_payment(db: AsyncSession, company_id: uuid.UUID, je_id: str, stat
     if doc is None or doc.entity_type != "doc":
         return None
     from celerp.services.auto_je import payment_entry_ids
-    return next(((doc_id, index) for index, entry_id in (await payment_entry_ids(db, company_id, doc)).items()
+    return next(((doc_id, index) for index, entry_id in (await payment_entry_ids(db, company_id, doc) or {}).items()
                  if entry_id == je_id), None)
 
 

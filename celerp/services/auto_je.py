@@ -64,7 +64,7 @@ from celerp.services.account_roles import (
 from celerp.services.business_time import business_date_of, company_today
 from celerp.services.record_quantities import sent_out_by
 from celerp.services import doc_asset_lines, recognition
-from celerp.services.doc_balance import amount_due, credited_amount, is_owed, outstanding_balance, settles_on_invoice
+from celerp.services.doc_balance import CREDIT_APPLICATION_METHODS, amount_due, credited_amount, is_owed, outstanding_balance, settles_on_invoice
 from celerp.services.company_lock import lock_company, lock_projections
 from celerp.services.document_lines import line_item_id, stock_quantity
 from celerp.services.fulfill import SHIPMENT_EVENTS
@@ -90,7 +90,7 @@ from celerp.services.units import is_non_stock_line, line_receive_kind
 from celerp.services.withholding_correction import FIX as WITHHOLDING_FIX
 from celerp.tax_regimes import (NOTE_TYPES, cash_basis_key, charged, doc_side, doc_tax_holders, doc_tax_lists, misplaced_tax,
                                 self_assessed, tax_entries, withheld_on_document)
-from sqlalchemy import String, func, or_
+from sqlalchemy import String, and_, func, or_
 from sqlalchemy import select as _select
 from ui.i18n import t
 from celerp.services.company_settings import SYSTEM
@@ -2667,40 +2667,50 @@ async def payment_entry_ids(session, company_id, doc: Projection) -> dict[int, s
 
     An entry keeps the number its payment was recorded under. That is the payment's index,
     except on a document whose payments an older deletion renumbered (one without the tombstone
-    flag). There the whole history is replayed: a number names the entry of the first payment
-    recorded under it, for good. A later payment recorded under a number used before, whether
-    its first holder is still on the list or was deleted since, posted nothing, and neither
-    did a payment the created document carried.
+    flag). There the history is replayed with the entries among it: a number belongs to the
+    first payment that posted an entry under it, which is the one on the list under that number
+    when the entry was written. The oldest entries are numbered by their amount instead, and
+    follow the payment they post. A payment no entry was written for has none: one recorded
+    under a number whose entry was another's, a credit note applied, one the created document
+    carried.
 
     None for the whole document when its events do not add up to its list, so no payment's
     entry can be told."""
+    from celerp.events.types import EventType
     from celerp.models.ledger import LedgerEntry
 
-    indexes = [p.get("index") for p in (doc.state or {}).get("payments") or []]
-    prefix = _doc_je_prefix(doc.entity_id)
+    payments = (doc.state or {}).get("payments") or []
+    prefix = f"{_doc_je_prefix(doc.entity_id)}pay:"
     events = (await session.execute(
-        _select(LedgerEntry.event_type, LedgerEntry.data).where(
-            LedgerEntry.company_id == company_id, LedgerEntry.entity_id == doc.entity_id,
-            LedgerEntry.event_type.in_(("doc.created", "doc.payment.received", "doc.payment.deleted")),
+        _select(LedgerEntry.entity_id, LedgerEntry.event_type, LedgerEntry.data).where(
+            LedgerEntry.company_id == company_id, or_(
+                and_(LedgerEntry.entity_id == doc.entity_id,
+                     LedgerEntry.event_type.in_(("doc.created", "doc.payment.received", "doc.payment.deleted"))),
+                and_(LedgerEntry.entity_id.startswith(prefix, autoescape=True),
+                     LedgerEntry.event_type == EventType.ACC_JOURNAL_ENTRY_CREATED.value)),
         ).order_by(LedgerEntry.id))).all()
-    own: list[int | None] = []  # per payment in list order, the number of the entry it posted
-    used: set[int] = set()
-    renumbered = False
-    for event_type, data in events:
-        if event_type == "doc.created":
-            own = [None] * len((data or {}).get("payments") or [])
-        elif event_type == "doc.payment.received":
-            number = data.get("index", len(own))
-            own.append(None if number in used else number)
-            used.add(number)
-        elif not data.get("tombstone"):
-            renumbered = True
-            del own[data["payment_index"]:data["payment_index"] + 1]
-    if not renumbered:
-        return {index: f"{prefix}pay:{index}" for index in indexes}
-    if len(own) != len(indexes):
-        return None
-    return {index: None if number is None else f"{prefix}pay:{number}" for index, number in zip(indexes, own)}
+    if not any(kind == "doc.payment.deleted" and not data.get("tombstone") for _, kind, data in events):
+        return {p.get("index"): None if p.get("method") in CREDIT_APPLICATION_METHODS else f"{prefix}{p.get('index')}"
+                for p in payments}
+    carried = next((len((data or {}).get("payments") or []) for _, kind, data in events if kind == "doc.created"), 0)
+    # A draft an older release stored as paid may have dropped the payments it carried.
+    for start in dict.fromkeys((carried, 0)):
+        listed = [[number, None] for number in range(start)]  # per payment: its index then, its entry
+        for entity_id, kind, data in events:
+            if kind == "doc.payment.received":
+                listed.append([data.get("index", len(listed)), None])
+            elif kind == "doc.payment.deleted":
+                if not data.get("tombstone"):
+                    del listed[data["payment_index"]:data["payment_index"] + 1]
+                    listed = [[number, entry_id] for number, (_, entry_id) in enumerate(listed)]
+            elif entity_id != doc.entity_id:
+                number = entity_id.removeprefix(prefix)
+                payment = next((p for p in listed if str(p[0]) == number), listed[-1] if listed else None)
+                if payment is not None and payment[1] is None:
+                    payment[1] = entity_id
+        if len(listed) == len(payments):
+            return {p.get("index"): entry_id for p, (_, entry_id) in zip(payments, listed)}
+    return None
 
 
 async def posted_payment_entry_id(session, company_id, doc_id: str, payment_index: int) -> str | None:
