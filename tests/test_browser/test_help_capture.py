@@ -881,7 +881,8 @@ def _dated(value, started: datetime, until: datetime):
 def _date_records(company_id: str, started: datetime) -> None:
     """Dates what the seed wrote at the run's real time (record times, upload, receipt and
     approval times in the records' data) on _CAPTURE_DAY, so no picture depends on the day the
-    capture ran. Record times keep their order: the n-th becomes noon plus n seconds."""
+    capture ran. Record times keep their order: the n-th becomes noon plus n seconds, and records
+    of one time keep sharing it, so the app orders them as it does for a person."""
     until = datetime.now(timezone.utc)
     conn = _test_db()
     try:
@@ -899,7 +900,7 @@ def _date_records(company_id: str, started: datetime) -> None:
                     aware = kind.endswith("with time zone")
                     noon, start, end = ((t if aware else t.replace(tzinfo=None)) for t in (_CAPTURE_NOON, started, until))
                     cur.execute(f"UPDATE {table} SET {column} = %s + n * interval '1 second' FROM"
-                                f" (SELECT ctid AS row, row_number() OVER (ORDER BY {column}, ctid) AS n"
+                                f" (SELECT ctid AS row, rank() OVER (ORDER BY {column}) AS n"
                                 f"  FROM {table} WHERE {where} AND {column} BETWEEN %s AND %s) d"
                                 f" WHERE {table}.ctid = d.row", (noon, company_id, start, end))
                 elif kind == "date":
@@ -1576,6 +1577,31 @@ def test_text_drawn_in_a_font_outside_the_pin_is_refused(page):
       <p style="font-family: 'Liberation Serif'">Serif text</p></main>""")
     assert _unpinned_fonts(page, page.locator("#t")) == ["Liberation Serif"]
     assert _unpinned_fonts(page, page.locator("#t p").first) == []
+
+
+def test_records_written_together_still_share_one_time_once_dated(api_server):
+    """Entries of one transaction share their time and the journal lists them by event number: dating
+    them apart by where the database happens to keep the rows gave the same data two pictures."""
+    company_id, started = str(uuid.uuid4()), datetime.now(timezone.utc)
+    together, later = started + timedelta(microseconds=1), started + timedelta(microseconds=2)
+    conn = _test_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("INSERT INTO companies (id, name, slug, settings, is_active, created_at)"
+                        " VALUES (%s, 'Dated together', %s, '{}', true, %s)", (company_id, company_id, started))
+            for version, (name, at) in enumerate((("first", together), ("second", together), ("third", later)), 1):
+                cur.execute("INSERT INTO projections (company_id, entity_id, entity_type, state, version, created_at,"
+                            " updated_at) VALUES (%s, %s, 'journal_entry', '{}', %s, %s, %s)",
+                            (company_id, name, version, at, at))
+            _date_records(company_id, started)
+            cur.execute("SELECT entity_id, created_at FROM projections WHERE company_id = %s", (company_id,))
+            dated = dict(cur.fetchall())
+            cur.execute("DELETE FROM projections WHERE company_id = %s", (company_id,))
+            cur.execute("DELETE FROM companies WHERE id = %s", (company_id,))
+    finally:
+        conn.close()
+    assert dated["first"] == dated["second"] < dated["third"]
+    assert dated["third"].astimezone(timezone.utc).date() == _CAPTURE_DAY
 
 
 def test_a_month_inside_another_date_is_not_the_day_the_capture_ran():
