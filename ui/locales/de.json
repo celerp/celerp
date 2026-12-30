@@ -2555,6 +2555,7 @@
   "documents.scan_checked_off_prefix": "Abgehakt",
   "documents.scan_error": "Dieser Scan hat nicht funktioniert. Scannen Sie erneut.",
   "documents.scan_reload_needed": "Der vorherige Scan wurde gespeichert, aber die Liste wurde nicht aktualisiert. Wählen Sie „Erneut versuchen“, bevor Sie erneut scannen.",
+  "documents.scan_list_stale": "Die Liste wurde nicht aktualisiert. Wählen Sie „Erneut versuchen“, bevor Sie eine Zeile ändern.",
   "documents.scan_run_committed": "Der vorherige Scan wurde bereits gespeichert. Prüfen Sie die aktualisierte Liste, bevor Sie erneut hinzufügen.",
   "documents.scanning": "Wird gescannt...",
   "documents.search_contacts": "Kontakte suchen...",

@@ -218,8 +218,9 @@ def test_try_again_after_a_scan_that_could_not_be_shown_is_on_screen(page, ui_se
     """SAL-029 (review): the way out is not cut off by the one-line status, on a phone too, and
     with a refused code in front of it."""
     sku = _item(api)
-    page.set_viewport_size({"width": width, "height": 900})
     _open(page, ui_server, api, "docs", "invoice")
+    page.set_viewport_size({"width": width, "height": 900})  # after _open, which sets its own
+    assert page.evaluate("innerWidth") == width
     page.evaluate("window._celerpFetchLineBody = async () => null")
     _scan(page, f"{sku}, NOPE-{uuid.uuid4().hex[:6]}, NOPE-{uuid.uuid4().hex[:6]}")
     link = page.locator("#scan-bar-status .try-again")
@@ -233,11 +234,14 @@ def test_try_again_after_a_scan_that_could_not_be_shown_is_on_screen(page, ui_se
 
 
 def test_a_scan_where_every_code_was_refused_does_not_say_it_was_saved(page, ui_server, api):
-    """SAL-029 (review): nothing was added, so only the refusal shows."""
+    """SAL-029 (review): nothing was added, so the bar does not say a scan was saved. The run is
+    still recorded on the record, so the page is behind it: Try again is offered, or the next
+    line edit would be refused as someone else's change."""
     _open(page, ui_server, api, "docs", "invoice")
     page.evaluate("window._celerpFetchLineBody = async () => null")
     _scan(page, f"NOPE-{uuid.uuid4().hex[:6]}")
     text = page.locator("#scan-bar-status").inner_text()
     assert "no matching barcode or SKU" in text
     assert t("documents.scan_reload_needed") not in text
-    assert page.locator("#scan-bar-status .try-again").count() == 0
+    assert t("documents.scan_list_stale") in text
+    assert page.locator("#scan-bar-status .try-again").count() == 1

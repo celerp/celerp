@@ -2403,7 +2403,8 @@ form:has(> #fa-preview:not(:empty)) ~ .empty-state-cta { display: none; }
    One row, in a card's border: camera, input, Add, and the price list at the row's end where one
    prices the lines. The result has a line of its own under the input, always held (one line, a
    longer result cut short with the whole of it in its tip), so neither the input nor the lines
-   under the bar move whatever the bar says, and the result never covers them. */
+   under the bar move whatever the bar says, and the result never covers them. The one exception is
+   a message that carries Try again: it is shown whole, on as many lines as it needs. */
 .scan-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 12px; margin-bottom: 10px;
   background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: 6px; }
 .scan-bar-icon { font-size: 16px; line-height: 1; flex-shrink: 0; }

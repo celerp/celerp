@@ -2869,6 +2869,7 @@
   "documents.scan_checked_off_prefix": "Checked off",
   "documents.scan_error": "That scan didn't work. Scan again.",
   "documents.scan_reload_needed": "The previous scan was saved but the list did not refresh. Select Try again before scanning again.",
+  "documents.scan_list_stale": "The list did not refresh. Select Try again before changing a line.",
   "documents.scan_run_committed": "The previous scan was already saved. Review the updated list before adding again.",
   "documents.scanning": "Scanning...",
   "documents.search_contacts": "Search contacts...",
