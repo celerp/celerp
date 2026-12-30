@@ -1346,7 +1346,7 @@ def _doc_row(r: Projection, contact_name: str | None, issue_date: str | None) ->
 
 
 # The state keys the row-by-row filters of ``_doc_filter`` read, before display fallbacks.
-_DOC_FILTER_KEYS = ("doc_type", "status", "due_date", "amount_outstanding", "total", "fulfillment_status", "return_received_items", "received_items",
+_DOC_FILTER_KEYS = ("doc_type", "status", "due_date", "amount_outstanding", "total", "withheld", CURRENCY, "fulfillment_status", "return_received_items", "received_items",
                     "line_items", "receipt_unknown")
 
 
@@ -1359,7 +1359,9 @@ def _doc_flag_rules(today: str) -> dict[str, Callable[[dict], bool]]:
 
     return {
         "overdue_only": lambda x: is_overdue_document(x, today),
-        "awaiting_only": lambda x: is_awaiting_payment(x.get("doc_type"), x.get("status")),
+        # In a status that awaits payment, and with something left to pay: a bill settled by
+        # the goods sent back owes nothing (PUR-010).
+        "awaiting_only": lambda x: is_awaiting_payment(x.get("doc_type"), x.get("status")) and is_owed(x),
         "paid_only": is_paid_document,
         "unfulfilled_only": lambda x: issued(x) and x.get("status") != CLOSED and x.get("fulfillment_status") != "fulfilled",
         "not_restocked": lambda x: issued(x) and not (x.get("return_received_items") or []),
