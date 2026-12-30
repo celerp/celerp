@@ -416,7 +416,9 @@ function _celerpKeepToast(toast) {
 }
 // A toast reports the last action. The user's next action answers for itself, so the
 // toasts that would otherwise linger beside its answer step aside; persistent ones stay.
+// A request that is not sent gets no answer: the toast saying why stays.
 document.addEventListener('htmx:beforeRequest', function(e) {
+  if (e.defaultPrevented) return;
   var cause = e.detail.requestConfig && e.detail.requestConfig.triggeringEvent;
   if (!cause || (cause.type !== 'click' && cause.type !== 'submit')) return;
   document.querySelectorAll('#toast-container .toast:not(.toast--persist)').forEach(_dismissToast);

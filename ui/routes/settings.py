@@ -2824,6 +2824,7 @@ def setup_routes(app):
                         hx_post=f"/backup/restore/{bid}",
                         hx_confirm=t("system_recovery.confirm"),
                         hx_target="#backup-flash", hx_swap="outerHTML",
+                        hx_disabled_elt="this",
                         cls="btn btn--xs btn--outline btn--danger ml-sm"),
                     cls="cell",
                 ),
