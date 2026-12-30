@@ -25,7 +25,7 @@ from ui.components.attrs import hx_vals
 from ui.components.pack_fields import add_pack_field_routes, pack_fields_card, pack_fields_state
 from ui.components.shell import base_shell, info_tip, page_header, page_title, toast_header
 from ui.components.list_page import filter_field, filter_panel, list_footer, list_page_header, list_toolbar
-from ui.components.table import search_bar, search_results, pagination, per_page_value, EMPTY, breadcrumbs, status_cards, empty_state_cta, not_set_mark, fmt_money, format_cell, format_value, add_new_option, data_table, column_manager, display_enum, doc_status_badge
+from ui.components.table import selection_view, search_bar, search_results, pagination, per_page_value, EMPTY, breadcrumbs, status_cards, empty_state_cta, not_set_mark, fmt_money, format_cell, format_value, add_new_option, data_table, column_manager, display_enum, doc_status_badge
 from ui.components.notes import notes_tab as _shared_notes_tab, note_edit_form as _shared_note_edit_form
 from ui.components.files import files_error, files_error_block, files_section as _shared_files_section, files_session_expired, linked_files, _DOCUMENT_TAGS
 from celerp.services.doc_balance import doc_value, settled_on
@@ -819,7 +819,7 @@ def _contacts_content(
                          cls="doc-summary-item"),
                     pagination(page, total, per_page, base_url,
                                f"type={contact_type}&q={_quote_plus(q)}&sort={sort}&dir={sort_dir}".strip("&"))),
-        id="contacts-content", data_list_fill="1",
+        id="contacts-content", data_list_fill="1", **selection_view(type=contact_type, q=q),
     )
 
 
@@ -945,8 +945,9 @@ async def _contacts_page_shell(contact_type: str, contacts: list[dict], request:
       return;
     }
   };
-  // Hook into CelerpSelection updates
-  document.body.addEventListener('htmx:afterSwap', function(e){
+  // Hook into CelerpSelection updates: after the settle, when the table's own script has kept
+  // the selection to the view now shown (INV-038).
+  document.body.addEventListener('htmx:afterSettle', function(e){
     if (e.detail && e.detail.target && e.detail.target.id === 'contacts-content'){
       if (typeof CelerpSelection !== 'undefined') CelerpSelection.syncCheckboxes();
       updateContactBulkToolbar();

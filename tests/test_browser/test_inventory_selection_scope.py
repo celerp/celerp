@@ -96,3 +96,46 @@ def test_a_selected_row_carries_its_current_quantity(page, ui_server, api, items
     assert float(page.evaluate("Object.values(CelerpSelection.all())[0].qty")) == 3
     expect(page.locator(".list-footer-selected")).to_contain_text("3")
     expect(page.locator(".list-footer-selected")).not_to_contain_text("4")
+
+
+def test_the_pager_and_a_sort_header_keep_the_selection(page, ui_server, items):
+    """The links the page itself offers, which carry the column setup and the order with them."""
+    tag, _ = items
+    _open(page, ui_server, f"q=SEL{tag}&per_page=1")
+    page.locator("input.row-select").first.check()
+    page.locator("a.page-btn", has_text="2").first.click()
+    page.wait_for_url("**page=2**")
+    htmx_idle(page)
+    assert _selected(page) == 1, page.url
+    assert page.locator("#bulk-count").inner_text() == t("label.n_selected_hidden", n=1, hidden=1)
+    page.locator("#data-table a.sort-link").first.click()
+    htmx_idle(page)
+    assert _selected(page) == 1, page.url
+
+
+@pytest.fixture(scope="module")
+def customers(api):
+    tag = uuid.uuid4().hex[:6].upper()
+    for i in range(2):
+        r = api.post("/crm/contacts", json={"name": f"Selcust {tag} {i}", "contact_type": "customer"})
+        assert r.status_code in {200, 201}, r.text
+    return tag
+
+
+def test_contacts_keep_a_selection_through_paging_and_drop_it_on_a_search(page, ui_server, customers):
+    page.set_viewport_size({"width": 1470, "height": 900})
+    page.goto(f"{ui_server}/contacts/customers?q=Selcust+{customers}&per_page=1", wait_until="load")
+    htmx_idle(page)
+    page.evaluate("CelerpSelection.clear()")
+    page.locator("input.row-select").first.check()
+    expect(page.locator("#contact-bulk-toolbar")).to_be_visible()
+    page.locator("a.page-btn", has_text="2").first.click()
+    page.wait_for_url("**page=2**")
+    htmx_idle(page)
+    assert _selected(page) == 1, page.url
+    # A search with no match shows no row, so nothing may stay selected for Delete or Merge.
+    page.locator("#search-input").fill(f"NOSUCH{customers}")
+    page.wait_for_function("() => document.querySelectorAll('input.row-select').length === 0")
+    htmx_idle(page)
+    assert _selected(page) == 0, page.url
+    expect(page.locator("#contact-bulk-toolbar")).to_be_hidden()

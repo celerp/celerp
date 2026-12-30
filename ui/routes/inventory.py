@@ -45,7 +45,7 @@ from ui.components.encode import (
     safe_url,
     THIS,
 )
-from ui.components.table import even_rows, shows_empty, fmt_money, data_table, search_bar, pagination, per_page_value, EMPTY, empty_mark, not_set_mark, breadcrumbs, status_cards, empty_state_cta, add_new_option, searchable_select, currency_symbol, SERVER_FILTER_JS, filter_th, sortable_th, table_pager, COLUMN_FILTER_JS, ENHANCED_TABLE_JS, date_range_filter, display_enum, display_unit, doc_href, status_chip
+from ui.components.table import selection_view, even_rows, shows_empty, fmt_money, data_table, search_bar, pagination, per_page_value, EMPTY, empty_mark, not_set_mark, breadcrumbs, status_cards, empty_state_cta, add_new_option, searchable_select, currency_symbol, SERVER_FILTER_JS, filter_th, sortable_th, table_pager, COLUMN_FILTER_JS, ENHANCED_TABLE_JS, date_range_filter, display_enum, display_unit, doc_href, status_chip
 from ui.config import get_token as _token, get_role as _get_role
 from celerp.services import import_stage
 from celerp.services.ledger_display import run_reference
@@ -825,6 +825,10 @@ def _number_param(raw: str) -> str:
         return ""
 
 
+# The state keys that order, page or dress the same rows: a view of the list is the rest.
+_SAME_ROWS_KEYS = ("sort", "dir", "per_page", "cols", "page")
+
+
 def _base_state(p: dict, include_page: bool = False) -> dict:
     state = {}
     for k in ("q", "skus", "tax_codes", "status", "category", "inventory_type", "location_id", *_RANGE_PARAMS, "source", "filter",
@@ -1102,10 +1106,10 @@ def _inventory_page_error(request: Request, lang: str) -> FT:
     )
 
 
-# The demo list offers Delete, and the bulk selection outlives the list it was made
-# on. So the demo list starts with nothing selected whenever it renders (the link,
-# Back, a refresh, a reload after Delete, a page restored from the back cache), and a
-# row ticked on another list never rides into Delete with the samples.
+# The demo list offers Delete. A selection is kept to the view it was made on (INV-038), and
+# the demo list goes further: it starts with nothing selected whenever it renders (the link,
+# Back, a refresh, a reload after Delete, a page restored from the back cache), so a row
+# ticked earlier never rides into Delete with the samples.
 _CLEAR_SELECTION_JS = """(function(){
   function clear(){ document.body.dispatchEvent(new CustomEvent('celerpSelectionClear')); }
   clear();
@@ -1355,6 +1359,7 @@ async def _inventory_content(
         Script(_CLEAR_SELECTION_JS) if p.get("filter") == DEMO_ITEMS_FILTER else None,
         Div(id="modal-container"),
         id="inventory-content", data_list_fill="1",
+        **selection_view(**{k: v for k, v in _base_state(p).items() if k not in _SAME_ROWS_KEYS}),
     )
 
 

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from urllib.parse import urlencode
 
 from fasthtml.common import *
 from ui.i18n import refusal_text, sentence, t, t_or, field_label
@@ -375,6 +376,12 @@ def select_all_th(lang: str | None = None) -> FT:
     (rows are `tr.data-row`), named for screen readers and hover, with the script that runs it."""
     return Th(Input(type="checkbox", cls="bulk-select-all", aria_label=t("label.select_all", lang)),
               Script(BULK_TOOLBAR_JS), cls="col-checkbox")
+
+
+def selection_view(**filters) -> dict:
+    """The attribute a list's content box names its view by (INV-038): what its search and filters
+    admit, never the page, order or columns. The bulk selection is kept to the view it was made on."""
+    return {"data-selection-view": urlencode(sorted((k, str(v)) for k, v in filters.items() if v not in ("", None)))}
 
 
 def bulk_toolbar(table_id: str, actions: list[dict], fields: list | None = None) -> FT:
@@ -2076,14 +2083,13 @@ var I18N_N_SELECTED=_CELERP_BULK_CFG.nSelected;
 
 var CelerpSelection=(function(){
   var KEY=_CELERP_BULK_CFG.selectionKey,VIEW_KEY=KEY+'_view',_map={};
-  // A selection belongs to one view of the list (INV-038): its address less the paging and the
-  // sort, which show the same rows. Another view, search or filter starts with nothing selected,
-  // so no bulk action takes a row the reader cannot see.
+  // A selection belongs to one view of the list (INV-038): the rows its search and filters
+  // admit, which the list names on its content box (selection_view). Paging, sorting and column
+  // setup show the same view. Another view starts with nothing selected, so no bulk action
+  // takes a row the reader cannot see.
   function _view(){
-    var q=new URLSearchParams(location.search);
-    ['page','per_page','sort','dir'].forEach(function(k){q.delete(k)});
-    q.sort();
-    return location.pathname.replace(/\/content$/,'')+'?'+q.toString();
+    var el=document.querySelector('[data-selection-view]');
+    return el?el.dataset.selectionView:'';
   }
   function _save(){try{sessionStorage.setItem(KEY,JSON.stringify(_map));sessionStorage.setItem(VIEW_KEY,_view())}catch(e){}}
   function _load(){try{_map=JSON.parse(sessionStorage.getItem(KEY)||'{}')}catch(e){_map={}}}
@@ -2508,7 +2514,7 @@ function sendToTypeChanged(docType, docLabel){
   document.body.addEventListener('htmx:afterSettle',function(e){
     if(e.detail&&e.detail.target){
       var tid=e.detail.target.id;
-      if(tid==='inventory-content'||tid==='data-table') keepSelectionCurrent();
+      if(tid==='inventory-content'||tid==='contacts-content'||tid==='data-table') keepSelectionCurrent();
     }
   });
   // Guard: register body-level htmx handlers only once per page load
