@@ -21,7 +21,7 @@
   ],
   "permission": "manage_accounting",
   "order": 3,
-  "checked": "35c6d7cdb869dcb041782164bcf8af8570b5382b3b8dfe1e7d0339c1645bd25f",
+  "checked": "5bc6daf948043aeb58b92b73d500ba8b08c4fa0749d4e39791697a939b550a9a",
   "steps": [
     {
       "text": "Open {rec} from the sidebar. Each bank account is listed with its balance. Click a bank to open its page, where the lines of all its statements sit together.",
