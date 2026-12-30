@@ -6,7 +6,7 @@
   "routes": ["/settings/cloud", "/settings/connectors/{platform}", "/settings/connectors/{platform}/first-sync"],
   "permission": "manage_integrations",
   "order": 1,
-  "checked": "9e5c34a2363c532acf2fa17d7fd3c2cc94b9a7d8c208211fb6019a4171b79218",
+  "checked": "b759db36bf432b7b5d7884fe68ee40b6126424b1e58684b6a38e0901b9f7f92d",
   "steps": [
     {
       "text": "Open {access} from Settings. Celerp Connect adds {website} to bring in orders from WooCommerce and keep products and stock in step. Shopify connects through the Low Stock Reorder app: choose {shopify} on the {website} tab, or enter a link code the app shows. Its sync needs the Inventory Sync plan in that app, or Connect + AI.",
