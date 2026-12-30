@@ -74,10 +74,13 @@ def test_every_import_button_has_the_spreadsheet_icon(page: Page, fresh_company)
         {"name": "Alpha", "quantity": 1, "unit_price": 5.0, "line_total": 5.0}], "total": 5.0})
     assert r.status_code in (200, 201), r.text
     page.goto(f"/docs/{r.json()['id']}")
-    btn = page.locator("button[onclick*='csv-import-input']")
-    expect(btn).to_be_visible()
-    icon = btn.locator(":scope > .import-icon svg")
+    # The icon opens a small menu (the Celerp export choice, then the file picker).
+    opener = page.locator(".csv-import-control > summary")
+    expect(opener).to_be_visible()
+    icon = opener.locator(":scope > .import-icon svg")
     expect(icon).to_have_count(1)
+    opener.click()
+    expect(page.locator("button[onclick*='csv-import-input']")).to_be_visible()
     seen.add(icon.evaluate("e => e.outerHTML"))
 
     # The shared CSV import steps: fix-and-import, import-all, import-more.
