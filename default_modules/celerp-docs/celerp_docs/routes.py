@@ -112,7 +112,7 @@ from celerp.output.document_context import prepare_document_output
 from celerp.output.doc_print import fmt_money
 from celerp_docs.doc_constants import NO_LONGER_STANDS_EVENTS, WRITEOFF_ACCOUNT_TYPES, INBOUND_DOC_TYPES, DRAFT_REVERT_RETURNED, DRAFT_REVERT_STATUSES, INBOUND_DRAFT_REVERT_STATUSES, LEGACY_CONTACT_FIELDS, LIFECYCLE_OWNED_FIELDS, NON_FINANCIAL_DOC_TYPES, SCHEDULE_OWNED_FIELDS, SCHEDULE_REMOVED_FIELDS, SCHEDULE_TERM_FIELDS, RESERVABLE_DOC_STATUSES, REVERTIBLE_STATUSES, SALES_PRICED_DOC_TYPES, SUPPLIER_RETURN_STATUSES, CREDIT_APPLICATION_METHODS, CONVERTIBLE_STATUSES, LINE_REFUSAL_NEXT, LINE_SKIP_REASONS, outcome_shown, TOTAL_POSTED_DOC_TYPES
 from celerp.services.record_quantities import FULFILLABLE_STATUSES, QUOTATION_SPENT_STATUSES, RECEIVABLE_STATUSES, sent_out_by
-from celerp.services.doc_balance import DOC_FIELD_FALLBACKS, amount_due, canonical_doc_type, credited_amount, MEMO_DRAW_STATUSES, doc_value, is_awaiting_payment, is_open_credit, is_overdue_document, is_owed, is_paid_document, outstanding_balance, unsettled
+from celerp.services.doc_balance import DOC_FIELD_FALLBACKS, amount_due, awaits_payment, canonical_doc_type, credited_amount, MEMO_DRAW_STATUSES, doc_value, is_awaiting_payment, is_open_credit, is_overdue_document, is_owed, is_paid_document, outstanding_balance, unsettled
 from celerp.services.list_behavior import (
     DRAFT, FINALIZED, CLOSED, VOID, DEFAULT_LIST_TYPE, LIST_TYPES, SCAN_RUNS_FIELD, SUPPLIER_DOC_TYPES, ScanBehavior,
     STOCK_LIST_TYPES, behavior, list_fact, scan_behavior, status_key, stock_list_places, terminal_action, is_money_list,
@@ -1361,7 +1361,7 @@ def _doc_flag_rules(today: str) -> dict[str, Callable[[dict], bool]]:
         "overdue_only": lambda x: is_overdue_document(x, today),
         # In a status that awaits payment, and with something left to pay: a bill settled by
         # the goods sent back owes nothing (PUR-010).
-        "awaiting_only": lambda x: is_awaiting_payment(x.get("doc_type"), x.get("status")) and is_owed(x),
+        "awaiting_only": awaits_payment,
         "paid_only": is_paid_document,
         "unfulfilled_only": lambda x: issued(x) and x.get("status") != CLOSED and x.get("fulfillment_status") != "fulfilled",
         "not_restocked": lambda x: issued(x) and not (x.get("return_received_items") or []),

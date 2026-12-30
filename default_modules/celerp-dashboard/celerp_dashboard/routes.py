@@ -16,7 +16,7 @@ from celerp.services.lot_origin import RETIRED, booked_value, held_value
 from celerp.services.business_time import business_today
 from celerp.services.holdings import memo_holdings
 from celerp.services.ledger_display import shown_in_history
-from celerp.services.doc_balance import is_awaiting_payment, is_overdue_document, outstanding_balance
+from celerp.services.doc_balance import awaits_payment, is_overdue_document, outstanding_balance
 from celerp.services.auth import get_current_company_id, get_current_user, get_current_role
 from celerp.services.permissions import get_current_company_settings
 from celerp.services.reorder import is_below_reorder
@@ -42,7 +42,7 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
     # Receivables and payables: what the invoices and purchase orders awaiting payment still owe,
     # the same documents the invoice list's Awaiting Payment and Overdue cards count.
     def _owed(doc_type: str) -> list[Projection]:
-        return [d for d in docs if d.state.get("doc_type") == doc_type and is_awaiting_payment(doc_type, d.state.get("status"))]
+        return [d for d in docs if d.state.get("doc_type") == doc_type and awaits_payment(d.state)]
 
     books = books_currency(settings)
 

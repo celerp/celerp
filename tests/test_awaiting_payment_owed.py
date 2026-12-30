@@ -31,6 +31,9 @@ def _doc(doc_type: str, status: str, total: float, outstanding, **more) -> dict:
     (_doc("purchase_order", "returned", 100.0, 0), False),
     (_doc("bill", "paid", 100.0, 0), False),
     (_doc("bill", "draft", 100.0, 100.0), False),
+    # An amount that cannot be read is not known to be settled: it stays listed, never dropped.
+    (_doc("invoice", "sent", "N/A", None), True),
+    (_doc("invoice", "sent", 100.0, "N/A"), True),
 ])
 def test_awaiting_payment_needs_an_amount_outstanding(state, awaiting):
     assert _doc_flag_rules(TODAY)["awaiting_only"](_doc_display(state)) is awaiting
@@ -48,3 +51,8 @@ def test_the_card_counts_only_the_bills_still_owed():
 def test_the_list_reads_what_the_rule_needs():
     """The row filter loads only these keys of a document: the balance, and what rounds it."""
     assert {"amount_outstanding", "total", "withheld", "currency"} <= set(_DOC_FILTER_KEYS)
+
+
+def test_an_invoice_with_an_unreadable_amount_stays_in_the_count_and_is_named_unvalued():
+    summary = _doc_summary([_doc("invoice", "sent", "N/A", None)], TODAY, "USD")
+    assert summary["awaiting_payment_count"] == 1 and summary["awaiting_unvalued_count"] == 1
