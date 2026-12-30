@@ -1547,7 +1547,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
     es.onerror = function() {
       // The browser reconnects by itself, except after an answer that is no stream: Celerp
-      // was unavailable, or the session is gone, which a request of the page finds out.
+      // was unavailable, or the session has ended, which a request of the page finds out.
       if (es.readyState !== EventSource.CLOSED) return;
       setTimeout(function() {
         celerpFetch('/notifications?limit=1').catch(function() {}).then(initEventStream);

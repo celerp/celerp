@@ -126,7 +126,7 @@
   // The action a sign-in was started for, fired once after the signed-in panel settles.
   var RESUME_STEPS = {
     // Reload with a one-shot sessionStorage marker the reloaded page reads.
-    reloadWith: function (key) { sessionStorage.setItem(key, '1'); celerpReload(); },
+    reloadWith: function (key) { sessionStorage.setItem(key, '1'); location.reload(); },
     go: function (url) { celerpGo(url); },
     submit: function (id) { var f = byId(id); if (f) f.requestSubmit(); },
     // Close the account modal (its trigger element must stay in the DOM) and fire the
@@ -141,13 +141,14 @@
 
   // Run RESUME_STEPS[step](arg) on the next htmx:afterSettle (htmx runs the script that calls
   // this before it wires the resume element's listeners), at most once per key in 30 seconds.
+  // A page kept for a System Recovery drops the action: every step leaves the page or sends a request.
   function celerpResume(key, step, arg) {
     var last = parseInt(sessionStorage.getItem(key) || '0', 10);
     if (Date.now() - last < 30000) return;
     sessionStorage.setItem(key, String(Date.now()));
     document.body.addEventListener('htmx:afterSettle', function h() {
       document.body.removeEventListener('htmx:afterSettle', h);
-      RESUME_STEPS[step](arg);
+      if (!celerpPageKept()) RESUME_STEPS[step](arg);
     });
   }
 

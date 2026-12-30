@@ -25,6 +25,11 @@ def test_a_lost_connection_releases_the_page_browser(page, ui_server, tmp_path):
         page.set_input_files("#backup-import-input", str(archive))
         page.wait_for_function("celerpPageKept()", timeout=5000)
         page.evaluate("celerpGo('/login'); celerpReload()")
+        page.evaluate("""() => {
+            celerpResume('resume-key', 'reloadWith', 'resume-marker');
+            document.body.dispatchEvent(new CustomEvent('htmx:afterSettle', {bubbles: true}));
+        }""")
+        assert page.evaluate("sessionStorage.getItem('resume-marker')") is None
         button = page.locator("#backup-import-btn")
         assert button.inner_text() == t("auth.restoring", "en")
         held.pop().abort()
