@@ -68,7 +68,7 @@ from celerp.services.journal_accounts import (
 from celerp.services.lot_origin import in_stock, is_stock_type, rerun_after_placing
 from celerp.services.ledger_sources import record_entry_ids
 from celerp.services.payments import (
-    DELETED, REFUND_EVENTS, STRIPE, allocation_of, holds_allocation, records_receipt, refundable,
+    DELETED, REFUND_EVENTS, STRIPE, VOIDED, allocation_of, holds_allocation, records_receipt, refundable,
 )
 from celerp.services.recognition import PREFIX
 from celerp.services.physical_codes import lock_item_code_namespace
@@ -2067,7 +2067,7 @@ async def get_doc(entity_id: str, company_id: str = Depends(get_current_company_
     # Given back with no entry of its own: the page says so beside the payment.
     from celerp.services import auto_je
     given_back = {p.get("index") for p in doc.get("payments") or []
-                  if (p.get("status") == "voided" or p.get("refunded"))
+                  if (p.get("status") == VOIDED or p.get("refunded"))
                   and p.get("method") not in CREDIT_APPLICATION_METHODS}
     if bare := await auto_je.payments_given_back_without_entry(session, company_id, row, given_back):
         doc["payments"] = [p | {"no_entry": True} if p.get("index") in bare else p for p in doc["payments"]]
