@@ -14,16 +14,15 @@ from decimal import Decimal
 from celerp.services.money import money_net, round_money, to_decimal
 from celerp.tax_regimes import NOTE_TYPES
 
-# Older keys a document may carry a displayed value under (imported documents store their
-# number, dates and amounts this way). A field that is missing or empty is read from its first
-# non-empty older key. A stored 0 is a value, not a gap.
 # The payment methods that record a credit note applied to a document rather than money:
 # the receiving side names its source (an invoice's "credit_note", a bill's
 # "supplier_credit") and the note's own side is "applied". A pair moves no cash, so it is
 # never refunded or deleted, only voided as a pair.
 CREDIT_APPLICATION_METHODS: frozenset[str] = frozenset({"credit_note", "applied", "supplier_credit"})
 
-
+# Older keys a document may carry a displayed value under (imported documents store their
+# number, dates and amounts this way). A field that is missing or empty is read from its first
+# non-empty older key. A stored 0 is a value, not a gap.
 DOC_FIELD_FALLBACKS: dict[str, tuple[str, ...]] = {
     "doc_number": ("ref", "ref_id"),
     "issue_date": ("created_at",),
