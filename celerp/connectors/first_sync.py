@@ -84,14 +84,11 @@ def _newest_first(rows: list[dict], key: str = "modified") -> list[dict]:
     return sorted(rows, key=lambda r: (r.get(key) is not None, r.get(key) or 0), reverse=True)
 
 
-def _differences(state: dict, remote, *, goes_out: bool) -> dict:
+def _differences(state: dict, images: list[dict], remote, *, goes_out: bool) -> dict:
     """Each product field whose value in Celerp, as a store is sent it, is not the store's:
     (Celerp's, the store's). While products go out (``goes_out``), a value the store has none
     for, or none was read, is among them with None for the store's; so are the names of the
-    item's images."""
-    from celerp.connectors.images import product_image_files
-
-    images = product_image_files(state.get("files") or [])
+    item's ``images``."""
     ours = {**outgoing_fields(state), "images": ", ".join(f.get("filename") or f["id"] for f in images)}
     remote_values = {"sku": remote.sku, "name": remote.name, "description": remote.description,
                      "sale_price": remote.price}
@@ -310,15 +307,16 @@ async def _preview_products(
                             if stock_goes_out and sends and None not in (remote.stock, celerp_stock)
                             and remote.stock != celerp_stock
                             else None)
+            images = product_image_files(state.get("files") or [])
             # A Shopify item's switch sends its product too: one whose description or images,
             # which this preview cannot compare with the store's, would go out waits for a person (sync_inventory_out).
             unseen = (connector.name == "shopify" and products_go_out and not found.is_sync_to_shopify
-                      and (state.get("description") or product_image_files(state.get("files") or [])))
+                      and (state.get("description") or images))
             sends = stock_goes_out and sends and not unseen
             preview.stock_changes += sends and stock_change is not None
             preview.matches.append({**row, "entity_id": found.entity_id,
                                     "celerp_name": state.get("name"),
-                                    "differences": _differences(state, remote, goes_out=products_go_out),
+                                    "differences": _differences(state, images, remote, goes_out=products_go_out),
                                     "celerp_stock": celerp_stock, "stock_change": stock_change, "sends_stock": sends})
         if products_go_out:
             for item in await catalog_product_rows(session, cid):
