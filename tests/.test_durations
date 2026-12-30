@@ -45869,5 +45869,9 @@
     "tests/test_routers/test_events.py::test_reconnected_stream_sends_the_page_to_sign_in_during_recovery": 0.06187251606024802,
     "tests/test_system_recovery_exact.py::test_completed_payment_reconciliation_leaves_one_matching_recovery_notice": 0.7242863760329783,
     "tests/test_system_recovery_exact.py::test_continued_recovery_replaces_the_old_notice_before_payment_reconciliation": 0.6470911861397326,
-    "tests/test_system_recovery_exact.py::test_restart_keeps_every_warning_when_payment_reconciliation_is_cancelled": 0.48754919320344925
+    "tests/test_system_recovery_exact.py::test_restart_keeps_every_warning_when_payment_reconciliation_is_cancelled": 0.48754919320344925,
+    "tests/test_static_assets.py::test_missing_static_file_has_no_version": 0.0034900519531220198,
+    "tests/test_static_assets.py::test_script_and_stylesheet_addresses_go_through_static_url": 0.20638189231976867,
+    "tests/test_static_assets.py::test_shell_heads_link_the_current_files": 0.17280612094327807,
+    "tests/test_static_assets.py::test_static_url_changes_with_content_on_restart": 0.004032782046124339
 }
