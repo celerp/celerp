@@ -833,7 +833,7 @@
  },
  {
   "site": "celerp/connectors/outbound_queue.py _release_rows execute",
-  "count": 2,
+  "count": 1,
   "class": "reached from a route",
   "reason": "A route handler reaches this function in the static call graph, and no request write in the tests passed through the site."
  },
@@ -1097,7 +1097,7 @@
  },
  {
   "site": "default_modules/celerp-inventory/celerp_inventory/services.py upsert_external_product emit_event",
-  "count": 2,
+  "count": 1,
   "class": "not reached from a route",
   "reason": "No route handler reaches this function in the static call graph: it runs outside requests (startup, a migration or backfill, a background job, a connector sync) or through a call the graph does not resolve."
  },

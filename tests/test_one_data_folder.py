@@ -13,6 +13,9 @@ import pytest
 
 from test_first_start import _CLI, install  # noqa: F401  (fixture)
 
+# A test starts Celerp up to four times and gives each start 120 s.
+pytestmark = pytest.mark.timeout(480)
+
 _API = "from celerp.config import settings; print(settings.data_dir)"
 _UI = "from ui.marketplace_catalog import _data_dir; print(_data_dir())"
 _START = ("from celerp import cli, config; cli._settle_data_dir(); print(config.settings.data_dir)")

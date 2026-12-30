@@ -2044,7 +2044,7 @@
   "dashboard.cost_basis": "Coût d'acquisition",
   "dashboard.ar_outstanding": "Créances en cours",
   "dashboard.ar_overdue": "Créances en souffrance",
-  "dashboard.pos_pending": "Commandes en attente",
+  "dashboard.pos_pending": "Bons de commande en attente",
   "dashboard.deal_pipeline": "Pipeline commercial",
   "dashboard.items_reserved": "Articles réservés",
   "dashboard.revenue_mtd": "Chiffre d'affaires mensuel",

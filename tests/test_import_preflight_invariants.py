@@ -91,11 +91,11 @@ async def test_a_file_with_a_problem_on_every_row_is_checked_in_time_with_its_ro
     h = {"Authorization": f"Bearer {await register_admin(client)}"}
     rows = [{"sku": f"P-{i}", "name": f"Widget {i}", "quantity": "1", "sell_by": "piece", "barcode": f"b{i}"}
             for i in range(30_000)]
-    took = {}
-    for n in (3_000, 30_000):
-        began = time.perf_counter()
+    took = dict.fromkeys((3_000, 30_000), float("inf"))
+    for n in (*took, *took):  # in turn, so a load that comes and goes falls on both sizes
+        began = time.process_time()  # the check runs in this process
         plan = await _rows_preview(client, h, rows[:n])
-        took[n] = time.perf_counter() - began
+        took[n] = min(took[n], time.process_time() - began)
         cells = [(e["row"], e["field"], e["code"], e["message"]) for e in plan["errors"]]
         assert len(cells) == len(set(cells)) >= n
     # Ten times the rows: about ten times the time, where comparing all with all takes a hundred.

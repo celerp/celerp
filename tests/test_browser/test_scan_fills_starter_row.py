@@ -138,7 +138,7 @@ def test_purchase_order_columns_show_their_content(page, ui_server, api):
     cut = page.evaluate(
         """() => {
           const table = document.querySelector('table.doc-lines');
-          const cut = [...table.tHead.rows[0].cells].filter(h => h.scrollWidth > h.clientWidth).map(h => h.className);
+          const cut = [...table.tHead.rows[0].cells].filter(h => h.scrollWidth > h.clientWidth).map(h => h.innerText);
           const row = document.querySelector('#line-body tr');
           for (const el of row.querySelectorAll('.col-sku input:not([type=hidden]), .col-cat select, .col-type select')) {
             // A select does not report an overflow: measure its chosen text, beside its arrow.

@@ -86,6 +86,8 @@ READ_SAFE = {
                                         "request through it can make a company write",
     "celerp.services.company_lock.end_before_waiting": "commits only a transaction that read: it refuses one that "
                                                        "wrote or holds its company (holds_work) before the commit",
+    "ui.api_client.refresh_access_token": "POST /auth/token/refresh renews the login a long call is made with; it "
+                                          "writes the login's own session, not company data",
     "celerp.credentials.issue_upload_ticket": "creates the login's session nonce row in user_auth_state when it has "
                                               "none, not company data: the ticket itself is not stored",
 }
