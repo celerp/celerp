@@ -3532,6 +3532,7 @@
   "error.maintenance": "Celerp sedang dalam pemeliharaan. Tunggu sebentar, lalu coba lagi.",
   "error.still_starting": "Celerp masih dalam proses memulai. Coba lagi sebentar lagi.",
   "error.recovery_incomplete": "Pemulihan Sistem tidak selesai, jadi Celerp tidak tersedia sampai selesai. Mulai ulang Celerp untuk mencoba pemulihan lagi.",
+  "error.recovery_running": "Pemulihan Sistem sedang berjalan. Celerp akan terbuka lagi dengan sendirinya setelah selesai.",
   "error.api_not_found": "Celerp tidak menemukan halaman ini. Periksa alamatnya, atau kembali dan gunakan menu.",
   "error.business_type_unavailable": "Jenis usaha {vertical} tidak tersedia. Pilih jenis usaha lain.",
   "error.category_not_found": "Celerp tidak menemukan kategori {name}. Mungkin sudah dihapus. Pilih Coba lagi.",

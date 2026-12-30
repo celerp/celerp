@@ -45,6 +45,7 @@ async def events_stream(token: str = Depends(oauth2_scheme)):
         get_nonce as _get_nonce,
         pop_evicted_by_ip as _pop_ip,
     )
+    from celerp.services.backup_import import recovery_running
     from celerp.services.runtime_state import is_draining as _is_draining
 
     async with AsyncSessionLocal() as s:
@@ -96,6 +97,12 @@ async def events_stream(token: str = Depends(oauth2_scheme)):
                 # the eviction/keepalive continues and the bottom fall-through,
                 # avoiding a busy poll loop.
                 next_tick = loop.time() + _STREAM_TICK_SECONDS
+
+                # While a System Recovery replaces the database there is no session to
+                # read and no sign-in to go to: the first poll after it moves the page.
+                if recovery_running():
+                    yield ": keepalive\n\n"
+                    continue
 
                 # Nonce poll: a rotated nonce means the session was revoked elsewhere
                 # and the stream is evicted. The token always carries a nonce here

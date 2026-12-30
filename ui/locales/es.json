@@ -3532,6 +3532,7 @@
   "error.maintenance": "Celerp está en mantenimiento. Espere un minuto e inténtelo de nuevo.",
   "error.still_starting": "Celerp todavía se está iniciando. Inténtelo de nuevo en un momento.",
   "error.recovery_incomplete": "La recuperación del sistema no terminó, así que Celerp no estará disponible hasta que termine. Reinicie Celerp para volver a intentar la recuperación.",
+  "error.recovery_running": "La recuperación del sistema está en curso. Celerp se abrirá de nuevo por sí solo cuando termine.",
   "error.api_not_found": "Celerp no encontró esta página. Revise la dirección, o vuelva atrás y use el menú.",
   "error.business_type_unavailable": "El tipo de negocio {vertical} no está disponible. Elija otro tipo de negocio.",
   "error.category_not_found": "Celerp no encontró la categoría {name}. Puede que se haya eliminado. Seleccione Reintentar.",

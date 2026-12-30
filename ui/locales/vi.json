@@ -3532,6 +3532,7 @@
   "error.maintenance": "Celerp đang bảo trì. Hãy đợi một phút rồi thử lại.",
   "error.still_starting": "Celerp vẫn đang khởi động. Hãy thử lại sau giây lát.",
   "error.recovery_incomplete": "Khôi phục hệ thống chưa hoàn tất nên Celerp sẽ không dùng được cho đến khi hoàn tất. Hãy khởi động lại Celerp để thử khôi phục lại.",
+  "error.recovery_running": "Đang khôi phục hệ thống. Celerp sẽ tự mở lại khi hoàn tất.",
   "error.api_not_found": "Celerp không tìm thấy trang này. Hãy kiểm tra địa chỉ, hoặc quay lại và dùng menu.",
   "error.business_type_unavailable": "Loại hình kinh doanh {vertical} không có sẵn. Hãy chọn loại hình kinh doanh khác.",
   "error.category_not_found": "Celerp không tìm thấy danh mục {name}. Có thể nó đã bị xóa. Hãy chọn Thử lại.",

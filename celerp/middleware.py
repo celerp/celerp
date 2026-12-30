@@ -635,11 +635,13 @@ class RecoveryMaintenanceMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        from celerp.services.backup_import import recovery_incomplete
+        from celerp.services.backup_import import recovery_incomplete, recovery_running
 
         if (scope["type"] != "http" or scope.get("path", "") in _RECOVERY_PROBES
                 or not recovery_incomplete()):
             await self.app(scope, receive, send)
             return
-        response = error_response(Request(scope), 503, t("error.recovery_incomplete"))
+        # A recovery under way ends by itself; one that was cut off needs a restart.
+        message = t("error.recovery_running") if recovery_running() else t("error.recovery_incomplete")
+        response = error_response(Request(scope), 503, message)
         await response(scope, receive, send)

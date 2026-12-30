@@ -876,6 +876,14 @@ def recovery_incomplete(db_url: str | None = None) -> bool:
     return started_on in (None, database_name(db_url or settings.database_url))
 
 
+def recovery_running() -> bool:
+    """Whether the unfinished recovery (``recovery_incomplete``) is being worked on now by
+    this process, which holds writes paused for it; False when only the marker of one that
+    was cut off or failed is left, which the next start resolves."""
+    from celerp.services import backup_state
+    return backup_state.is_active() and recovery_incomplete()
+
+
 def _mark_recovery_started(target: Path, connectors: list[dict], erased: list[str]) -> None:
     """Durably record that the installation is being replaced, what *target* archive
     brings it back to a whole state if the replacement does not finish, the

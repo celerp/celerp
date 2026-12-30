@@ -3533,6 +3533,7 @@
   "error.maintenance": "Celerp führt gerade Wartungsarbeiten aus. Warten Sie eine Minute und versuchen Sie es dann erneut.",
   "error.still_starting": "Celerp wird noch gestartet. Versuchen Sie es gleich noch einmal.",
   "error.recovery_incomplete": "Die Systemwiederherstellung wurde nicht abgeschlossen, daher bleibt Celerp bis dahin nicht verfügbar. Starten Sie Celerp neu, um die Wiederherstellung erneut zu versuchen.",
+  "error.recovery_running": "Die Systemwiederherstellung läuft. Celerp öffnet sich von selbst wieder, sobald sie abgeschlossen ist.",
   "error.api_not_found": "Celerp konnte diese Seite nicht finden. Prüfen Sie die Adresse oder gehen Sie zurück und nutzen Sie das Menü.",
   "error.business_type_unavailable": "Die Geschäftsart {vertical} ist nicht verfügbar. Wählen Sie eine andere Geschäftsart.",
   "error.category_not_found": "Celerp konnte die Kategorie {name} nicht finden. Sie wurde vielleicht gelöscht. Wählen Sie „Erneut versuchen“.",

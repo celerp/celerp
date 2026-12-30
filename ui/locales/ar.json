@@ -3532,6 +3532,7 @@
   "error.maintenance": "Celerp مشغول بالصيانة. انتظر دقيقة، ثم حاول مرة أخرى.",
   "error.still_starting": "لا يزال Celerp قيد التشغيل. حاول مرة أخرى بعد لحظة.",
   "error.recovery_incomplete": "لم تكتمل استعادة النظام، لذا يبقى Celerp غير متاح حتى تكتمل. أعد تشغيل Celerp لمحاولة الاستعادة مرة أخرى.",
+  "error.recovery_running": "استعادة النظام قيد التنفيذ. سيُفتح Celerp من جديد تلقائيًا عند اكتمالها.",
   "error.api_not_found": "لم يعثر Celerp على هذه الصفحة. تحقق من العنوان، أو ارجع واستخدم القائمة.",
   "error.business_type_unavailable": "نوع النشاط التجاري {vertical} غير متاح. اختر نوع نشاط آخر.",
   "error.category_not_found": "لم يعثر Celerp على الفئة {name}. ربما تم حذفها. اختر إعادة المحاولة.",

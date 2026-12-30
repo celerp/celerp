@@ -833,6 +833,7 @@
   "error.maintenance": "Celerp is busy with maintenance. Wait a minute, then try again.",
   "error.still_starting": "Celerp is still starting. Try again in a moment.",
   "error.recovery_incomplete": "System Recovery did not finish, so Celerp stays unavailable until it does. Restart Celerp to try the recovery again.",
+  "error.recovery_running": "System Recovery is running. Celerp opens again by itself when it finishes.",
   "error.api_not_found": "Celerp couldn't find this page. Check the address, or go back and use the menu.",
   "error.business_type_unavailable": "The business type {vertical} isn't available. Choose another business type.",
   "error.category_not_found": "Celerp couldn't find the category {name}. It may have been deleted. Select Try again.",
