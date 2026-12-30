@@ -947,6 +947,11 @@ def _inventory_column_filters(eff_schema: list[dict], global_schema: list[dict],
     return filters or None
 
 
+def _selection_view(p: dict) -> dict:
+    """The view a selection belongs to: the search and filters, not the paging, sort or columns."""
+    return selection_view(**{k: v for k, v in _base_state(p).items() if k not in _SAME_ROWS_KEYS})
+
+
 def _inventory_content_error(p: dict, lang: str) -> FT:
     """Honest read-failure fragment for #inventory-content.
 
@@ -965,6 +970,7 @@ def _inventory_content_error(p: dict, lang: str) -> FT:
         ),
         id="inventory-content",
         cls="empty-state",
+        **_selection_view(p),
     )
 
 
@@ -1359,7 +1365,7 @@ async def _inventory_content(
         Script(_CLEAR_SELECTION_JS) if p.get("filter") == DEMO_ITEMS_FILTER else None,
         Div(id="modal-container"),
         id="inventory-content", data_list_fill="1",
-        **selection_view(**{k: v for k, v in _base_state(p).items() if k not in _SAME_ROWS_KEYS}),
+        **_selection_view(p),
     )
 
 
