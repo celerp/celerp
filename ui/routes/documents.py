@@ -10230,6 +10230,7 @@ function _celerpSaveRefused(text) {
     document.addEventListener('input', (e) => {
         if (!e.isTrusted || scanInput.disabled || (addBtn && addBtn.disabled)) return;
         if (e.target !== scanInput && !(e.target.closest && e.target.closest('#' + _CELERP_CFG.lineBodyId))) return;
+        if (e.target.type === 'checkbox') return;  // ticking a line is no edit
         scanStatus.textContent = '';
         scanStatus.className = 'scan-bar-status';
     });
@@ -10325,12 +10326,20 @@ function _celerpSaveRefused(text) {
             // the lines are already committed and will appear on the next natural render. The version is
             // advanced only inside a successful install (see _celerpInstallLineBody).
             window._celerpScannedLines = data.lines || [];
+            let shown = false;
             try {
-                if (await _celerpInstallLineBody(data.html || '', data.version)) _celerpMarkScanned(true);
+                shown = await _celerpInstallLineBody(data.html || '', data.version);
+                if (shown) _celerpMarkScanned(true);
             } catch (err) { /* refresh is best-effort; codes are already acknowledged */ }
             // The bar said it was scanning until here, so "Added" never shows over a line that is
             // not on the page yet, and a refusal is not replaced by the refresh.
-            if (failed.length) {
+            if (!shown) {
+                // Saved, but the rows on the page are not the stored ones: say so, with the way out.
+                const refused = failed.map(f => f.label).join('; ');
+                _celerpShowStatus(scanStatus, 'x', (refused ? refused + '. ' : '') + _L.scan_reload_needed);
+                celerpTryAgain(scanStatus);
+                scanStatus.className = 'scan-bar-status scan-bar-status--err';
+            } else if (failed.length) {
                 _celerpShowStatus(scanStatus, 'x', failed.map(f => f.label).join('; '));
                 scanStatus.className = 'scan-bar-status scan-bar-status--err';
             } else {

@@ -188,3 +188,26 @@ def test_the_bar_is_busy_until_the_scanned_line_is_on_the_page(page, ui_server, 
                            timeout=8000)
     assert page.locator(f'#line-body [data-name="sku"][value="{sku}"]').count() == 1
     assert page.locator("#scan-bar-status").get_attribute("aria-busy") in (None, "false")
+
+
+def test_a_scan_whose_lines_could_not_be_shown_does_not_say_added(page, ui_server, api):
+    """SAL-029 (review): the scan is saved but the line refresh fails. The bar says so, with the
+    way out, instead of "Added" over rows that do not hold the line."""
+    sku = _item(api)
+    _open(page, ui_server, api, "docs", "invoice")
+    page.evaluate("window._celerpFetchLineBody = async () => null")
+    _scan(page, sku)
+    status = page.locator("#scan-bar-status")
+    assert "scan-bar-status--err" in status.get_attribute("class")
+    assert t("documents.scan_reload_needed") in status.inner_text()
+    assert page.locator("#scan-bar-status svg[data-status-icon=check]").count() == 0
+    assert page.locator("#scan-bar-input").input_value() == ""
+
+
+def test_ticking_a_line_leaves_a_refusal_in_place(page, ui_server, api):
+    sku = _item(api)
+    _open(page, ui_server, api, "docs", "invoice")
+    _scan(page, f"{sku}, NOPE-{uuid.uuid4().hex[:6]}")
+    page.wait_for_selector(f'#line-body [data-name="sku"][value="{sku}"]', timeout=8000)
+    page.locator("#line-body input[type=checkbox]").first.check()
+    assert "no matching barcode or SKU" in page.locator("#scan-bar-status").inner_text()
