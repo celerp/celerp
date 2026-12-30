@@ -45810,5 +45810,15 @@
     "tests/test_subscriptions_import_contact_side.py::test_the_row_comes_in_linked_or_with_the_name_and_a_note[name-sales-both]": 0.5266499458812177,
     "tests/test_subscriptions_import_contact_side.py::test_the_row_comes_in_linked_or_with_the_name_and_a_note[name-sales-customer]": 0.48344142688438296,
     "tests/test_subscriptions_import_contact_side.py::test_the_row_comes_in_linked_or_with_the_name_and_a_note[name-sales-vendor]": 0.4890787487383932,
-    "tests/test_ui/test_first_sync_preview.py::test_a_preview_that_cannot_be_read_gives_its_reason_a_way_to_try_again_and_no_start": 0.014321173075586557
+    "tests/test_ui/test_first_sync_preview.py::test_a_preview_that_cannot_be_read_gives_its_reason_a_way_to_try_again_and_no_start": 0.014321173075586557,
+    "tests/test_routers/test_payment_credit_note_numbers.py::test_a_bank_line_finds_the_payment_behind_its_entry": 1.3598458918277174,
+    "tests/test_routers/test_payment_credit_note_numbers.py::test_deleting_the_cash_takes_its_entry_off_the_bank[after]": 0.6944491560570896,
+    "tests/test_routers/test_payment_credit_note_numbers.py::test_deleting_the_cash_takes_its_entry_off_the_bank[before]": 0.4668356142938137,
+    "tests/test_routers/test_payment_credit_note_numbers.py::test_every_payment_keeps_the_entry_it_posted[cash_only]": 7.77858920302242,
+    "tests/test_routers/test_payment_credit_note_numbers.py::test_every_payment_keeps_the_entry_it_posted[with_credit_notes]": 7.564610921079293,
+    "tests/test_routers/test_payment_credit_note_numbers.py::test_voiding_a_payment_after_a_paid_draft_finds_its_entry": 0.47938771615736187,
+    "tests/test_routers/test_payment_credit_note_numbers.py::test_voiding_the_cash_says_nothing_of_a_missing_entry[after]": 0.5884890248999,
+    "tests/test_routers/test_payment_credit_note_numbers.py::test_voiding_the_cash_says_nothing_of_a_missing_entry[before]": 0.5539725290145725,
+    "tests/test_routers/test_payment_oldest_entries.py::test_a_payment_recorded_without_an_entry_does_not_use_its_number_up": 0.4090569489635527,
+    "tests/test_routers/test_payment_oldest_entries.py::test_an_entry_numbered_by_its_amount_stays_with_its_payment": 0.3684992897324264
 }
