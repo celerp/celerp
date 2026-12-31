@@ -132,10 +132,14 @@ _SHOWS_EMPTY_STATE: dict[str, str] = {
 # Days the capture company's own agreements and filings fall on, which a step shows whichever day it
 # runs: "<page id>#<step>": the days. A run on one of them is no sign of the run's own date.
 _FILING_DUE = frozenset({date(2027, 7, 20)})
+_MEMBERSHIPS_NEXT = frozenset({date(2027, 1, 1), date(2027, 2, 15), date(2027, 5, 11)})
 _OWN_DAYS: dict[str, frozenset[date]] = {
     "core.settings-tax-compliance#1": _FILING_DUE,
     "core.settings-tax-compliance#3": _FILING_DUE,
     "core.settings-tax-compliance#4": _FILING_DUE,
+    # The next yearly bills of the memberships.
+    "subscriptions.overview#1": _MEMBERSHIPS_NEXT,
+    "subscriptions.overview#2": _MEMBERSHIPS_NEXT,
     # The yearly billing periods.
     "subscriptions.overview#4": frozenset({date(2026, 12, 31), date(2027, 1, 1), date(2027, 12, 31)}),
 }

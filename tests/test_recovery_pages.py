@@ -47,6 +47,19 @@ async def test_a_page_of_the_app_names_the_running_recovery(client, auth, runnin
     assert "/events/stream" in r.text
 
 
+@pytest.mark.parametrize("page", ["/docs/doc:1", "/inventory/item:1"])
+async def test_a_record_opened_during_a_recovery_names_it(client, auth, running_recovery, page):
+    from ui.app import app as ui_app
+
+    # An unhandled error is answered with 500, as in a browser.
+    answers = httpx.ASGITransport(app=ui_app, raise_app_exceptions=False)
+    async with ui_signed_in(_token(auth)) as ui, httpx.AsyncClient(
+            transport=answers, base_url="http://ui", cookies=ui.cookies) as browser:
+        r = await browser.get(page)
+    assert r.status_code == 503
+    assert t("error.recovery_running", "en") in html.unescape(r.text)
+
+
 async def test_a_reopened_stream_of_an_ended_session_goes_to_sign_in(monkeypatch):
     """A tab whose stream broke while the database was replaced opens it again afterwards."""
     from fasthtml.common import FastHTML

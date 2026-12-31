@@ -132,3 +132,11 @@ async def test_voiding_a_payment_after_a_paid_draft_finds_its_entry(client, sess
     token, inv, _ = await _invoice_whose_draft_carried_a_payment(client, session)
     await _give_back(client, token, inv, 0, "void", 60.0)
     assert not (await client.get(f"/docs/{inv}", headers=_h(token))).json()["payments"][0].get("no_entry")
+
+
+async def test_deleting_a_payment_taken_after_a_paid_draft_takes_its_entry_off_the_bank(client, session):
+    token, inv, _ = await _invoice_whose_draft_carried_a_payment(client, session)
+    await _pay_on(client, token, inv, "2026-01-12", 55.0)
+    assert (await client.delete(f"/docs/{inv}/payments/2", headers=_h(token))).status_code == 200
+    assert (await _totals(client, token))[0] == 60.0
+    assert (await _entry_statuses(session, inv))["2"] == "void"
