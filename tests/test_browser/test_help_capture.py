@@ -129,6 +129,16 @@ _SHOWS_EMPTY_STATE: dict[str, str] = {
     "fixed-assets.settings#3": _NO_TAX_REGIME,
     "core.settings-tax-compliance#2": "the step adds the obligation, which a company without one does from this message",
 }
+# Days the capture company's own agreements and filings fall on, which a step shows whichever day it
+# runs: "<page id>#<step>": the days. A run on one of them is no sign of the run's own date.
+_FILING_DUE = frozenset({date(2027, 7, 20)})
+_OWN_DAYS: dict[str, frozenset[date]] = {
+    "core.settings-tax-compliance#1": _FILING_DUE,
+    "core.settings-tax-compliance#3": _FILING_DUE,
+    "core.settings-tax-compliance#4": _FILING_DUE,
+    # The yearly billing periods.
+    "subscriptions.overview#4": frozenset({date(2026, 12, 31), date(2027, 1, 1), date(2027, 12, 31)}),
+}
 # Labels a step names that its picture leaves out, because they are not on the part of the
 # screen the step works in: "<page id>#<step>": {label name: why}. A label listed here that the picture does show
 # fails the capture, so the list holds only what it must.
@@ -1367,7 +1377,7 @@ def _capture_step(demo_page, help_page, step: dict, step_id: str, foreign: set[s
     if step_id not in _SHOWS_EMPTY_STATE and (shown := _empty_state_shown(target)):
         return shown
     text = _pictured_text(target)
-    if dated := _run_day_shown(text, _run_days(datetime.now(timezone.utc))):
+    if dated := _run_day_shown(text, _run_days(datetime.now(timezone.utc)) - _OWN_DAYS.get(step_id, frozenset())):
         return [f"the day the capture ran: {dated}"]
     if named := sorted(n for n in foreign if n in text):
         return [f"not the capture company or user: {named}"]
