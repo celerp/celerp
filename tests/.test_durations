@@ -45875,5 +45875,8 @@
     "tests/test_static_assets.py::test_shell_heads_link_the_current_files": 0.17280612094327807,
     "tests/test_static_assets.py::test_static_url_changes_with_content_on_restart": 0.004032782046124339,
     "tests/test_browser/test_system_recovery_browser.py::test_recovery_answer_is_scrolled_into_view_browser[chromium]": 14.292551227845252,
-    "tests/test_browser/test_system_recovery_browser.py::test_a_lost_connection_does_not_scroll_to_the_answer_of_the_attempt_before_browser[chromium]": 16.361318201292306
+    "tests/test_browser/test_system_recovery_browser.py::test_a_lost_connection_does_not_scroll_to_the_answer_of_the_attempt_before_browser[chromium]": 16.361318201292306,
+    "tests/test_recovery_pages.py::test_a_record_opened_during_a_recovery_names_it[chromium-/docs/doc:1]": 0.22983448882587254,
+    "tests/test_recovery_pages.py::test_a_record_opened_during_a_recovery_names_it[chromium-/inventory/item:1]": 0.08836516318842769,
+    "tests/test_routers/test_payment_credit_note_numbers.py::test_deleting_a_payment_taken_after_a_paid_draft_takes_its_entry_off_the_bank": 1.477306688670069
 }
