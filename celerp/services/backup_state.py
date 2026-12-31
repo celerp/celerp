@@ -3,10 +3,10 @@
 
 """In-process 'a backup is building' flag — pause writes, keep reads flowing.
 
-A backup represents a clean point in time, so while one is in flight we pause user
+A backup represents a clean point in time, so while one is being made we pause user
 *writes* (every state change funnels through ``emit_event``, which consults this flag
 and returns 503) but leave *reads* untouched. Set/cleared by ``writes_paused()`` around
-snapshot creation, in a try/finally so a failed backup never leaves writes locked.
+making the copy (a cloud snapshot sends its database copy after the pause), in a try/finally so a failed backup never leaves writes locked.
 The pause nests: a snapshot taken while a recovery already paused writes keeps them
 paused until the outer pause ends.
 """

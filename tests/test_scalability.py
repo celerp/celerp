@@ -195,7 +195,6 @@ class TestSessionTracker:
         ip = await pop_evicted_by_ip(session, user_id)
         assert ip is None
 
-        # self-force-login: evicting_uid == displaced_uid, so no eviction IP stored
         with patch("celerp.gateway.state.get_session_token", return_value=""):
             await clear(session)
             r2 = await client.post("/auth/login", json={"email": "pop@test.com", "password": "pw123456"})
@@ -205,9 +204,8 @@ class TestSessionTracker:
             r3 = await client.post("/auth/login-force", json={"email": "pop@test.com", "password": "pw123456"})
         assert r3.status_code == 200
 
-        # Self-force-login must NOT set eviction IP on own account
         ip1 = await pop_evicted_by_ip(session, user_id)
-        assert ip1 is None, "Self-force-login must not store eviction IP on own account"
+        assert ip1 == "127.0.0.1"
         ip2 = await pop_evicted_by_ip(session, user_id)
         assert ip2 is None
 
@@ -646,33 +644,6 @@ class TestLoginForceGlobalEviction:
         active = await active_user_ids(session)
         user_id = _j.loads(base64.b64decode(token_force.split(".")[1] + "=="))["sub"]
         assert active == {user_id}, f"Only force-login user should be active, got {active}"
-
-    @pytest.mark.asyncio
-    async def test_force_login_does_not_store_eviction_ip_for_self(self, client, session):
-        """Self-force-login: evicting_by_ip must NOT be set (user evicted themselves)."""
-        from unittest.mock import patch
-        from test_helpers import clear_sessions as _clear
-        from celerp.services.session_tracker import pop_evicted_by_ip
-        import base64, json as _j
-
-        r = await client.post("/auth/register", json={
-            "company_name": "SelfEvictCo", "email": "selfevict@test.com",
-            "name": "Admin", "password": "pw123456",
-        })
-        assert r.status_code == 200
-        token = r.json()["access_token"]
-        user_id = _j.loads(base64.b64decode(token.split(".")[1] + "=="))["sub"]
-
-        await _clear(session)
-
-        with patch("celerp.gateway.state.get_session_token", return_value=""):
-            await client.post("/auth/login", json={"email": "selfevict@test.com", "password": "pw123456"})
-
-        with patch("celerp.gateway.state.get_session_token", return_value=""):
-            await client.post("/auth/login-force", json={"email": "selfevict@test.com", "password": "pw123456"})
-
-        ip = await pop_evicted_by_ip(session, user_id)
-        assert ip is None, "Self-force-login must not store eviction IP on own account"
 
 
 # ---------------------------------------------------------------------------

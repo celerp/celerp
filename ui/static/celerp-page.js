@@ -141,13 +141,14 @@
 
   // Run RESUME_STEPS[step](arg) on the next htmx:afterSettle (htmx runs the script that calls
   // this before it wires the resume element's listeners), at most once per key in 30 seconds.
+  // A page kept for a System Recovery drops the action: every step leaves the page or sends a request.
   function celerpResume(key, step, arg) {
     var last = parseInt(sessionStorage.getItem(key) || '0', 10);
     if (Date.now() - last < 30000) return;
     sessionStorage.setItem(key, String(Date.now()));
     document.body.addEventListener('htmx:afterSettle', function h() {
       document.body.removeEventListener('htmx:afterSettle', h);
-      RESUME_STEPS[step](arg);
+      if (!celerpPageKept()) RESUME_STEPS[step](arg);
     });
   }
 
@@ -317,7 +318,7 @@
           Object.keys(keys).forEach(function (part) { localStorage.removeItem(keys[part]); });
         });
       } catch (e) { /* this browser keeps no storage */ }
-      location.reload();
+      celerpReload();
     });
   }
 
@@ -328,6 +329,41 @@
     if (box) box.remove();
   }
 
+  // ---------------------------------------------------------------- list saves
+  // One ordering point for List changes that advance the same version. The server remains the
+  // authority across tabs; this queue only keeps a page from racing its own line saves, header
+  // edits and repricing requests.
+  window._celerpMutationTail = Promise.resolve(true);
+  function _celerpMutate(run) {
+    var next = window._celerpMutationTail.then(run, run);
+    window._celerpMutationTail = next.then(function () { return true; }, function () { return false; });
+    return next;
+  }
+
+  // Save one field of a list. With persistFirst, the page's unsaved lines are saved before it:
+  // a page whose lines cannot be edited has none (no _celerpPersistOnce) and saves the field alone.
+  function _celerpPatchListField(input, url, persistFirst) {
+    var value = input.value;
+    var cell = input.closest('.editable-cell');
+    var target = cell || input;
+    var swap = cell ? 'outerHTML' : 'none';
+    return _celerpMutate(async function () {
+      // ESC may replace an inline editor before a delayed blur runs. Never save a detached control.
+      if (!input.isConnected || !target.isConnected) return false;
+      if (persistFirst && window._celerpPersistOnce) {
+        clearTimeout(window._celerpSaveTimer);
+        window._celerpSaveTimer = null;
+        if (!await window._celerpPersistOnce()) return false;
+      }
+      var values = {value: value};
+      if (window._celerpEntityVersion != null) values.expected_version = window._celerpEntityVersion;
+      await htmx.ajax('PATCH', url, {target: target, swap: swap, values: values});
+      return true;
+    }).catch(function () { return false; });
+  }
+
+  window._celerpMutate = _celerpMutate;
+  window._celerpPatchListField = _celerpPatchListField;
   window.celerpCellKey = celerpCellKey;
   window.celerpCellBlur = celerpCellBlur;
   window.celerpCellSaveOnBlur = celerpCellSaveOnBlur;

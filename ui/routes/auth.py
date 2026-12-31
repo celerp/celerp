@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urlencode, urlsplit
 
 from fasthtml.common import *
 from starlette.requests import Request
@@ -28,7 +28,10 @@ from ui.api_client import start_company as api_start_company
 from ui.api_client import my_companies as api_my_companies
 from ui.api_client import get_company as api_get_company
 from ui.api_client import migration_staged_run as api_migration_staged_run
-from ui.components.shell import auth_shell, client_scripts, flash, landing_path, page_title, sign_in_fields
+from ui.components.shell import (
+    API_UNAVAILABLE_HEADER, CELERP_ANSWERS_JS,
+    auth_shell, client_scripts, flash, landing_path, page_title, sign_in_fields, update_notice,
+)
 from ui.components.branding import logo
 from ui.config import COOKIE_NAME, REFRESH_COOKIE_NAME, set_session_cookies, clear_session_cookies, get_role, get_token
 from ui.i18n import t, get_lang
@@ -74,27 +77,33 @@ def setup_routes(app):
     async def login_page(request: Request):
         nxt = _safe_next(request.query_params.get("next"))
         token = request.cookies.get(COOKIE_NAME)
-        if token:
+        refresh = request.cookies.get(REFRESH_COOKIE_NAME)
+        ended = False
+        if token or refresh:
             # Validate before trusting - stale tokens (e.g. after init --force) must not
             # redirect back to dashboard and cause an infinite redirect loop.
             try:
-                await api_get_company(token)
+                if (renewed := await _still_signed_in(token, refresh)):
+                    resp = RedirectResponse(nxt, status_code=302)
+                    set_session_cookies(resp, *renewed, request)
+                    return resp
                 return RedirectResponse(nxt, status_code=302)
             except APIError as e:
                 if e.status == 401:
-                    # Token invalid - clear it and fall through to login page
-                    pass
+                    ended = True
                 elif e.status == 404:
                     # Valid token but no company - redirect to setup
                     return RedirectResponse("/setup", status_code=302)
-                elif e.status == 403 and (staged := await _staged_run_redirect(token)):
-                    return staged
+                elif e.status == 403:
+                    if staged := await _staged_run_redirect(token):
+                        return staged
                 else:
-                    pass  # Any other error: show login page with cookie intact
+                    # Nothing said the sign-in ended: it stays, and Retry asks again.
+                    return _api_error_page(e, f"/login?{request.url.query}")
         try:
             bootstrapped = await bootstrap_status()
         except APIError as e:
-            return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
+            return _api_error_page(e)
         if not bootstrapped:
             return RedirectResponse("/setup", status_code=302)
         deactivated = request.query_params.get("deactivated")
@@ -116,8 +125,12 @@ def setup_routes(app):
             notice = flash(t("auth.recovery_failed_signin"))
         elif deactivated:
             notice = flash(t("auth.company_deactivated"))
+        elif reason == "evicted" and not by_ip:
+            # Ended without another sign-in taking its place: a sign-out in another tab, a
+            # changed password or role.
+            notice = flash(t("error.session_expired"), kind="warning")
         elif reason == "evicted":
-            ip_note = t("auth.evicted_from_ip", ip=by_ip) if by_ip else ""
+            ip_note = t("auth.evicted_from_ip", ip=by_ip)
             pre, _, post = t("auth.evicted_message", ip_note=ip_note, relay_link="{relay_link}").partition("{relay_link}")
             relay = A(t("auth.evicted_relay_link"), href="https://celerp.com/pricing", target="_blank", rel="noopener noreferrer")
             notice = flash((pre, relay, post), kind="warning")
@@ -137,7 +150,7 @@ def setup_routes(app):
         else:
             notice = ""
         resp = auth_shell(_login_form(notice=notice, next_url=nxt), title=page_title("btn.sign_in"))
-        if token:
+        if ended:
             # Clear the invalid token so the browser doesn't keep sending it
             from starlette.responses import Response as _Resp
             html_resp = html_response(resp)
@@ -161,6 +174,8 @@ def setup_routes(app):
                     _direct_connection_gate(email, password, nxt),
                     title=page_title("btn.sign_in"),
                 )
+            if api.recovery_running(e):
+                return _api_error_page(e, _login_address(nxt))
             if e.status == 401 and e.detail == NO_COMPANY:
                 return RedirectResponse(START_COMPANY, status_code=302)
             return auth_shell(_login_form(email=email, error=_sign_in_error(e), next_url=nxt), title=page_title("btn.sign_in"))
@@ -185,6 +200,8 @@ def setup_routes(app):
         try:
             access_token, refresh_token = await api_login_force(email, password)
         except APIError as e:
+            if api.recovery_running(e):
+                return _api_error_page(e, _login_address(nxt))
             if e.status == 401 and e.detail == NO_COMPANY:
                 return RedirectResponse(START_COMPANY, status_code=302)
             return auth_shell(_login_form(email=email, error=_sign_in_error(e), next_url=nxt), title=page_title("btn.sign_in"))
@@ -245,7 +262,7 @@ def setup_routes(app):
         try:
             bootstrapped = await bootstrap_status()
         except APIError as e:
-            return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
+            return _api_error_page(e)
         if bootstrapped:
             return RedirectResponse(LOGIN, status_code=302)
         return await setup_code_step(request, IMPORT_BACKUP)
@@ -312,7 +329,7 @@ def setup_routes(app):
         try:
             bootstrapped = await bootstrap_status()
         except APIError as e:
-            return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
+            return _api_error_page(e)
         if bootstrapped:
             # A second submit after setup finished: the signed-in owner goes on to their
             # first page, anyone else signs in.
@@ -370,17 +387,16 @@ def setup_routes(app):
     @app.get("/")
     async def root(request: Request):
         token = request.cookies.get(COOKIE_NAME)
+        # /login goes on to /setup when nobody is set up.
         if not token:
-            bootstrapped = await bootstrap_status()
-            return RedirectResponse("/setup" if not bootstrapped else "/login", status_code=302)
+            return RedirectResponse("/login", status_code=302)
         # Validate token - stale cookies (e.g. after init --force) must not
         # skip setup when the DB has been wiped.
         try:
             co = await api_get_company(token)
         except APIError as e:
             if e.status == 401:
-                bootstrapped = await bootstrap_status()
-                resp = RedirectResponse("/setup" if not bootstrapped else "/login", status_code=302)
+                resp = RedirectResponse("/login", status_code=302)
                 clear_session_cookies(resp, request)
                 return resp
             elif e.status == 404:
@@ -509,7 +525,7 @@ def setup_routes(app):
                 if handle:
                     return _recovery(_recovery_code_form(email, handle, error=e.detail))
                 return _recovery(_recovery_start(email, error=e.detail))
-            return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
+            return _api_error_page(e)
         if answer["outcome"] == "unavailable":
             return RedirectResponse(_TERMINAL_UNAVAILABLE, status_code=303)
         if answer["outcome"] == "undeliverable":
@@ -541,7 +557,7 @@ def setup_routes(app):
                 return _recovery(_recovery_code_form(email, handle, error=e.detail, terminal=_terminal_block(command)))
             if e.status in (422, 429):
                 return _recovery(_recovery_code_form(email, handle, error=e.detail))
-            return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
+            return _api_error_page(e)
         return RedirectResponse("/login?reason=password-reset", status_code=303)
 
     @app.get("/forgot-password/terminal")
@@ -549,7 +565,7 @@ def setup_routes(app):
         try:
             command = await api.recovery_terminal()
         except APIError as e:
-            return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
+            return _api_error_page(e)
         reason = request.query_params.get("reason")
         unavailable = reason == "unavailable"
         notice = {"unavailable": "recovery.unavailable", "undeliverable": "recovery.undeliverable"}.get(reason)
@@ -675,6 +691,20 @@ def _start_company_form(email: str = "", company_name: str = "", error: str | No
     )
 
 
+async def _still_signed_in(token: str | None, refresh: str | None) -> tuple[str, str] | None:
+    """Check the session a browser holds. A lapsed access token is renewed and the new
+    pair returned; None means the held one works. Raises APIError: 401 only when the API
+    refused the session itself, any other status when it could not say."""
+    if token:
+        try:
+            await api_get_company(token)
+            return None
+        except APIError as e:
+            if e.status != 401 or not refresh:
+                raise
+    return await api.refresh_access_token(refresh)
+
+
 async def _staged_run_redirect(token: str) -> RedirectResponse | None:
     """A session on a company still being moved in lands on that company's migration run."""
     try:
@@ -691,7 +721,7 @@ async def _unbootstrapped_gate(request: Request):
     try:
         bootstrapped = await bootstrap_status()
     except APIError as e:
-        return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
+        return _api_error_page(e)
     if bootstrapped:
         return RedirectResponse("/login", status_code=302)
     return None
@@ -716,6 +746,7 @@ async def _setup_page(request: Request, values: dict, *, code_required: bool,
     from ui.components.start_options import supported_sources
     return auth_shell(
         *client_scripts(get_lang(request), request),
+        *update_notice(),
         _setup_form(values, errors=errors or {}, setup_code_required=code_required,
                     sources=await supported_sources()),
         title=t("page.setup"),
@@ -994,17 +1025,52 @@ def _direct_connection_gate(email: str, password: str, next_url: str) -> FT:
     )
 
 
-def _api_error_page(message: str) -> FT:
-    return Div(
+# Asks the page's Retry address again until Celerp answers there, then opens it. It stays
+# while the server cannot be reached: Celerp may restart after a recovery.
+_AWAIT_RECOVERY_JS = """
+(function () {
+  var retry = document.getElementById("await-recovery");
+  var timer = setInterval(function () {
+    fetch(retry.href, { cache: "no-store", redirect: "manual" }).then(function (r) {
+      if (""" + CELERP_ANSWERS_JS + """ || r.type === "opaqueredirect") { clearInterval(timer); retry.click(); }
+      else return r.text();  // read to its end, so the request is finished
+    }).catch(function () { /* restarting */ });
+  }, 2000);
+})();
+"""
+
+
+def _login_address(next_url: str) -> str:
+    return "/login?" + urlencode({"next": next_url})
+
+
+def _api_error_page(e: APIError, retry: str = "/login"):
+    """The page shown when the API cannot answer a signed-out page: what it said, and Retry.
+    While a System Recovery runs, the page opens *retry* by itself once it ends. A page that
+    waits for Celerp waits on while the answer carries the header; an interrupted recovery needs
+    the person to restart Celerp, so its page is one to open."""
+    waiting = api.recovery_running(e)
+    title = "system_recovery.title" if waiting else "page.api_unavailable"
+    page = auth_shell(
         Div(
-            logo("auth-logo"),
-            H1(t("page.api_unavailable"), cls="auth-title"),
-            P(message, cls="auth-subtitle text-danger"),
-            A(t("btn.retry"), href="/login", cls="btn btn--primary mt-md"),
-            cls="auth-header",
+            Div(
+                logo("auth-logo"),
+                H1(t(title), cls="auth-title"),
+                P(str(e.detail), cls="auth-subtitle" if waiting else "auth-subtitle text-danger"),
+                A(t("btn.retry"), href=safe_url(retry), id="await-recovery" if waiting else None,
+                  cls="btn btn--primary mt-md"),
+                cls="auth-header",
+            ),
+            cls="auth-card",
         ),
-        cls="auth-card",
+        *([Script(_AWAIT_RECOVERY_JS)] if waiting else []),
+        title=page_title(title),
     )
+    if api.recovery_interrupted(e):
+        return page
+    response = html_response(page, status_code=503 if waiting else 200)
+    response.headers[API_UNAVAILABLE_HEADER] = "1"
+    return response
 
 
 def _company_picker_panel(companies: list[dict]) -> FT:

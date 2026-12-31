@@ -12,15 +12,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from celerp.db import get_session
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
+from celerp.services.auto_je import IMPORTED_ISSUE_STATUSES
 from celerp.services.lot_origin import RETIRED, booked_value, held_value
-from celerp.services.business_time import business_today
+from celerp.services.business_time import business_timezone, business_today
+from celerp.services.expiry import EXPIRING_DAYS, lot_expiry
 from celerp.services.holdings import memo_holdings
 from celerp.services.ledger_display import shown_in_history
-from celerp.services.doc_balance import is_awaiting_payment, is_overdue_document, outstanding_balance
+from celerp.services.doc_balance import CREDITED_DOC_TYPES, is_awaiting_payment, is_overdue_document, outstanding_balance, sent_unissued
 from celerp.services.auth import get_current_company_id, get_current_user, get_current_role
 from celerp.services.permissions import get_current_company_settings
+from celerp.services.record_quantities import INCOMPLETE_RUN_STATUSES
 from celerp.services.reorder import is_below_reorder
-from celerp.services.money import books_currency, money_text, money_total
+from celerp.services.money import books_currency, doc_rate, money_net, money_text, money_total, to_base
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
@@ -35,7 +38,9 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
     deals = [r for r in rows if r.entity_type == "deal"]
     subscriptions = [r for r in rows if r.entity_type == "doc" and r.state.get("doc_type") in {"subscription_invoice", "subscription_po"}]
 
-    now = business_today(settings.get("timezone")).isoformat()
+    today = business_today(settings.get("timezone"))
+    now = today.isoformat()
+    expiry = [e for e in (lot_expiry(i.state, today, EXPIRING_DAYS) for i in items) if e is not None]
     month_prefix = now[:7]  # "YYYY-MM"
     year_prefix = now[:4]   # "YYYY"
 
@@ -75,18 +80,33 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
                     if d.state.get("doc_type") == "memo" and str(d.state.get("status") or "").lower() not in ("draft", "void")]
     on_memo = memo_holdings([(i.entity_id, i.state) for i in items], issued_memos, books)
 
-    # Revenue: filter to current month / year using issue_date or finalized_at
+    # Revenue: issued invoices less issued credit memos, each in the books' currency at its own
+    # rate, by month / year of issue_date or finalized_at
     def _doc_month(d: "Projection") -> str:
         ts = d.state.get("issue_date") or d.state.get("finalized_at") or ""
         return str(ts)[:7]
 
-    _REVENUE_STATUSES = {"paid", "partial", "final", "awaiting_payment"}
-    revenue_docs = [d for d in docs if d.state.get("doc_type") == "invoice" and d.state.get("status") in _REVENUE_STATUSES]
-    revenue_mtd = money_text(money_total((d.state.get("total") for d in revenue_docs if _doc_month(d) == month_prefix)), books)
-    revenue_ytd = money_text(money_total((d.state.get("total") for d in revenue_docs if _doc_month(d).startswith(year_prefix))), books)
+    revenue_docs = [d for d in docs if d.state.get("doc_type") in CREDITED_DOC_TYPES
+                    and d.state.get("status") in IMPORTED_ISSUE_STATUSES[d.state["doc_type"]] and not sent_unissued(d.state)]
+
+    def _revenue(d: "Projection"):
+        """None for a document whose rate is unknown or invalid: never added as the books' currency."""
+        try:
+            rate = doc_rate(d.state, books)
+        except ValueError:
+            rate = None
+        if rate is None:
+            return None
+        total = to_base(d.state.get("total"), rate, books)
+        return money_net(0, total) if d.state["doc_type"] == "credit_note" else total
+
+    dated_revenue = [(_doc_month(d), _revenue(d)) for d in revenue_docs]
+    revenue = [(month, amount) for month, amount in dated_revenue if amount is not None]
+    revenue_mtd = money_text(money_total(amount for month, amount in revenue if month == month_prefix), books)
+    revenue_ytd = money_text(money_total(amount for month, amount in revenue if month.startswith(year_prefix)), books)
 
     # Revenue trend: invoiced revenue per month for the last 6 months (oldest -> current),
-    # for the dashboard line chart. Months with no invoices show as 0 so the axis stays continuous.
+    # for the dashboard line chart. Months with no sales show as 0 so the axis stays continuous.
     def _month_minus(n: int) -> str:
         y, m = int(year_prefix), int(month_prefix[5:7]) - n
         while m <= 0:
@@ -96,17 +116,26 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
 
     trend_months = [_month_minus(n) for n in range(5, -1, -1)]
     rev_by_month: dict[str, list] = {}
-    for d in revenue_docs:
-        mk = _doc_month(d)
-        rev_by_month.setdefault(mk, []).append(d.state.get("total"))
+    for mk, amount in revenue:
+        rev_by_month.setdefault(mk, []).append(amount)
     revenue_trend = [{"month": mk, "total": money_text(money_total(rev_by_month.get(mk, ())), books)} for mk in trend_months]
+    # Documents of the months shown that no revenue figure holds, for want of a rate.
+    revenue_without_rate = sum(1 for month, amount in dated_revenue if amount is None
+                               and (month in trend_months or month.startswith(year_prefix)))
+
+    # Records whose finishing event was recorded since the company's month began.
+    month_start = datetime(today.year, today.month, 1, tzinfo=business_timezone(settings.get("timezone")))
+    finished_mtd = set((await session.execute(select(LedgerEntry.entity_id).where(
+        LedgerEntry.company_id == company_id, LedgerEntry.ts >= month_start,
+        LedgerEntry.event_type.in_(("mfg.order.completed", "crm.deal.won"))))).scalars())
 
     return {
         "inventory": {
             "total_items": active_item_count_inv,
             "total_value_cost": total_value_cost,
             "total_value_retail": total_value_retail,
-            "items_expiring_30d": 0,
+            "items_expiring_30d": sum(1 for e in expiry if not e.expired),
+            "items_expired": sum(1 for e in expiry if e.expired),
             "items_on_memo": sum(1 for i in items if str(i.state.get("status") or "").lower() == "memo_out"),
             "memo_out_value": money_text(money_total(v for v in on_memo.values() if v is not None), books),
             "items_reserved": sum(1 for i in active_items if float(i.state.get("reserved_quantity", 0) or 0) > 0),
@@ -117,6 +146,7 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
             "revenue_mtd": revenue_mtd,
             "revenue_ytd": revenue_ytd,
             "revenue_trend": revenue_trend,
+            "revenue_without_rate": revenue_without_rate,
             "invoices_outstanding": len(ar_docs),
             "invoices_overdue": len(overdue_docs),
             "ar_outstanding": ar_outstanding,
@@ -129,13 +159,13 @@ async def get_kpis(company_id=Depends(get_current_company_id), role: str = Depen
         },
         "manufacturing": {
             "orders_in_progress": sum(1 for o in mfg if o.state.get("status") == "in_progress"),
-            "orders_completed_mtd": sum(1 for o in mfg if o.state.get("status") == "completed"),
-            "orders_overdue": sum(1 for o in mfg if o.state.get("due_date") and o.state.get("due_date") < now and o.state.get("status") != "completed"),
+            "orders_completed_mtd": sum(1 for o in mfg if o.state.get("status") == "completed" and o.entity_id in finished_mtd),
+            "orders_overdue": sum(1 for o in mfg if o.state.get("due_date") and o.state.get("due_date") < now and o.state.get("status") in INCOMPLETE_RUN_STATUSES),
         },
         "crm": {
             "total_contacts": len(contacts),
             "active_deals": sum(1 for d in deals if d.state.get("status") not in {"won", "lost"}),
-            "deals_won_mtd": sum(1 for d in deals if d.state.get("status") == "won"),
+            "deals_won_mtd": sum(1 for d in deals if d.state.get("status") == "won" and d.entity_id in finished_mtd),
             "deal_value_pipeline": money_text(money_total((d.state.get("value") for d in deals if d.state.get("status") not in {"won", "lost"})), books),
         },
         "subscriptions": {
@@ -227,6 +257,7 @@ async def _hydrate_entries(rows, company_id: str, session, settings: dict | None
             **serialize_event(e, settings, role),
             "name": shown["name"] or None,
             "entity_doc_type": shown["doc_type"],
+            "location_names": shown["location_names"],
             **{k: v for k, v in shown.items() if k.startswith("actor_")},
         })
     return activities

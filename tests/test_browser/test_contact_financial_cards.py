@@ -34,7 +34,7 @@ _TILES_JS = r"""() => Array.from(document.querySelectorAll('.financial-card')).m
 @pytest.mark.parametrize("lang", ["en", "de"])
 @pytest.mark.parametrize("width", [1024, 1280])
 def test_contact_money_tile_labels_stay_inside_their_tiles(page: Page, fresh_company, ui_server, lang, width):
-    r = fresh_company.post("/crm/contacts", json={"name": "Tile Customer", "contact_type": "customer"})
+    r = fresh_company.post("/crm/contacts", json={"name": "Tile Trader", "contact_type": "both"})
     assert r.status_code in (200, 201), r.text
     page.context.add_cookies([{"name": "celerp_lang", "value": lang, "url": ui_server}])
     page.set_viewport_size({"width": width, "height": 800})
@@ -42,7 +42,8 @@ def test_contact_money_tile_labels_stay_inside_their_tiles(page: Page, fresh_com
     page.wait_for_selector(".financial-card", state="visible")
 
     tiles = page.evaluate(_TILES_JS)
-    assert len(tiles) == 6, tiles
+    # A contact on both sides has every tile there is: a row of five as a customer, one as a vendor.
+    assert len(tiles) == 10, tiles
     for t in tiles:
         for w in t["words"]:
             assert w["left"] >= t["left"] - 0.5 and w["right"] <= t["right"] + 0.5, \

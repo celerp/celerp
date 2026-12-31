@@ -6,7 +6,7 @@
   "routes": ["/inventory", "/inventory/{entity_id}", "/inventory/{entity_id}/history", "/inventory/{entity_id}/channel/{platform}"],
   "permission": "view_inventory",
   "order": 1,
-  "checked": "c935276b7ffac7fdb73f4ea5d5dd55c6297e1ed44263db3782f6a473f106da65",
+  "checked": "533b28f975f46f1fd8227548d5aa1ea4cc1ac364f687432b312d662ca026f5a0",
   "steps": [
     {
       "text": "Open {inv} from the sidebar to see the inventory list.",

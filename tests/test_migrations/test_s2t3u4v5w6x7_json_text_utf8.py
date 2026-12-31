@@ -226,6 +226,7 @@ _ROUNDTRIP = "read straight back with json.loads, so only the parsed value is ke
 # Every json.dumps in the app's sources (shipped_sources) that may write \u escapes, by (file, function), and why that is
 # safe: none of them puts JSON into the database, where dump_json is the one writer.
 _ASCII_DUMPS = {
+    ("celerp/services/import_stage.py", "write_progress"): _FILE,
     ("celerp/ai/files.py", "save_upload"): _FILE,
     ("celerp/ai/jobs.py", "digest"): _DIGEST,
     ("celerp/ai/llm.py", "_relay_request"): _WIRE,
@@ -254,12 +255,12 @@ _ASCII_DUMPS = {
     ("celerp/modules/marketplace_stage.py", "write_stage"): _FILE,
     ("celerp/modules/meta.py", "write_meta"): _FILE,
     ("celerp/modules/outcome.py", "publish"): _FILE,
+    ("celerp/modules/outcome.py", "kept_through_replacement"): _FILE,
     ("celerp/modules/outcome.py", "report_stopped"): _FILE,
     ("celerp/modules/outcome.py", "apply_reported_stops"): _FILE,
     ("celerp/routers/events.py", "_stream"): _WIRE,
     ("celerp/services/backup_export.py", "_build_archive"): _FILE,
     ("celerp/services/backup_import.py", "_prepare_sync"): _FILE,
-    ("celerp/services/backup_import.py", "_write_restore_notice"): _FILE,
     ("celerp/services/backup_import.py", "run_recovery"): _FILE,
     ("celerp/services/backup_repo.py", "run_snapshot"): _FILE,
     ("celerp/services/backup_repo.py", "reassemble_snapshot"): _FILE,

@@ -98,6 +98,24 @@
   !endif
 !macroend
 
+; A line on the install mode page for a person whose setup or Celerp does not work: it
+; opens the download page in their own browser, and setup stays open. The template inserts
+; this right before that page and only in the installer.
+!macro customWelcomePage
+  !define MUI_PAGE_CUSTOMFUNCTION_SHOW celerpShowLatestInstallerLink
+
+  Function celerpShowLatestInstallerLink
+    ${NSD_CreateLink} 0u 85u 300u 12u "Had trouble installing Celerp? Get the latest installer"
+    Pop $0
+    ${NSD_OnClick} $0 celerpOpenLatestInstaller
+  FunctionEnd
+
+  Function celerpOpenLatestInstaller
+    Pop $0
+    ExecShell "open" "https://celerp.com/download"
+  FunctionEnd
+!macroend
+
 ; ---------------------------------------------------------------------------------
 ; Replacing an install without losing it.
 ;

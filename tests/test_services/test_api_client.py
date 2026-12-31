@@ -110,7 +110,7 @@ async def test_anon_api_client_connect_error_raises_503():
 @pytest.mark.asyncio
 async def test_batch_import_uses_bulk_transport_and_300s_timeout():
     """A large batch import rides the bulk pool (never an interactive slot) with a
-    300s timeout, and a slow server still surfaces as APIError(504)."""
+    300s timeout, and a slow server is answered as an outcome not known, never as a refusal."""
     captured: dict = {}
 
     def fake_local_client(token=None, *, timeout=10.0, follow_redirects=True,
@@ -122,9 +122,8 @@ async def test_batch_import_uses_bulk_transport_and_300s_timeout():
         raise httpx.ReadTimeout("injected")
 
     with patch("ui.api_client._local_client", side_effect=fake_local_client):
-        with pytest.raises(APIError) as exc_info:
-            await batch_import("tok", "/items/import/batch", [{"x": 1}])
+        result = await batch_import("tok", "/items/import/batch", [{"x": 1}])
 
     assert captured["timeout"] == 300.0
     assert captured["bulk"] is True
-    assert exc_info.value.status == 504
+    assert result["uncertain"] and result["errors"] == [result["uncertain"]]

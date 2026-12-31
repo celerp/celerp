@@ -126,6 +126,7 @@ async def test_j5_row_errors_named(fa):
     assert f"{car['number']} is already" in errors[(12, "number")]
     assert (13, "available_date") in errors
     assert (14, "method") in errors
+    assert not [m for m in errors.values() if "message_key" in m]  # words, never the refusal as code
     # A confirm with rows still in error is refused, whatever its fingerprint.
     preview = await _preview(fa, rows[:2])
     refused = await fa.post("/imports", {"rows": rows[:2], "as_at": cut, "op_key": "bad",
@@ -338,6 +339,66 @@ async def test_j5_wizard_upload_review_import(fa):
     assert cut in page.text
 
 
+async def test_rows_without_problems_import_in_one_step_and_the_others_wait_on_the_import(fa):
+    await _cutover(fa)
+    mapped = await fa._ui("POST", "/fixed-assets/import/preview", files={"csv_file": ("register.csv", (
+        "number,name,class,available_date,cost\nFA-0060,Barn,Buildings,2020-01-01,1000\n"
+        "FA-0061,Shed,Buildings,2020-01-01,abc\n").encode(), "text/csv")})
+    form = {"csv_ref": mapped.text.split('name="csv_ref" value="', 1)[1].split('"', 1)[0],
+            **{f"map__{c}": c for c in ("number", "name", "class", "available_date", "cost")}}
+    review = await fa._ui("POST", "/fixed-assets/import/mapped", data=form, follow_redirects=True)
+    assert t("import.leave_out_and_import", ok=1, bad=1) in review.text
+    revision = review.text.split('name="revision" value="', 1)[1].split('"', 1)[0]
+    done = await fa.submit("/fixed-assets/import/confirm", {
+        "csv_ref": str(review.url).rsplit("/", 1)[1], "revision": revision, "exclude_blocked": "2"})
+    assert done.status_code == 200
+    page = await fa.page(f"/fixed-assets/imports/{(await fa.ok(await fa.get('/imports')))['items'][0]['id']}")
+    assert "FA-0060" in page.text and "Shed" in page.text and "Fix and import rows" in page.text
+
+
+async def test_a_long_register_import_shows_its_progress_and_then_its_page(fa, monkeypatch):
+    from ui import import_runs
+
+    await _cutover(fa)
+    mapped = await fa._ui("POST", "/fixed-assets/import/preview", files={"csv_file": ("register.csv", (
+        "number,name,class,available_date,cost\nFA-0070,Barn,Buildings,2020-01-01,1000\n").encode(), "text/csv")})
+    form = {"csv_ref": mapped.text.split('name="csv_ref" value="', 1)[1].split('"', 1)[0],
+            **{f"map__{c}": c for c in ("number", "name", "class", "available_date", "cost")}}
+    review = await fa._ui("POST", "/fixed-assets/import/mapped", data=form, follow_redirects=True)
+    ref = str(review.url).rsplit("/", 1)[1]
+    monkeypatch.setattr("ui.routes.import_progress.SHOW_AFTER", 0)
+    confirm = {"csv_ref": ref, "preview_hash": review.text.split('name="preview_hash" value="', 1)[1].split('"', 1)[0]}
+    with fa.bridge():
+        shown = await fa.submit("/fixed-assets/import/confirm", confirm)
+        assert 'role="progressbar"' in shown.text, shown.text
+        await import_runs.runs[ref].task
+    batch = (await fa.ok(await fa.get("/imports")))["items"][0]["id"].removeprefix("fa:import:")
+    bar = await fa.page(f"/import/progress/{ref}/bar")
+    assert batch in bar.headers["hx-redirect"]
+    page = await fa.page(f"/import/progress/{ref}")
+    assert batch in page.headers["location"]
+    late = await fa.submit("/fixed-assets/import/confirm", confirm)
+    assert batch in late.headers["hx-redirect"], "a second press opens the import, and adds nothing"
+    assert len((await fa.ok(await fa.get("/imports")))["items"]) == 1
+
+
+async def test_a_large_register_has_minutes_to_be_reviewed_and_imported(monkeypatch):
+    from httpx import AsyncClient, MockTransport, Response
+
+    from ui import api_client
+
+    given = []
+
+    def client(token=None, *, timeout=10.0, **_):
+        given.append(timeout)
+        return AsyncClient(transport=MockTransport(lambda r: Response(200, json={})), base_url="http://test")
+
+    monkeypatch.setattr("ui.api_client._local_client", client)
+    await api_client.fixed_assets_send("t", "POST", "/imports", {"rows": []})
+    await api_client.fixed_assets_send("t", "POST", "/imports/fa:import:1/undo", {})
+    assert min(given) >= 300
+
+
 async def test_u41_the_template_reads_in_field_labels_maps_itself_and_shows_money_as_money(fa):
     import csv
     import io
@@ -370,3 +431,36 @@ async def test_u41_the_template_reads_in_field_labels_maps_itself_and_shows_mone
     # The sample row has no problem: its Problem cell says so with the empty mark.
     assert re.search(r'<td class="import-problem">\s*<span class="cell-empty">--</span>\s*</td>', grid), grid
 
+
+
+async def test_a_row_without_an_available_date_takes_the_acquired_date_and_says_so(fa):
+    cut = await _cutover(fa)
+    late = (date.fromisoformat(cut) + timedelta(days=1)).isoformat()
+    rows = [_building(cut, name="Barn", available_date="", acquired_date="2019-05-01"),
+            _building(cut, name="Shed"),
+            _building(cut, name="Silo", available_date=""),
+            _building(cut, name="Mill", available_date="", acquired_date=late)]
+    preview = await _preview(fa, rows)
+    assert set(_errors(preview)) == {(3, "available_date"), (4, "acquired_date")}
+    assert [refusal_text(n) for n in preview["notes"]] == [t("fixed_assets.import_available_from_acquired", rows="1")]
+
+    done = await _import(fa, rows, exclude=[3, 4])
+    asset = await fa.ok(await fa.get(f"/assets/{done['assets'][0]['id']}"))
+    assert asset["available_date"] == "2019-05-01"
+    batch = await _batch(fa, done["batch"]["id"])
+    # The row keeps what the file said; the date it did not hold is not written into it.
+    assert "available_date" not in batch["rows"][0]["values"]
+    page = await fa.page(f"/fixed-assets/imports/{done['batch']['id']}")
+    assert t("fixed_assets.import_available_from_acquired", rows="1") in page.text
+
+
+async def test_a_register_with_only_an_acquired_date_column_can_be_mapped(fa):
+    await _cutover(fa)
+    mapped = await fa._ui("POST", "/fixed-assets/import/preview", files={"csv_file": ("register.csv", (
+        "name,class,acquired_date,cost\nBarn,Buildings,2019-05-01,1000\n").encode(), "text/csv")})
+    assert "flash--warning" not in mapped.text  # nothing is missing: the acquired date stands in
+    form = {"csv_ref": mapped.text.split('name="csv_ref" value="', 1)[1].split('"', 1)[0],
+            **{f"map__{c}": c for c in ("name", "class", "acquired_date", "cost")}}
+    review = await fa._ui("POST", "/fixed-assets/import/mapped", data=form, follow_redirects=True)
+    assert "/fixed-assets/import/draft/" in str(review.url)
+    assert t("fixed_assets.import_available_from_acquired", rows="1") in review.text

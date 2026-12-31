@@ -345,9 +345,10 @@ def test_every_mapper_caller_states_required_targets():
         fname == "normalize_and_validate_mapping"
         for _p, _n, fname in _mapper_calls(inventory_routes, "*.py")
     ), "the file/agent import must call normalize_and_validate_mapping"
-    # Every column-mapping import page validates its mapping; the scan must see each of them (a blind scan passes nothing).
+    # Every column-mapping import page validates its mapping, the settings and contacts pages through
+    # the shared steps in csv_import; the scan must see each caller (a blind scan passes nothing).
     assert {
-        "ui/routes/accounting_import.py", "ui/routes/settings_import.py", "ui/routes/csv_import.py",
-        "ui/routes/inventory.py", "ui/routes/contacts.py",
+        "ui/routes/accounting_import.py", "ui/routes/csv_import.py",
+        "ui/routes/inventory.py",
         "default_modules/celerp-fixed-assets/celerp_fixed_assets/ui_imports.py",
     } <= callers, callers

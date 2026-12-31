@@ -20,6 +20,7 @@ from celerp.services.business_time import company_today
 from celerp.services.doc_balance import (
     canonical_doc_type, doc_value, is_awaiting_payment, is_open_credit, is_owed, outstanding_balance,
 )
+from celerp.services.expiry import lot_expiry
 from celerp.services.money import document_line_amount, money_text, money_total, to_decimal
 from celerp.services.permissions import require_permission
 from celerp_contacts.references import party_name_sql
@@ -500,13 +501,14 @@ async def purchases_report(
 # Expiring items report
 # ---------------------------------------------------------------------------
 
-@router.get("/expiring", dependencies=[require_permission("view_inventory")], openapi_extra={"x-celerp-agent": True}, summary="List the inventory items expiring within a number of days, soonest first.")
+@router.get("/expiring", dependencies=[require_permission("view_inventory")], openapi_extra={"x-celerp-agent": True}, summary="List the inventory items that have expired or expire within a number of days, soonest first.")
 async def expiring_items(
     days: int = 30,
     company_id: uuid.UUID = Depends(get_current_company_id),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
-    """Items expiring within `days` days, sorted by soonest first."""
+    """Stock on hand that has expired (past its date, or marked Expired) or expires within
+    `days` days (services.expiry.lot_expiry), soonest first."""
     rows = (
         await session.execute(
             select(Projection).where(
@@ -517,31 +519,26 @@ async def expiring_items(
     ).scalars().all()
 
     today = await company_today(session, company_id)
-    cutoff = today + timedelta(days=days)
     lines = []
 
     for row in rows:
         state = row.state
-        exp_str = state.get("expires_at")
-        if not exp_str:
-            continue
-        try:
-            exp = date.fromisoformat(str(exp_str)[:10])
-        except ValueError:
-            continue
-        days_remaining = (exp - today).days
-        if days_remaining > days:
+        standing = lot_expiry(state, today, days)
+        if standing is None:
             continue
         lines.append({
             "entity_id": row.entity_id,
             "sku": state.get("sku"),
             "name": state.get("name"),
             "category": state.get("category"),
-            "expires_at": exp.isoformat(),
-            "days_remaining": days_remaining,
+            "expires_at": standing.expires_on.isoformat() if standing.expires_on else None,
+            "days_remaining": standing.days_left,
+            "expired": standing.expired,
             "location_id": str(row.location_id) if row.location_id else None,
             "status": state.get("status"),
         })
 
-    lines.sort(key=lambda x: x["days_remaining"])
-    return {"as_of": today.isoformat(), "days_threshold": days, "count": len(lines), "lines": lines}
+    lines.sort(key=lambda x: (not x["expired"], x["days_remaining"] if x["days_remaining"] is not None else -10**9))
+    expired = sum(1 for line in lines if line["expired"])
+    return {"as_of": today.isoformat(), "days_threshold": days, "count": len(lines),
+            "expired_count": expired, "expiring_count": len(lines) - expired, "lines": lines}

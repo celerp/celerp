@@ -28,6 +28,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp.services.business_time import business_today
+from celerp.services.expiry import EXPIRING_DAYS, lot_expiry
 from celerp.services.doc_balance import doc_value, is_overdue_document, outstanding_balance
 from celerp.services.money import money_display, money_text, to_decimal, to_float
 
@@ -42,7 +43,6 @@ _SAFETY = 0                  # extra safety buffer on the suggested reorder_poin
 # Daily-scan gating (mirror the connector scheduler idiom).
 _CHECK_INTERVAL_SECONDS = 3600      # loop wakes hourly
 _SCAN_HOUR_UTC = 8                  # a day's scan is due from this UTC hour on
-_EXPIRING_WINDOW_DAYS = 30          # expiring-lot look-ahead window
 
 # Outbound event types, where each stores its quantity in the ledger `data`, and its sign:
 # stock given back after it was consumed no longer counts as used.
@@ -166,28 +166,16 @@ async def _detect_low_stock(session: AsyncSession, company) -> list[dict]:
 
 
 async def _detect_expiring(session: AsyncSession, company) -> list[dict]:
-    """In-stock items whose ``expires_at`` falls within the company's window."""
-    from datetime import date
-
-    cutoff = business_today((company.settings or {}).get("timezone")) + timedelta(days=_EXPIRING_WINDOW_DAYS)
-    rows = await _projections(session, company, "item")
+    """Stock on hand that has expired or expires within ``EXPIRING_DAYS`` (services.expiry)."""
+    today = business_today((company.settings or {}).get("timezone"))
     out: list[dict] = []
-    for r in rows:
+    for r in await _projections(session, company, "item"):
         st = r.state or {}
-        if (st.get("status") or "available") != "available":
-            continue
-        if float(st.get("quantity", 0) or 0) <= 0:
-            continue
-        exp_str = st.get("expires_at")
-        if not exp_str:
-            continue
-        try:
-            exp = date.fromisoformat(str(exp_str)[:10])
-        except (TypeError, ValueError):
-            continue
-        if exp <= cutoff:
+        standing = lot_expiry(st, today, EXPIRING_DAYS)
+        if standing is not None:
             out.append({"entity_id": r.entity_id, "name": st.get("name") or st.get("sku"),
-                        "expires_at": str(exp_str)[:10], "quantity": float(st.get("quantity", 0) or 0)})
+                        "expires_at": standing.expires_on.isoformat() if standing.expires_on else None,
+                        "expired": standing.expired, "quantity": float(st.get("quantity", 0) or 0)})
     return out
 
 
@@ -212,7 +200,9 @@ def _low_line(it: dict) -> str:
 
 
 def _exp_line(it: dict) -> str:
-    return f"{it.get('name')} - expires {it['expires_at']} ({it['quantity']:g} on hand)"
+    when = f"expired {it['expires_at']}" if it["expired"] and it["expires_at"] else (
+        "expired" if it["expired"] else f"expires {it['expires_at']}")
+    return f"{it.get('name')} - {when} ({it['quantity']:g} on hand)"
 
 
 def _ovd_line(it: dict) -> str:
@@ -240,7 +230,7 @@ class _AlertCheck:
 # row here + its detect function; the scan loop, latch, and digest need no change.
 _CHECKS: tuple[_AlertCheck, ...] = (
     _AlertCheck("reorder_alerts_enabled", "reorder_alerted_ids", "Low stock", _detect_low_stock, _low_line, _low_urgent),
-    _AlertCheck(None, "expiring_alerted_ids", "Expiring soon", _detect_expiring, _exp_line),
+    _AlertCheck(None, "expiring_alerted_ids", "Expired or expiring soon", _detect_expiring, _exp_line),
     _AlertCheck(None, "overdue_alerted_ids", "Overdue invoices", _detect_overdue, _ovd_line),
 )
 

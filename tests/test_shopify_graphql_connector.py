@@ -249,7 +249,7 @@ async def test_graphql_products_parity(ctx):
     calls: list = []
     with respx.mock(assert_all_called=False) as mock:
         mock.post(GRAPHQL).mock(side_effect=_graphql_store(calls))
-        got = await ShopifyConnector()._store_products(ctx, None)
+        got, _ = await ShopifyConnector()._store_products(ctx, None)
 
     # The REST view of the same store, reduced exactly as the connector reduced it until now.
     expected = [
@@ -388,7 +388,7 @@ def _stock_row(n: int, quantity: float, *, variant: int | None = None, sku: str 
     item = SimpleNamespace(entity_id=f"item:{n}", state={
         "sku": sku or f"A{n}", "name": f"Mug {n}", "quantity": quantity,
         "external_links": {"shopify": copy.deepcopy(link)}})
-    return _outbound_row(item, "shopify", float(quantity), 1)
+    return _outbound_row(item, "shopify", float(quantity))
 
 
 def _variant(n: int, *, tracked=True, locations=(999,), available=7) -> dict:
@@ -437,6 +437,8 @@ async def _push_stock(ctx, book, calls, *, reviewed=None, answer=None, **store):
         side_effect = answer(side_effect)
     with patch("celerp.connectors.upsert.list_items_with_external_id", new=AsyncMock(return_value=book.rows())), \
             patch("celerp.connectors.upsert.record_link_push", new=book.record), \
+            patch("celerp.connectors.upsert.items_awaiting_shop_sync", new=AsyncMock(return_value=[])), \
+            patch("celerp.connectors.upsert.repeated_sku_entries", new=AsyncMock(return_value=[])), \
             patch("celerp.connectors.upsert.first_sync_reviewed_stock", create=True,
                   new=AsyncMock(return_value=reviewed or {})):
         with respx.mock(assert_all_called=False) as mock:
@@ -1002,7 +1004,7 @@ async def test_graphql_401_refetches_token_once(ctx, monkeypatch):
     calls: list = []
     with respx.mock(assert_all_called=False) as mock:
         mock.post(GRAPHQL).mock(side_effect=_graphql_store(calls, refuse_tokens={"shpat_old"}))
-        got = await ShopifyConnector()._store_products(ctx, None)
+        got, _ = await ShopifyConnector()._store_products(ctx, None)
     assert refetch.await_count == 1
     assert refetch.await_args.args[:2] == ("test-co", "shopify")
     assert [c[0] for c in calls][:2] == ["shpat_old", "shpat_new"]

@@ -185,7 +185,8 @@ FOLDER = launch.FILE_ATTRIBUTE_DIRECTORY
     (FOLDER, "S-1-5-21-9", "", "has an access list Celerp cannot read ()"),
     (FOLDER | launch.FILE_ATTRIBUTE_REPARSE_POINT, None, None, "is a link to another place"),
     (0x20, None, None, "is not a folder"),  # FILE_ATTRIBUTE_ARCHIVE: a file
-    (launch.INVALID_FILE_ATTRIBUTES, None, None, "is not a folder"),
+    # Windows could not say what is there: it may be the user's own folder.
+    (launch.INVALID_FILE_ATTRIBUTES, None, None, "cannot be read"),
 ])
 def test_a_private_folder_found_in_place_is_used_only_when_it_is_the_users_own_and_private(
         attributes, owner, dacl, problem):

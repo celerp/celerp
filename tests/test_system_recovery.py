@@ -136,6 +136,18 @@ def _cleared(r: httpx.Response, name: str) -> bool:
     return False
 
 
+async def test_every_restore_button_asks_the_same_question():
+    """A recovery point's Restore button says what is replaced and asks for nothing the
+    dialog, which has only Cancel and Confirm, cannot take."""
+    from celerp_backup.routes import _backup_table
+    from fasthtml.common import to_xml
+    from ui.i18n import t
+
+    page = to_xml(_backup_table([{"id": "snap-1", "created_at": "2026-01-02T03:04:05+00:00", "size_bytes": 1}]))
+    question = re.search(r'hx-confirm="([^"]*)"', page).group(1)
+    assert question == t("system_recovery.confirm", "en")
+
+
 # ── Page and access ──────────────────────────────────────────────────────────
 
 async def test_system_recovery_page_install_owner_only(ui, real_engine):
@@ -514,7 +526,7 @@ async def test_system_recovery_warns_when_no_safety_point_can_be_made(real_engin
     monkeypatch.setattr(backup_import, "make_safety_archive", make_safety_archive)
     monkeypatch.setattr(settings, "backup_encryption_key", None)
 
-    async def _no_export():
+    async def _no_export(**_):
         raise RuntimeError("pg_dump not found in PATH")
 
     monkeypatch.setattr(backup_export, "export_full", _no_export)
@@ -660,3 +672,12 @@ async def test_a_settings_action_refused_while_changes_are_paused_reads_in_the_u
     assert german != UNKNOWN.refusal()["message"]
     assert german in page
     assert "message_key" not in page and "message-key" not in page and "held_back." not in page
+
+
+async def test_the_backup_list_shows_the_whole_date_of_each_backup():
+    """A backup from last year must not read like one from this year."""
+    from fasthtml.common import to_xml
+    from celerp_backup.routes import _backup_table
+
+    page = to_xml(_backup_table([{"id": "b1", "size_bytes": 1, "created_at": "2025-12-23T02:05:00+00:00"}]))
+    assert "2025-12-23 02:05" in page

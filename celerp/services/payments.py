@@ -3379,13 +3379,21 @@ async def report_recoveries(session) -> int | None:
             return None
         recovery.generation = generation
         await session.commit()
-    return await session.scalar(select(func.max(PaymentRecovery.generation))) or 0
+    # Books an earlier version restored may still hold another computer's higher generations.
+    return await session.scalar(select(PaymentRecovery.generation).order_by(
+        PaymentRecovery.created_at.desc()).limit(1)) or 0
 
 
-def record_recovery(session, company_ids: list) -> None:
+async def record_recovery(session, company_ids: list) -> None:
     """Record, in the restore's own transaction, that a System Recovery restore brought
     back *company_ids*; ``report_recoveries`` tells Celerp Connect, which delivers again
-    every payment the installation ever recorded."""
+    every payment the installation ever recorded. The restores the backup itself lists
+    may be another computer's, and this one covers every company, so they are dropped
+    first, in a transaction of their own: ``report_recoveries`` updates these rows on a
+    second connection, so nothing waits for another lock while it holds one of them. A
+    restore stopped between the two is finished from its start."""
+    await session.execute(delete(PaymentRecovery))
+    await session.commit()
     session.add(PaymentRecovery(recovery_id=uuid.uuid4(), company_ids=sorted(str(c) for c in company_ids)))
 
 
@@ -3538,15 +3546,18 @@ async def disconnect() -> dict | None:
 
 async def billing_portal_url() -> str | None:
     """Stripe Billing Portal URL for the merchant's Celerp subscription (cancel,
-    change card, invoices). None if the relay is unreachable or no billing
-    account is linked to this instance."""
+    change card, invoices). None if the portal cannot be opened right now; a 404
+    refusal when this account has no subscription."""
+    from fastapi import HTTPException
     from celerp.services.cloud_entitlement import authenticated_request
     try:
         response = await authenticated_request("POST", "/billing/portal", json={})
     except Exception as exc:
         log.warning("billing portal request failed: %s", exc)
         return None
-    if response is None or response.status_code != 200:
+    if response is None or response.status_code == 404:
+        raise HTTPException(status_code=404, detail=t("error.no_subscription"))
+    if response.status_code != 200:
         return None
     data = response.json()
     return data.get("portal_url") if isinstance(data, dict) else None

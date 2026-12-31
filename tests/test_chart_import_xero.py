@@ -14,6 +14,7 @@ with broken parents says which rows and why.
 
 from __future__ import annotations
 
+import asyncio
 import csv
 import io
 import json
@@ -26,6 +27,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from celerp.importers.tabular import MAPPING_SKIP
+from ui import import_runs
 
 _FIXTURES = Path(__file__).parent / "fixtures" / "xero"
 _XERO = _FIXTURES / "ChartOfAccounts.csv"
@@ -121,6 +123,14 @@ async def _import_file(owner: dict, content: bytes, filename: str = "ChartOfAcco
         ui.cookies.update(cookies)
         r = await ui.post("/accounting/import/chart/confirm", data={"csv_ref": ref})
         assert r.status_code == 200, r.text
+        if 'id="import-progress"' in r.text:  # a long import answers with its progress first
+            # Requests share one database session here, so nothing is asked while the import still writes.
+            if (run := import_runs.runs.get(ref)) is not None:
+                await asyncio.wait([run.task])
+            ui.cookies.update(cookies)
+            r = await ui.get(f"/import/progress/{ref}/bar")
+            assert r.status_code == 200, r.text
+            assert 'id="import-progress"' not in r.text, r.text
         return fix_page, r.text, ref
 
 

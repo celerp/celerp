@@ -68,7 +68,7 @@ async def _api_and_page(store_owner, name: str) -> tuple[int, dict, str]:
     r = await store_owner.api.get(f"/connectors/{name}/first-sync/preview",
                                   params={"orders_from": "2026-05-20"}, headers=headers)
     page = (await store_owner.ui.get(f"/settings/connectors/{name}/first-sync",
-                                     params={"orders_from": "2026-05-20"})).text
+                                     params={"orders_from": "2026-05-20", "fragment": "1"})).text
     return r.status_code, r.json(), page
 
 

@@ -1,8 +1,7 @@
 # Copyright (c) 2026 Noah Severs
 # SPDX-License-Identifier: BUSL-1.1
 """A stock change reviewed on a Shopify store's first sync reaches the store: Start turns
-on the outbound sync of each item whose store count the person saw becoming Celerp's, and
-of no other item."""
+on the outbound sync of each matched item, whether its count changes now or agrees."""
 from __future__ import annotations
 
 import asyncio
@@ -71,4 +70,4 @@ async def test_reviewed_stock_change_is_pushed(store_owner, real_engine, monkeyp
     async with maker(real_engine)() as s:
         flags = {e: (await s.get(Projection, (store_owner.cid, e))).is_sync_to_shopify
                  for e in ("item:small", "item:large")}
-    assert flags == {"item:small": True, "item:large": None}  # Large's count was not reviewed as a change
+    assert flags == {"item:small": True, "item:large": True}  # Large's count agrees: its later changes go out too

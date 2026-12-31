@@ -371,6 +371,10 @@ _WRITERS = {
     ("celerp/projections/engine.py", "Projection("): "the apply core every event goes through",
     ("celerp/projections/engine.py", "await session.execute(delete(Projection).where(Projection.company_id == company))"):
         "rebuild from the ledger, whose events were each judged when written",
+    ("celerp/projections/engine.py", "await session.execute(delete(Projection).where(*these))"):
+        "a rebuild writes each batch of replayed records once",
+    ("celerp/projections/engine.py", "await session.execute(insert(Projection), list(records.values()))"):
+        "a rebuild writes each batch of replayed records once",
     ("celerp/projections/engine.py", "row.state = state"):
         "a rebuild gives a record back the amounts it was booked at and keeps them on its last ledger entry, "
         "so every later replay yields the same record",

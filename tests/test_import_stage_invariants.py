@@ -170,19 +170,27 @@ def _calls(fn: ast.AST) -> set[str]:
     return names
 
 
+def _post_routes(path):
+    """Each POST route handler in ``path``: (node, its routes, the names it calls). A route that
+    hands its work to a function of its own module calls what that function calls too."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    helpers = {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        routes = [p for p in map(_route_path, node.decorator_list) if p]
+        if routes:
+            called = _calls(node)
+            yield node, routes, called | {c for h in called & helpers.keys() for c in _calls(helpers[h])}
+
+
 def _staging_confirm_routes() -> set[str]:
     """Every UI POST route that discards a stage, or confirms an import read from one."""
     found = set()
     for path in sorted((_REPO / "ui" / "routes").glob("*.py")):
         if path.name == "csv_import.py":
             continue
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            routes = [p for p in map(_route_path, node.decorator_list) if p]
-            if not routes:
-                continue
-            called = _calls(node)
+        for _node, routes, called in _post_routes(path):
             for route in routes:
                 if "discard_import_csv" in called or (
                     route.endswith("/confirm") and "resolve_import_csv" in called

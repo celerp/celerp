@@ -10,7 +10,7 @@ import math
 import re
 import unicodedata
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Select, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from celerp.accounting_roles import LOT_ACCOUNT_FIELD, Refused, catalog_refusal, refusal
+from celerp.accounting_roles import LOT_ACCOUNT_FIELD, ON_BOOKS_FIELD, Refused, catalog_refusal, refusal
 from celerp.connectors.ownership import PRODUCT_CHANNEL_PLATFORMS
 from celerp.services.currencies import KNOWN_CURRENCY_CODES
 from celerp.events.engine import emit_event, find_event_by_idempotency
@@ -36,6 +36,7 @@ from celerp.inventory_codes import (
     validate_rfid_epc,
     validate_sku,
 )
+from celerp.db import among
 from celerp.models.company import Company, Location
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
@@ -50,6 +51,7 @@ from celerp.services.money import (Booked, allocate_pro_rata, booked_shares, cur
                                    to_stored_float, unit_price_from_total, unstorable_refusal)
 from celerp.services.company_lock import holds_company_lock, lock_company, lock_projections, locked_company
 from celerp.services.physical_codes import code_in_use, lock_item_code_namespace
+from celerp.services.locations import default_location
 from celerp.services.lot_origin import (
     DELETED,
     book_lot_value,
@@ -115,6 +117,7 @@ _CHILD_RESET_FIELDS: frozenset[str] = frozenset({
     "_catalog_sku_aliases",  # internal catalog-anchor SKU history never belongs on a lot
     # Quantity / cost - set by split math or pricing events
     "quantity",
+    "reserved_quantity",
     "weight",
     "pieces",
     "cost_total",
@@ -124,8 +127,11 @@ _CHILD_RESET_FIELDS: frozenset[str] = frozenset({
     "landed_costs",
     GOODS_COST_UNKNOWN,
     # Status - children start as available regardless of parent's terminal status, so
-    # they never carry the parent's document or line pairing either
+    # they never carry the parent's document or line pairing, nor what an Expire or
+    # Archive of the parent recorded (projections._keep_on_books)
     "status",
+    "is_expired",
+    ON_BOOKS_FIELD,
     "status_doc_id",
     "status_doc_number",
     "status_line_entity_id",
@@ -1328,6 +1334,47 @@ def _select_external_anchor(rows: list[Projection], platform: str, product_id: s
     )
 
 
+class CatalogItems:
+    """A company's items read once, to look up many store products in (resolve_external_product):
+    for each product the rows its own two reads would give."""
+
+    def __init__(self, rows: Iterable[Projection]):
+        self.rows = list(rows)
+        self._claiming: dict[tuple[str, str], dict[str, Projection]] = {}
+        self._by_sku: dict[str, list[Projection]] = {}
+        for row in self.rows:
+            state = row.state or {}
+            links = state.get("external_links")
+            for platform, link in (links.items() if isinstance(links, dict) else ()):
+                if isinstance(link, dict) and link.get("product_id") is not None:
+                    self._claim(platform, str(link["product_id"]), row)
+            # A legacy connector key names its product as "<platform>:<product>[:<more>]".
+            idem = state.get("idempotency_key")
+            if isinstance(idem, str) and ":" in idem:
+                platform, rest = idem.split(":", 1)
+                parts = rest.split(":")
+                for n in range(1, len(parts) + 1):
+                    self._claim(platform, ":".join(parts[:n]), row)
+            if (key := normalize_sku(state.get("sku"))):
+                self._by_sku.setdefault(key, []).append(row)
+
+    def _claim(self, platform: str, product_id: str, row: Projection) -> None:
+        self._claiming.setdefault((platform, product_id), {})[row.entity_id] = row
+
+    def claiming(self, platform: str, product_id: str) -> list[Projection]:
+        """The rows _external_identity_candidates selects."""
+        return list(self._claiming.get((platform, product_id), {}).values())
+
+    def with_sku(self, norm_sku: str) -> list[Projection]:
+        """The rows whose SKU normalizes to ``norm_sku``."""
+        return self._by_sku.get(norm_sku, [])
+
+
+async def read_catalog_items(session: AsyncSession, company_id) -> CatalogItems:
+    return CatalogItems(await session.scalars(select(Projection).where(
+        Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == "item")))
+
+
 async def resolve_external_product(
     session: AsyncSession,
     company_id,
@@ -1335,12 +1382,15 @@ async def resolve_external_product(
     product_id: str,
     variation_id: str | None = None,
     sku: str | None = None,
+    *,
+    items: CatalogItems | None = None,
 ) -> Projection | None:
-    """Resolve external identity first, then one unambiguous catalog SKU."""
+    """Resolve external identity first, then one unambiguous catalog SKU. A caller that looks
+    up many products gives the company's ``items`` read once (read_catalog_items)."""
     from celerp.connectors.product_links import external_link_for_state
     cid = uuid.UUID(str(company_id))
     product_id = str(product_id)
-    linked_rows = (await session.execute(
+    linked_rows = items.claiming(platform, product_id) if items is not None else (await session.execute(
         _external_identity_candidates(cid, platform, product_id)
     )).scalars().all()
     linked = _select_external_anchor(linked_rows, platform, product_id, variation_id)
@@ -1350,14 +1400,17 @@ async def resolve_external_product(
     norm_sku = normalize_sku(sku)
     if not norm_sku:
         return None
-    sku_query = select(Projection).where(
-        Projection.company_id == cid,
-        Projection.entity_type == "item",
-    )
-    narrowing = _sku_narrowing({norm_sku})
-    if narrowing is not None:
-        sku_query = sku_query.where(or_(*narrowing))
-    sku_rows = (await session.execute(sku_query)).scalars().all()
+    if items is not None:
+        sku_rows = items.with_sku(norm_sku)
+    else:
+        sku_query = select(Projection).where(
+            Projection.company_id == cid,
+            Projection.entity_type == "item",
+        )
+        narrowing = _sku_narrowing({norm_sku})
+        if narrowing is not None:
+            sku_query = sku_query.where(or_(*narrowing))
+        sku_rows = (await session.execute(sku_query)).scalars().all()
     candidates = [
         r for r in sku_rows
         if _is_product_anchor_state(r.state or {})
@@ -1382,6 +1435,24 @@ async def resolve_external_product(
     return None
 
 
+async def _stated_links(
+    session: AsyncSession, row: Projection, platform: str, product_id: str, variation_id: str | None
+) -> list[tuple[dict, datetime]]:
+    """Every link of ``row`` to this ``platform`` product its ledger states, oldest first, with
+    when it was stated. A detached link stands here only."""
+    from celerp.connectors.product_links import external_link_for_state
+
+    events = await session.execute(
+        select(LedgerEntry.event_type, LedgerEntry.data, LedgerEntry.ts)
+        .where(LedgerEntry.company_id == row.company_id, LedgerEntry.entity_id == row.entity_id,
+               LedgerEntry.event_type.in_(("item.created", "item.updated")))
+        .order_by(LedgerEntry.id))
+    links = [(external_link_for_state(data if event_type == "item.created" else {
+        key: change.get("new") for key, change in (data.get("fields_changed") or {}).items()}, platform), ts)
+        for event_type, data, ts in events]
+    return [(link, ts) for link, ts in links if _same_external_identity(platform, link, product_id, variation_id)]
+
+
 async def external_stock_read_at(session: AsyncSession, row: Projection, platform: str) -> datetime | None:
     """When the store's stock figure that ``row``'s link to its ``platform`` product started from
     was read. A link made before that moment was recorded on it (``stock_read_at``) takes the
@@ -1391,18 +1462,81 @@ async def external_stock_read_at(session: AsyncSession, row: Projection, platfor
     link = external_link_for_state(row.state or {}, platform)
     if link.get("stock_read_at"):
         return datetime.fromisoformat(link["stock_read_at"])
-    product_id, variation_id = external_identity_key(platform, link)
+    stated = await _stated_links(session, row, platform, *external_identity_key(platform, link))
+    return stated[0][1] if stated else None
+
+
+# What a link records of the moment its item's count started from, one of the two (_count_moment).
+_COUNT_MOMENT_KEYS = ("own_count_at", "stock_read_at")
+
+
+async def _count_moment(
+    session: AsyncSession, row: Projection, platform: str, product_id: str, variation_id: str | None
+) -> dict:
+    """The moment the count of an item Celerp has started from, as its link to this product
+    records it: ``own_count_at`` for a count of Celerp's own, ``stock_read_at`` for the store's
+    figure. Linking never counts anything, so the same store product linked again, after a
+    disconnect or in a restored company, keeps the moment it had, and a link moved to another
+    product of the store hands it on as Celerp's own: the old product's figure says nothing of
+    the other's orders. Otherwise Celerp's count, as it is now, is what the link starts from."""
+    from celerp.connectors.product_links import external_link_for_state
+
+    link = external_link_for_state(row.state or {}, platform)
+    moved = bool(link) and not _same_external_identity(platform, link, product_id, variation_id)
+    known = None
+    if moved or not link:
+        if stated := await _stated_links(session, row, platform, product_id, variation_id):
+            link, known, moved = stated[-1][0], stated[0][1], False
+    if not link:
+        return {"own_count_at": datetime.now(timezone.utc).isoformat()}
+    if own := link.get("own_count_at"):
+        return {"own_count_at": own}
+    read = link.get("stock_read_at")
+    if not read and (known := known or await external_stock_read_at(session, row, platform)):
+        read = known.isoformat()
+    return {"own_count_at" if moved else "stock_read_at": read} if read else {}
+
+
+async def _last_person_count(session: AsyncSession, row: Projection) -> datetime | None:
+    """When a person last stated what lies on the shelf of ``row``: a quantity they set on the item,
+    or a stock audit not undone since. Every other writer of a quantity (a split, a production run,
+    a receipt, a return, a store, a migration) names itself in its source or metadata and only moves
+    the figure; so does a new sell unit, which restates it."""
     events = await session.execute(
-        select(LedgerEntry.event_type, LedgerEntry.data, LedgerEntry.ts)
+        select(LedgerEntry.event_type, LedgerEntry.data, LedgerEntry.source, LedgerEntry.metadata_, LedgerEntry.ts)
         .where(LedgerEntry.company_id == row.company_id, LedgerEntry.entity_id == row.entity_id,
-               LedgerEntry.event_type.in_(("item.created", "item.updated")))
+               LedgerEntry.event_type.in_(("item.quantity.adjusted", "item.updated")),
+               LedgerEntry.source.in_(("api", "audit")))
         .order_by(LedgerEntry.id))
-    for event_type, data, ts in events:
-        stated = data if event_type == "item.created" else {
-            key: change.get("new") for key, change in (data.get("fields_changed") or {}).items()}
-        if _same_external_identity(platform, external_link_for_state(stated, platform), product_id, variation_id):
-            return ts
-    return None
+    counts: list[tuple[str | None, datetime]] = []
+    for event_type, data, source, metadata, ts in events:
+        if source == "audit":
+            audit = data.get("source_list_id")
+            if data.get("reason") == "audit_undo":
+                counts = [count for count in counts if count[0] != audit]
+            else:
+                counts.append((audit, ts))
+        elif not metadata:
+            changed = data.get("fields_changed") or {}
+            if event_type == "item.quantity.adjusted" or ("quantity" in changed and "sell_by" not in changed):
+                counts.append((None, ts))
+    return counts[-1][1] if counts else None
+
+
+async def count_started_at(session: AsyncSession, row: Projection, platform: str) -> tuple[datetime | None, bool]:
+    """When the count ``row``'s stock goes on from was taken, and whether it is Celerp's own: the
+    moment its ``platform`` link records (_count_moment), or a person's later count. Read at each
+    draw, since a count can be made, and an audit undone, long after the link."""
+    from celerp.connectors.product_links import external_link_for_state
+
+    link = external_link_for_state(row.state or {}, platform)
+    moment = await _count_moment(session, row, platform, *external_identity_key(platform, link))
+    own = "own_count_at" in moment
+    started = datetime.fromisoformat(next(iter(moment.values()))) if moment else None
+    counted = await _last_person_count(session, row)
+    if counted and (started is None or counted > started):
+        return counted, True
+    return started, own
 
 
 def _connector_event_idem(prefix: str, payload: dict) -> str:
@@ -1456,6 +1590,7 @@ async def upsert_external_product(
     record: "ExternalImportRecord | None" = None,
     opening_operation: str | None = None,
     expected_entity: str | None = ANY_ITEM,
+    shop_sync: bool = False,
 ) -> tuple[str, str | None]:
     """Create or link one external product without making the connector an inventory engine.
 
@@ -1463,14 +1598,20 @@ async def upsert_external_product(
     store changed it since the link last agreed on it (celerp.services.field_fingerprints);
     when Celerp changed it too, Celerp keeps its value and the conflict goes on
     ``record``. An existing item matched by SKU is linked keeping its own values
-    (``link_only``), or taking the store's. With ``create`` False a product with no
+    (``link_only``), or taking the store's. In a first sync (``record.first_sync``) that
+    choice holds for an item found by its link too: kept, each value stays Celerp's and the
+    link agrees on the store's; taken, what the store's values replaced is noted for undo.
+    With ``create`` False a product with no
     match is left alone ("skipped"). ``opening_operation`` names the operation that
     books a created item's opening stock (a first sync's import batch).
     ``expected_entity`` is the item a reviewed preview showed the product resolving to
     (None: created); when the product now resolves otherwise nothing is written
-    ("unreviewed"). ``read_at`` is when the store's figures this call carries were read: a
-    link this call makes records it (``stock_read_at``), the moment from which the store's
-    orders draw the item's stock, since the store's figure counts every order placed before."""
+    ("unreviewed"). ``read_at`` is when the store's figures this call carries were read: the
+    link of an item this call creates records it (``stock_read_at``), the moment from which the
+    store's orders draw the item's stock, since the store's figure counts every order placed
+    before. The link of an existing item, which keeps its count, records the moment that count
+    started from (_count_moment). ``shop_sync`` creates the item
+    with its Shopify sync on; an existing item's is never touched."""
     from celerp.connectors.product_links import external_link_for_state, link_takes_store_changes, variant_key
     from celerp.db import SessionLocal as AsyncSessionLocal
     from celerp.services.field_fingerprints import HELD_KEY, LINK_KEY, fingerprint
@@ -1510,6 +1651,10 @@ async def upsert_external_product(
         )
         legacy_row = None
         legacy_cleaned = False
+        # The moment of the count an item this call links starts from, and whose count it is.
+        counted = {"stock_read_at": read_at} if row is None else {}
+        if row is not None and not (selected_by_identity and _is_product_anchor_state(row.state or {})):
+            counted = await _count_moment(session, row, platform, product_id, variation_id)
         if row is not None and not _is_product_anchor_state(row.state or {}):
             legacy_row = row
             row = await resolve_catalog_anchor_for_item(
@@ -1537,8 +1682,8 @@ async def upsert_external_product(
         }
         if variation_id:
             incoming_link[variant_key(platform)] = variation_id
-        if read_at is not None and not selected_by_identity:
-            incoming_link["stock_read_at"] = read_at
+        if not selected_by_identity:
+            incoming_link.update({key: at for key, at in counted.items() if at})
         remote_fields: dict = {"sku": sku, "name": name}
         if description is not None:
             remote_fields["description"] = description
@@ -1570,6 +1715,8 @@ async def upsert_external_product(
                 data["retail_price"] = sale_price
             if seed_quantity and quantity is not None:
                 data["quantity"] = float(quantity)
+            if shop_sync:
+                data["is_sync_to_shopify"] = True
             event_idem = _connector_event_idem(f"{identity}:create", data)
             entry = await emit_event(
                 session, company_id=cid, entity_id=entity_id, entity_type="item",
@@ -1643,8 +1790,16 @@ async def upsert_external_product(
         fingerprints = dict(previous_link.get(LINK_KEY) or {})
         apply: dict = {}
         conflict: list[tuple[str, object, object]] = []  # (field, Celerp's value, the store's)
+        # In a first sync the person chose whose values an item found in Celerp keeps,
+        # however it was found: by its SKU, or by the link an earlier connection left.
+        first_sync = record is not None and record.first_sync is not None
+        keeps_own = first_sync and link_only
         if identity_only:
             pass
+        elif selected_by_identity and keeps_own:
+            # Each value stays Celerp's; the link agrees on the store's, so only what the
+            # store changes from here on comes in.
+            fingerprints.update(agreed)
         elif selected_by_identity:
             # A field the store changed since the link last agreed on it comes in; one
             # Celerp changed too stays Celerp's and waits on a person.
@@ -1663,16 +1818,9 @@ async def upsert_external_product(
             fingerprints = dict(agreed)
             if not link_only:
                 apply = dict(remote_fields)
-            if record is not None:
-                applied = dict(apply)
-                if "sale_price" in apply:
-                    applied["retail_price"] = apply["sale_price"]
-                restore = {key: state.get(key) for key in applied}
-                remote = {"product_id": product_id}
-                if variation_id:
-                    remote[variant_key(platform)] = variation_id
-                await record.attribute(session, linked={
-                    "entity_id": entity_id, "remote": remote, "restore": restore or None, "applied": applied or None})
+        if not selected_by_identity and any(counted.values()):
+            # One moment per link: the one the link being replaced held goes.
+            previous_link = {k: v for k, v in previous_link.items() if k not in _COUNT_MOMENT_KEYS}
         links[platform] = {
             **previous_link,
             **incoming_link,
@@ -1689,7 +1837,7 @@ async def upsert_external_product(
             desired.update(apply)
             if "sale_price" in apply:
                 desired["retail_price"] = apply["sale_price"]
-        if selected_by_identity and not identity_only:
+        if selected_by_identity and not identity_only and not keeps_own:
             store_unit = {key: value for key, value in (("inventory_type", inventory_type), ("sell_by", sell_by))
                           if value is not None}
             # The item keeps its sell unit when a person kept it against this store value
@@ -1702,6 +1850,15 @@ async def upsert_external_product(
                     conflict.append(("sell_by", state.get("sell_by"), sell_by))
                 store_unit = {}
             desired.update(store_unit)
+        if record is not None and not identity_only and (first_sync or not selected_by_identity):
+            # What the store's values replaced, for the undo of this link.
+            applied = {key: value for key, value in desired.items() if key != "external_links"}
+            restore = {key: state.get(key) for key in applied}
+            remote = {"product_id": product_id}
+            if variation_id:
+                remote[variant_key(platform)] = variation_id
+            await record.attribute(session, linked={
+                "entity_id": entity_id, "remote": remote, "restore": restore or None, "applied": applied or None})
         # A field held in a conflict is not sent while it waits on a person (goes_out).
         if conflict:
             links[platform][HELD_KEY] = sorted({key for key, _, _ in conflict})
@@ -1780,7 +1937,8 @@ async def set_external_link(
     require_unlinked: bool = False,
     actor_id=None, source: str = "connector",
 ) -> dict:
-    """Create or replace one channel link without touching any other channel."""
+    """Create or replace one channel link without touching any other channel. The link
+    records the moment the item's count started from (_count_moment)."""
     from celerp.connectors.product_links import external_link_for_state, variant_key
     cid = uuid.UUID(str(company_id))
     await lock_external_identity_namespace(session, cid, platform)
@@ -1801,11 +1959,16 @@ async def set_external_link(
     ):
         raise ExternalLinkConflictError(t("inventory.err_store_product_changed"))
     links = dict(state.get("external_links") or {})
-    normalized = dict(link)
-    normalized["product_id"] = str(normalized["product_id"])
+    normalized = {**link, "product_id": str(link["product_id"])}
     variant = variant_key(platform)
     if normalized.get(variant) not in (None, ""):
         normalized[variant] = str(normalized[variant])
+    identity = external_identity_key(platform, normalized)
+    if current and external_identity_key(platform, current) == identity:
+        moment = {key: current[key] for key in _COUNT_MOMENT_KEYS if current.get(key)}
+    else:
+        moment = await _count_moment(session, row, platform, *identity)
+    normalized = {**moment, **normalized}
     links[platform] = normalized
     if links == (state.get("external_links") or {}):
         return normalized
@@ -2415,6 +2578,35 @@ def _choose_outbound_anchor(candidates: list[Projection], platform: str) -> Proj
     raise ValueError(f"Multiple item rows claim the same {platform} product identity")
 
 
+async def shop_sync_unset(session: AsyncSession, company_id, rows: Iterable[Projection]) -> set[str]:
+    """The items of ``rows`` whose Shopify sync no person has decided: never switched, or
+    switched off by a company restore."""
+    last_off = {entity_id: source for entity_id, source in await session.execute(
+        select(LedgerEntry.entity_id, LedgerEntry.source).where(
+            LedgerEntry.company_id == uuid.UUID(str(company_id)), LedgerEntry.event_type == "shop.sync.disabled",
+        ).order_by(LedgerEntry.id))}
+    return {r.entity_id for r in rows if r.is_sync_to_shopify is None
+            or (r.is_sync_to_shopify is False and last_off.get(r.entity_id) == "restore")}
+
+
+async def items_awaiting_shop_sync(company_id: str) -> list[dict]:
+    """The items linked to Shopify whose sync waits on a person's decision
+    (shop_sync_unset). A store product that a decided item already carries is not among them.
+    Deleted items neither wait nor decide."""
+    from celerp.db import SessionLocal as AsyncSessionLocal
+
+    async with AsyncSessionLocal() as session:
+        rows = [r for r in await session.scalars(select(Projection).where(
+            Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == "item"))
+            if not is_deleted(r.state or {})]
+        unset = await shop_sync_unset(session, company_id, rows)
+    links = {r.entity_id: external_identity_key("shopify", link) for r in rows
+             if (link := _outbound_link(r, "shopify", require_sync_flag=False, inventory_only=True))}
+    decided = {key for entity_id, key in links.items() if entity_id not in unset}
+    return [{"entity_id": r.entity_id, "sku": r.state.get("sku"), "name": r.state.get("name")} for r in rows
+            if r.entity_id in unset and links.get(r.entity_id) not in (None, *decided)]
+
+
 def _outbound_link(
     row: Projection, platform: str, *, require_sync_flag: bool, inventory_only: bool
 ) -> dict | None:
@@ -2433,21 +2625,13 @@ def _outbound_link(
     return link
 
 
-def _outbound_row(
-    anchor: Projection, platform: str, quantity: float, sku_anchor_count: int
-) -> dict:
+def _outbound_row(anchor: Projection, platform: str, quantity: float | None) -> dict:
     from celerp.connectors.product_links import external_link_for_state
+    from celerp.services.field_fingerprints import outgoing_fields
     st = anchor.state or {}
-    if normalize_sku(st.get("sku")) and sku_anchor_count > 1:
-        raise ValueError(
-            f"SKU {st.get('sku')!r} matches multiple catalog product anchors"
-        )
     return {
         "entity_id": anchor.entity_id,
-        "sku": st.get("sku"),
-        "name": st.get("name"),
-        "description": st.get("description"),
-        "sale_price": st.get("sale_price", st.get("retail_price")),
+        **outgoing_fields(st),
         "quantity": quantity,
         "files": st.get("files") or [],
         "inventory_type": st.get("inventory_type", "stocked"),
@@ -2460,9 +2644,12 @@ def _outbound_row(
 def _outbound_totals(
     rows: list[Projection],
 ) -> tuple[dict[str, tuple[str, str]], dict[tuple[str, str], float], dict[str, int]]:
-    """Family keys, sellable quantity per family and product anchors per SKU."""
+    """Family keys, sellable quantity per family (none for a family whose stock Celerp was
+    never given) and product anchors per SKU. A deleted item that no store product is linked to
+    shares its SKU with nothing."""
     from celerp_inventory.projections import is_item_available
 
+    rows = [r for r in rows if not is_deleted(r.state or {}) or (r.state or {}).get("external_links")]
     roots_by_sku: dict[str, int] = {}
     family_keys = _family_keys(rows)
     sellable_by_family: dict[tuple[str, str], float] = {}
@@ -2472,35 +2659,86 @@ def _outbound_totals(
         if sku_key and _is_product_anchor_state(st):
             roots_by_sku[sku_key] = roots_by_sku.get(sku_key, 0) + 1
         family_key = family_keys.get(r.entity_id)
-        if family_key and is_item_available(st):
+        if family_key and st.get("quantity") is not None:
             sellable_by_family[family_key] = (
                 sellable_by_family.get(family_key, 0.0)
-                + float(st.get("quantity") or 0)
+                + (float(st["quantity"]) if is_item_available(st) else 0.0)
             )
     return family_keys, sellable_by_family, roots_by_sku
 
 
-async def sellable_quantities(session: AsyncSession, company_id) -> dict[str, float]:
-    """Each item's sellable quantity as the stock push sends it: its catalog family's total."""
+def _stock_undivided(row: Projection, sellable_by_family: dict, roots_by_sku: dict[str, int]) -> bool:
+    """Whether stock under the item's SKU could be its own or that of another item with the
+    same SKU, so its sellable quantity is not known."""
+    sku = normalize_sku((row.state or {}).get("sku"))
+    return roots_by_sku.get(sku, 0) > 1 and bool(sellable_by_family.get(("sku", sku)))
+
+
+def _sent_quantities(rows: list[Projection], wanted: Iterable[Projection]) -> dict[str, float | None]:
+    """The quantity a store is sent for each of ``wanted``: its catalog family's sellable total among
+    all the company's ``rows``, None, which is not sent, while it is not known (never given to
+    Celerp, or _stock_undivided)."""
+    family_keys, sellable_by_family, roots_by_sku = _outbound_totals(rows)
+    return {r.entity_id: None if _stock_undivided(r, sellable_by_family, roots_by_sku)
+            else sellable_by_family.get(family_keys.get(r.entity_id)) for r in wanted}
+
+
+async def sellable_quantities(session: AsyncSession, company_id) -> dict[str, float | None]:
+    """Each item's sellable quantity as the stock push sends it (_sent_quantities). A deleted item
+    is not among them."""
     rows = list((await session.execute(select(Projection).where(
         Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == "item",
     ))).scalars().all())
-    family_keys, sellable_by_family, _ = _outbound_totals(rows)
-    return {r.entity_id: sellable_by_family.get(family_keys.get(r.entity_id), 0.0) for r in rows}
+    return _sent_quantities(rows, [r for r in rows if not is_deleted(r.state or {})])
 
 
 def _outbound_rows(
     rows: list[Projection], anchors: list[Projection], platform: str
 ) -> list[dict]:
-    family_keys, sellable_by_family, roots_by_sku = _outbound_totals(rows)
-    return [
-        _outbound_row(
-            r, platform,
-            sellable_by_family.get(family_keys.get(r.entity_id), 0.0),
-            roots_by_sku.get(normalize_sku((r.state or {}).get("sku")), 0),
-        )
-        for r in anchors
-    ]
+    """One row per anchor. The link names the store product, so an item is sent whatever other
+    item repeats its SKU, without a quantity while that is not known (_sent_quantities)."""
+    quantities = _sent_quantities(rows, anchors)
+    return [_outbound_row(r, platform, quantities[r.entity_id]) for r in anchors]
+
+
+def _outbound_anchors(
+    rows: Iterable[Projection], platform: str, *, require_sync_flag: bool, inventory_only: bool
+) -> list[Projection]:
+    """The one item that stands for each store product taking part in outbound sync."""
+    grouped: dict[tuple[str, str | None], list[Projection]] = {}
+    for r in rows:
+        link = _outbound_link(r, platform, require_sync_flag=require_sync_flag, inventory_only=inventory_only)
+        if link is not None:
+            grouped.setdefault(external_identity_key(platform, link), []).append(r)
+    return [_choose_outbound_anchor(candidates, platform) for candidates in grouped.values()]
+
+
+async def items_repeating_sku(company_id: str, platform: str) -> list[dict]:
+    """The items whose stock does not go to ``platform`` because one that sends its stock there
+    has the same SKU: the other items under that SKU without a store product of their own, and
+    the sending item itself (``linked``) while its quantity is not known (_stock_undivided)."""
+    from celerp.connectors.product_links import external_link_for_state
+    from celerp.db import SessionLocal as AsyncSessionLocal
+
+    async with AsyncSessionLocal() as session:
+        rows = list((await session.scalars(select(Projection).where(
+            Projection.company_id == uuid.UUID(str(company_id)), Projection.entity_type == "item"))).all())
+    anchors = {r.entity_id: r for r in _outbound_anchors(
+        rows, platform, require_sync_flag=(platform == "shopify"), inventory_only=True)}
+    _, sellable_by_family, roots_by_sku = _outbound_totals(rows)
+    skus = {normalize_sku((r.state or {}).get("sku")) for r in anchors.values()} - {""}
+    found = []
+    for r in rows:
+        st = r.state or {}
+        if r.entity_id in anchors:
+            if not _stock_undivided(r, sellable_by_family, roots_by_sku):
+                continue
+        elif is_deleted(st) or not (_is_product_anchor_state(st) and normalize_sku(st.get("sku")) in skus) or (
+                external_link_for_state(st, platform) or {}).get("product_id"):
+            continue
+        found.append({"entity_id": r.entity_id, "sku": st.get("sku"), "name": st.get("name"),
+                      "linked": r.entity_id in anchors})
+    return found
 
 
 async def _items_with_external_id(
@@ -2522,18 +2760,8 @@ async def _items_with_external_id(
             )
         )).scalars().all()
 
-    grouped: dict[tuple[str, str | None], list[Projection]] = {}
-    for r in rows:
-        link = _outbound_link(
-            r, platform,
-            require_sync_flag=require_sync_flag, inventory_only=inventory_only,
-        )
-        if link is not None:
-            grouped.setdefault(external_identity_key(platform, link), []).append(r)
-    anchors = [
-        _choose_outbound_anchor(candidates, platform)
-        for candidates in grouped.values()
-    ]
+    anchors = _outbound_anchors(
+        rows, platform, require_sync_flag=require_sync_flag, inventory_only=inventory_only)
     return _outbound_rows(list(rows), anchors, platform)
 
 
@@ -2740,6 +2968,8 @@ class BatchImportResult(_BatchImportResult):
     already_imported: int = 0
     # The import's Import History entry can be undone (ImportBatch.reversible).
     reversible: bool = False
+    # What the items hold that the file does not say (ImportPlan.notes).
+    notes: list[dict] = []
 
 
 class BatchImportRequest(BaseModel):
@@ -3222,9 +3452,9 @@ def _unsupported_item_field_errors(spec: CsvImportSpec, row: dict) -> list[dict]
 _ITEM_CODE_CHECKS = (
     ("sku", validate_sku, "invalid_sku"),
     ("barcode", validate_barcode, "invalid_barcode"),
-    ("gtin", validate_gtin, "invalid_value"),
-    ("rfid_epc", validate_rfid_epc, "invalid_value"),
 )
+# Codes an item can do without: one that is not valid is left out of the item and named.
+_OPTIONAL_CODE_CHECKS = (("gtin", validate_gtin, "GTIN"), ("rfid_epc", validate_rfid_epc, "RFID"))
 
 
 def _item_code_error(row: dict) -> dict | None:
@@ -3238,6 +3468,19 @@ def _item_code_error(row: dict) -> dict | None:
         except Refused as exc:
             return {"field": field, "code": code, **exc.detail}
     return None
+
+
+def _without_invalid_codes(row: dict, n: int, left_out: dict[str, list[str]]) -> dict:
+    """The row with each optional code that is not valid left blank, its text kept in
+    ``left_out`` under the code's name. A blank cell leaves an updated item's own code."""
+    for field, validate, name in _OPTIONAL_CODE_CHECKS:
+        text = str(row.get(field) or "").strip()
+        try:
+            validate(text)
+        except Refused:
+            left_out.setdefault(name, []).append(f"{n} ({text})")
+            row = {**row, field: ""}
+    return row
 
 
 def importable_price_lists(price_lists: list[dict]) -> list[dict]:
@@ -3279,6 +3522,9 @@ class ImportBuild:
     locations_to_create: list[str]
     rows: list[dict]                # input rows with each category resolved to its canonical key
     cost_refused: set[tuple[int, str]]  # (row, cost column) of each cost cell refused unread
+    unit_choices: list[dict]        # {"unit", "rows", "chosen"} for each unit the rows leave blank or the company lacks
+    blank_quantity_rows: list[int]  # new items whose quantity cell is blank
+    left_out_codes: dict[str, list[str]]  # "row (text)" of each optional code left out, by the code's name
 
 
 def import_created_item_id(company_id, key: str) -> str:
@@ -3296,6 +3542,8 @@ async def build_import_records(
     can_change_costs: bool = False,
     create_key: str | None = None,
     skip: frozenset[int] = frozenset(),
+    sell_by_choices: dict[str, str] | None = None,
+    zero_quantity: bool = False,
 ) -> ImportBuild:
     """Transform mapped business rows into semantic item import records.
 
@@ -3320,6 +3568,10 @@ async def build_import_records(
     Rows numbered in ``skip`` (1-based) are the ones the user excluded: they are
     neither checked nor written, and every other row keeps its own number.
 
+    ``sell_by_choices`` are the units the user chose for the rows that state none ("") or
+    one the company has not set up; ``zero_quantity`` starts new items whose quantity cell
+    is blank at zero. Both kinds of row are reported whether or not they are settled.
+
     Under the company lock (an import commit) the rows the plan depends on are
     pinned until that commit, in a stable order: the company's locations FOR
     SHARE and the upsert targets FOR UPDATE. A concurrent item edit or location
@@ -3333,14 +3585,8 @@ async def build_import_records(
     loc_rows = (await session.execute(loc_query)).scalars().all()
     location_map: dict[str, str] = {loc.name: str(loc.id) for loc in loc_rows}
 
-    default_location_id: str | None = None
-    if len(loc_rows) == 1:
-        default_location_id = str(loc_rows[0].id)
-    else:
-        for loc in loc_rows:
-            if loc.is_default:
-                default_location_id = str(loc.id)
-                break
+    default = default_location(loc_rows)
+    default_location_id = str(default.id) if default else None
 
     loc_names_needed: list[str] = []
     for n, row in enumerate(rows, start=1):
@@ -3373,9 +3619,9 @@ async def build_import_records(
         skus = {str(r.get("sku") or "").strip() for r in rows} - {""}
         predicates = []
         if barcodes:
-            predicates.append(Projection.state["barcode"].as_string().in_(barcodes))
+            predicates.append(among(Projection.state["barcode"].as_string(), barcodes))
         if skus:
-            predicates.append(Projection.state["sku"].as_string().in_(skus))
+            predicates.append(among(Projection.state["sku"].as_string(), skus))
         if predicates:
             match_query = select(Projection).where(
                 Projection.company_id == company_id,
@@ -3405,6 +3651,19 @@ async def build_import_records(
     errors: list[dict] = []
     cost_refused: set[tuple[int, str]] = set()
     resolved_rows: list[dict] = []
+    unit_choices: dict[str, dict] = {}
+    blank_quantity_rows: list[int] = []
+    left_out_codes: dict[str, list[str]] = {}
+    item_defaults = functools.cache(category_item_defaults)  # each lookup asks the disk where the library is
+
+    def _chosen_unit(written: str, row_no: int) -> str:
+        """The company unit the user chose for rows written ``written``, or ""."""
+        chosen = (sell_by_choices or {}).get(_unit_word(written)) or ""
+        choice = unit_choices.setdefault(_unit_word(written), {
+            "unit": written, "rows": [], "chosen": chosen if chosen in unit_canonical.values() else ""})
+        choice["rows"].append(row_no)
+        return choice["chosen"]
+
     for i, row in enumerate(rows):
         if i + 1 in skip:
             resolved_rows.append(row)
@@ -3419,7 +3678,8 @@ async def build_import_records(
         if code_error:
             errors.append({"row": i + 1, **code_error})
             continue
-        sku =str(row.get("sku", "") or "").strip()
+        row = _without_invalid_codes(row, i + 1, left_out_codes)
+        sku = str(row.get("sku", "") or "").strip()
         name = str(row.get("name", "") or "").strip()
         barcode = str(row.get("barcode", "") or "").strip()
         loc_name = str(row.get("location_name", "") or "").strip()
@@ -3504,7 +3764,7 @@ async def build_import_records(
         # blank, as ordinary item creation does. A default weight unit names the
         # unit of a written weight and is never a conversion. Upserts keep the
         # target's own values for blank cells.
-        defaults = category_item_defaults(category)
+        defaults = item_defaults(category)
         stored = (target.state or {}) if target is not None else {}
         if target is None:
             row = {**row, **{
@@ -3520,6 +3780,11 @@ async def build_import_records(
             or (str(stored.get("sell_by") or "") if target is not None else defaults.get("sell_by"))
             or ""
         )
+        stated = target is None or _has_value(row, "sell_by")
+        if stated and (not sell_by or (unit_canonical and sell_by not in unit_canonical.values())):
+            if chosen := _chosen_unit(sell_by, i + 1):
+                sell_by = chosen
+                row = {**row, "sell_by": chosen}
         # The committer rejects these too; reporting them here keeps preview and
         # commit in agreement on every row.
         if target is None and not sell_by:
@@ -3527,32 +3792,33 @@ async def build_import_records(
                 "row": i + 1,
                 "field": "sell_by",
                 "code": "sell_by_unresolved",
-                "message": "No selling unit: add a sell_by value or use a category that has a default unit",
+                "message": "No selling unit: choose one for the rows without a unit, or enter it in the row",
             })
             continue
-        if (sell_by and unit_canonical and sell_by not in unit_canonical.values()
-                and (target is None or _has_value(row, "sell_by"))):
+        if stated and sell_by and unit_canonical and sell_by not in unit_canonical.values():
             errors.append({
                 "row": i + 1,
                 "field": "sell_by",
                 "code": "sell_by_invalid",
                 "message": (
-                    f"Unit '{sell_by}' is not one of the company's units; add it in "
-                    "Settings > Units, or change the cell to a unit the company has"
+                    f"Unit '{sell_by}' is not one of the company's units; choose a unit for it, "
+                    "or add it in Settings > Units"
                 ),
             })
             continue
         # A mapped quantity column left blank is a missing value, not a zero: a
-        # new item needs one, or the row excluded. With no quantity column mapped
+        # new item needs one, zero on the user's say-so, or the row excluded. With no quantity column mapped
         # an item may start at zero. An upsert keeps the current quantity.
         if target is None and ("quantity" in row or "qty" in row) and not any(
             _has_value(row, k) for k in _AMOUNT_SOURCE_KEYS
         ):
-            errors.append({
-                "row": i + 1, "field": "quantity" if "quantity" in row else "qty", "code": "quantity_blank",
-                "message": "Quantity is blank; enter the quantity on hand, or exclude the row",
-            })
-            continue
+            blank_quantity_rows.append(i + 1)
+            if not zero_quantity:
+                errors.append({
+                    "row": i + 1, "field": "quantity" if "quantity" in row else "qty", "code": "quantity_blank",
+                    "message": "Quantity is blank; enter the quantity on hand, or import blank quantities as 0",
+                })
+                continue
         # A weight-sold item's weight is in its own weight unit when the row gives none.
         if stored.get("weight_unit") and stored.get("weight_unit") == sell_by \
                 and _has_value(row, "weight") and not _has_value(row, "weight_unit"):
@@ -3784,6 +4050,8 @@ async def build_import_records(
     return ImportBuild(
         records=records, record_rows=record_rows, errors=errors,
         locations_to_create=loc_names_needed, rows=resolved_rows, cost_refused=cost_refused,
+        unit_choices=list(unit_choices.values()), blank_quantity_rows=blank_quantity_rows,
+        left_out_codes=left_out_codes,
     )
 
 
@@ -3821,17 +4089,22 @@ class ImportPlan:
     summary_rows: list[int]          # rows named like a total, with no SKU
     duplicate_groups: list[dict]     # {"sku", "rows", "quantity", "conflict"} for each SKU on several rows
     cost_changes: list[dict]         # {"row", "sku", "old", "new"}: each lot whose cost (whole value) the rows change
+    unit_choices: list[dict]         # ImportBuild.unit_choices
+    blank_quantity_rows: list[int]   # ImportBuild.blank_quantity_rows
+    notes: list[dict]                # what the items hold that the file does not say, each a keyed message
     operation_key: str
     semantic_fingerprint: str        # changes whenever what the rows would write changes
 
     @property
     def counts(self) -> dict:
-        """Rows the import creates, updates, leaves out by decision, and is blocked on."""
+        """Rows the import creates, updates, leaves out by decision, and is blocked on. Each row is one of them."""
+        blocked = {e["row"] for e in self.errors if e["row"]}
+        ready = [r["event_type"] for r, n in zip(self.records, self.record_rows) if n not in blocked]
         return {
-            "create": sum(1 for r in self.records if r["event_type"] == "item.created"),
-            "update": sum(1 for r in self.records if r["event_type"] == "item.patched"),
+            "create": ready.count("item.created"),
+            "update": ready.count("item.patched"),
             "excluded": len(self.decisions["exclude"]),
-            "blocked": len({e["row"] for e in self.errors if e["row"]}),
+            "blocked": len(blocked),
         }
 
 
@@ -3850,7 +4123,9 @@ def normalize_import_decisions(decisions: dict | None, row_count: int) -> tuple[
     """The canonical form of a user's row decisions, and an error for each that names no row.
 
     ``exclude`` leaves rows out; ``import_summary`` imports a row that reads as a
-    total as an item; ``separate_lots`` keeps rows sharing a SKU as separate lots.
+    total as an item; ``separate_lots`` keeps rows sharing a SKU as separate lots;
+    ``sell_by`` is the unit chosen for each unit the rows leave blank ("") or the company
+    has not set up; ``zero_quantity`` imports new items with a blank quantity at zero.
     Rows are 1-based ordinals of the mapped rows. The canonical form is sorted
     and duplicate-free, so equal decisions always hash the same.
     """
@@ -3873,6 +4148,10 @@ def normalize_import_decisions(decisions: dict | None, row_count: int) -> tuple[
     canonical["separate_lots"] = sorted(
         {str(sku).strip() for sku in decisions.get("separate_lots") or [] if str(sku).strip()}
     )
+    canonical["sell_by"] = {
+        _unit_word(written): unit for written, unit in (decisions.get("sell_by") or {}).items() if unit
+    }
+    canonical["zero_quantity"] = bool(decisions.get("zero_quantity"))
     return canonical, errors
 
 
@@ -4035,6 +4314,19 @@ async def _planned_cost_change(session: AsyncSession, company_id, record: dict,
     return None, {"old": exported_cost_text(stored.state or {}), "new": figure_text(round_basis(value, refuse=False))}
 
 
+def _import_notes(build: ImportBuild, *, zero_quantity: bool) -> list[dict]:
+    """What the import writes that the file does not state, or leaves out of an item."""
+    notes = [catalog_refusal("inventory.import_code_left_out", field=name, codes=", ".join(texts))
+             for name, texts in build.left_out_codes.items()]
+    notes += [catalog_refusal("inventory.import_unit_chosen", unit=choice["chosen"],
+                              rows=", ".join(map(str, choice["rows"])))
+              for choice in build.unit_choices if choice["chosen"]]
+    if zero_quantity and build.blank_quantity_rows:
+        notes.append(catalog_refusal("inventory.import_quantity_zero",
+                                     rows=", ".join(map(str, build.blank_quantity_rows))))
+    return notes
+
+
 def _semantic_fingerprint(build: ImportBuild, errors: list[dict], decisions: dict) -> str:
     """Hash of what the rows would write: each record's target and data, the errors and decisions.
 
@@ -4083,10 +4375,12 @@ def _summary_rows(rows: list[dict], included: list[int]) -> list[int]:
 
 
 def _identity(row: dict) -> tuple:
-    """What two rows must agree on to be lots of one product: category and prices.
+    """What two rows must agree on to be lots of one product: category and selling prices.
 
-    Lots of one SKU often carry their own names, so the name is not compared."""
-    prices = sorted((k, to_float(v, tolerant=True)) for k, v in row.items() if k.endswith(PRICE_SUFFIXES))
+    Lots of one SKU often carry their own names and are bought at their own costs, so
+    neither is compared."""
+    prices = sorted((k, to_float(v, tolerant=True)) for k, v in row.items()
+                    if k.endswith(PRICE_SUFFIXES) and not is_cost_price_type(k.removesuffix("_total")))
     return (str(row.get("category") or ""), prices)
 
 
@@ -4203,10 +4497,13 @@ async def build_import_plan(
         create_missing_locations=role_has_permission(settings, role, "manage_company_settings"),
         can_change_costs=role_has_permission(settings, role, "view_inventory_costs"),
         create_key=operation_key, skip=frozenset(excluded),
+        sell_by_choices=decisions["sell_by"], zero_quantity=decisions["zero_quantity"],
     )
     # A refused cost cell is not read, so nothing the cell holds is reported about it.
     errors = [e for e in errors if (e["row"], e["field"]) not in build.cost_refused]
-    errors.extend(e for e in build.errors if e not in errors)  # a cell the cell check refused is named once
+    named = {(e["row"], e["field"], e["code"], e["message"]) for e in errors}
+    # A cell the cell check refused is named once.
+    errors.extend(e for e in build.errors if (e["row"], e["field"], e["code"], e["message"]) not in named)
 
     # A SKU shared by rows the import creates is either several lots of one
     # product, kept apart only on the user's say-so, or rows that disagree
@@ -4219,7 +4516,7 @@ async def build_import_plan(
         if group["conflict"]:
             code, message = "duplicate_sku_conflict", (
                 f"SKU '{group['sku']}' is on rows {', '.join(map(str, group['rows']))} with a different "
-                "category or price; correct the rows or exclude the wrong ones"
+                "category or selling price; correct the rows or exclude the wrong ones"
             )
         elif group["sku"] not in decisions["separate_lots"]:
             code, message = "duplicate_sku_lots", (
@@ -4257,6 +4554,8 @@ async def build_import_plan(
         rows=build.rows, records=build.records, record_rows=build.record_rows, errors=errors,
         locations_to_create=build.locations_to_create, decisions=decisions,
         summary_rows=summary_rows, duplicate_groups=duplicate_groups, cost_changes=cost_changes,
+        unit_choices=build.unit_choices, blank_quantity_rows=build.blank_quantity_rows,
+        notes=_import_notes(build, zero_quantity=decisions["zero_quantity"]),
         operation_key=operation_key, semantic_fingerprint=_semantic_fingerprint(build, errors, decisions),
     )
 
@@ -4284,6 +4583,20 @@ async def _create_missing_locations(session: AsyncSession, company_id, names: li
 
 # Records per write_import_batch call; one import still commits once.
 IMPORT_CHUNK = 500
+
+# How far the item imports running in this process are: (company id, idempotency key) ->
+# ("preparing" its rows or "booking" its opening stock, how many are done, how many in all). It is
+# committed whole, so a count here is not a saved row.
+import_progress: dict[tuple[str, str], tuple[str, int, int]] = {}
+import_stops: set[tuple[str, str]] = set()  # the ones among them the person asked to stop
+
+
+def _count_import(key: tuple[str, str], phase: str, done: int, total: int) -> None:
+    """Note how far the item import ``key`` is, or end it, with nothing saved, when it was asked to stop."""
+    if key in import_stops:
+        raise HTTPException(status_code=409, detail={"code": "import_stopped", **refusal(
+            "import.stopped_early", "You stopped the import before any records were saved.")})
+    import_progress[key] = (phase, done, total)
 
 
 async def import_items(
@@ -4358,28 +4671,35 @@ async def import_items(
     user = SimpleNamespace(id=actor_id)
     outcome = ImportOutcome()
     batch_id: str | None = None
-    for i in range(0, len(plan.records), IMPORT_CHUNK):
-        body = BatchImportRequest(
-            records=[ImportRecord(**r) for r in plan.records[i : i + IMPORT_CHUNK]],
-            filename=filename,
-            upsert=upsert,
-        )
-        chunk_outcome, chunk_batch_id = await write_import_batch(
-            session, company_id, user, role, settings, body, operation_key=batch_key,
-        )
-        outcome.records.extend(chunk_outcome.records)
-        outcome.lasting_effects |= chunk_outcome.lasting_effects
-        batch_id = chunk_batch_id or batch_id
-    await recognize_opening_lots(
-        session, company_id, [r.entity_id for r in outcome.records if r.status == "created"], actor_id, batch_id)
-
-    counts = outcome.route_counts(cap_rejections=False)
-    reversible = await _record_reversible(
-        session, batch_id, counts, bool(plan.locations_to_create or schema_changed or outcome.lasting_effects))
-    await session.commit()
+    progress_key = (str(company_id), idempotency_key or batch_key)
+    try:
+        for i in range(0, len(plan.records), IMPORT_CHUNK):
+            _count_import(progress_key, "preparing", i, len(plan.records))
+            body = BatchImportRequest(
+                records=[ImportRecord(**r) for r in plan.records[i : i + IMPORT_CHUNK]],
+                filename=filename,
+                upsert=upsert,
+            )
+            chunk_outcome, chunk_batch_id = await write_import_batch(
+                session, company_id, user, role, settings, body, operation_key=batch_key,
+            )
+            outcome.records.extend(chunk_outcome.records)
+            outcome.lasting_effects |= chunk_outcome.lasting_effects
+            batch_id = chunk_batch_id or batch_id
+        await recognize_opening_lots(
+            session, company_id, [r.entity_id for r in outcome.records if r.status == "created"], actor_id, batch_id,
+            progress=lambda done, total: _count_import(progress_key, "booking", done, total))
+        counts = outcome.route_counts()
+        reversible = await _record_reversible(
+            session, batch_id, counts, bool(plan.locations_to_create or schema_changed or outcome.lasting_effects))
+        await session.commit()
+    finally:
+        import_progress.pop(progress_key, None)
+        import_stops.discard(progress_key)
 
     return BatchImportResult(
         **counts, batch_id=batch_id, already_imported=outcome.count("skipped"), reversible=reversible,
+        notes=plan.notes,
     )
 
 
@@ -4564,6 +4884,47 @@ def new_item_amounts(data: dict, unit_map: dict[str, dict]) -> dict:
     return resolve_item_amounts({}, {k: data[k] for k in ("sell_by", "quantity", "weight") if k in data}, unit_map)
 
 
+async def _standing_receipt(session: AsyncSession, company_id, doc_id: str | None, lot_id: str) -> str | None:
+    """The purchase document that holds the receipt ``doc_id`` made of ``lot_id``: the document
+    itself, or the bill it was converted to. None once that receipt was undone."""
+    from celerp.services.list_behavior import PURCHASE_DOC_TYPES
+
+    seen: set[str] = set()
+    while doc_id and doc_id not in seen:
+        seen.add(doc_id)
+        row = await session.get(Projection, {"company_id": company_id, "entity_id": doc_id})
+        state = (row.state or {}) if row is not None and row.entity_type == "doc" else {}
+        if state.get("status") == "converted":
+            doc_id = state.get("converted_to")
+            continue
+        lots = {*(state.get("received_item_ids") or []),
+                *(x.get("item_id") for x in state.get("received_items") or [])}
+        return doc_id if state.get("doc_type") in PURCHASE_DOC_TYPES and lot_id in lots else None
+    return None
+
+
+async def receiving_document(session: AsyncSession, company_id, lot_id: str) -> str | None:
+    """The purchase document the goods of ``lot_id`` stand on: the one whose receipt brought them
+    in, or brought in the lot they were split off or that a customer returned them from. None when
+    no document did, or when several added to the same lot: which of them a return belongs to is
+    then read off the document, not guessed. A lot a transform made holds other goods."""
+    seen: set[str] = set()
+    while lot_id and lot_id not in seen:
+        seen.add(lot_id)
+        named = (await session.execute(select(LedgerEntry.metadata_["source_doc"].as_string()).where(
+            LedgerEntry.company_id == company_id, LedgerEntry.entity_id == lot_id,
+            LedgerEntry.event_type.in_(("item.created", "item.quantity.adjusted"))).distinct())).scalars().all()
+        docs = {await _standing_receipt(session, company_id, d, lot_id) for d in named} - {None}
+        if docs:
+            return docs.pop() if len(docs) == 1 else None
+        row = await session.get(Projection, {"company_id": company_id, "entity_id": lot_id})
+        state = (row.state or {}) if row is not None else {}
+        if state.get("transformed_from"):
+            return None
+        lot_id = str(state.get("split_from") or state.get("returned_from") or "")
+    return None
+
+
 async def adjust_item_quantity(
     session: AsyncSession,
     company_id,
@@ -4573,6 +4934,7 @@ async def adjust_item_quantity(
     *,
     source: str,
     idempotency_key: str,
+    metadata: dict | None = None,
 ):
     """Set an item's quantity on hand, checked against its selling unit's decimals and
     against what finalized invoices hold of it, read under the lock. Units that leave take
@@ -4601,7 +4963,7 @@ async def adjust_item_quantity(
         location_id=None,
         source=source,
         idempotency_key=idempotency_key,
-        metadata_={},
+        metadata_=metadata or {},
     )
 
 
@@ -4752,7 +5114,10 @@ async def write_import_batch(
         elif event_type == "item.created":
             if primary is not None:
                 if primary.event_type != "item.created" or primary.entity_id != entity_id:
-                    outcome.add(entity_id, "rejected", record_refused(entity_id, "key_reused"))
+                    # A company opened from a copy keeps its import keys and has other ids for new rows.
+                    repeated = _repeats_write(primary, event_type, primary.entity_id, data, status, user.id)
+                    outcome.add(entity_id, "rejected",
+                                record_refused(entity_id, "already_imported" if repeated else "key_reused"))
                     continue
                 if not body.upsert:
                     outcome.add(primary.entity_id, "skipped")
@@ -5072,7 +5437,7 @@ async def commit_import_batch(
            for rec, done in zip(body.records, outcome.records, strict=True)):
         await place_company_stock(session, company_id)
     await session.commit()
-    return BatchImportResult(**outcome.route_counts(cap_rejections=False), batch_id=batch_id)
+    return BatchImportResult(**outcome.route_counts(), batch_id=batch_id)
 
 
 # Statuses hidden from the default inventory view. Users must explicitly request them.

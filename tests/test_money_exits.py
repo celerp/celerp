@@ -19,8 +19,10 @@ keeps every currency's minor units."""
 from __future__ import annotations
 
 import ast
+import io
 import re
 import subprocess
+import tarfile
 from collections import Counter
 from decimal import Decimal
 from functools import lru_cache, reduce
@@ -843,6 +845,7 @@ def app_doors() -> list[tuple[str, str, str]]:
     return out
 
 
+@pytest.mark.timeout(240)  # reads every source file of the app: about 40 s of processor time
 def test_no_money_leaves_money_py_by_another_rule():
     doors, frozen = Counter(app_doors()), Counter(_BASELINE)
     new, fixed = doors - frozen, frozen - doors
@@ -864,11 +867,13 @@ def test_baseline_holds_only_lines_main_already_had():
     base = _git("merge-base", "HEAD", "origin/main")
     assert base.returncode == 0, base.stderr
     sha = base.stdout.strip()
-    missing = []
-    for path, rule, text in sorted(set(_BASELINE)):
-        shown = _git("show", f"{sha}:{path}")
-        if shown.returncode or text not in {ln.strip() for ln in shown.stdout.splitlines()}:
-            missing.append(f"{path} {rule}: {text}")
+    paths = sorted({path for path, _, _ in _BASELINE})
+    # One git process for all of them: each start can take seconds on a slow disk.
+    kept = subprocess.run(["git", "-C", str(REPO), "archive", sha, *paths], capture_output=True)
+    assert kept.returncode == 0, f"the files could not be read at {sha[:12]}: {kept.stderr.decode()}"
+    with tarfile.open(fileobj=io.BytesIO(kept.stdout)) as tar:
+        at_base = {path: {ln.strip() for ln in tar.extractfile(path).read().decode().splitlines()} for path in paths}
+    missing = [f"{path} {rule}: {text}" for path, rule, text in sorted(set(_BASELINE)) if text not in at_base[path]]
     assert not missing, f"lines not on main at {sha[:12]}: fix them, do not freeze them:\n" + "\n".join(missing)
 
 

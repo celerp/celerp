@@ -50,7 +50,7 @@ def _spy(co, name: str, result):
 
 
 PRESET_PAGES = ["/docs", "/lists", "/payments", "/reports/pnl", "/reports/trial-balance",
-                "/reports/general-ledger", "/reports/cash-flow", "/reports/ar-aging", "/reports/ap-aging",
+                "/reports/general-ledger", "/reports/cash-flow",
                 "/reports/sales", "/reports/purchases", "/accounting",
                 "/reports/ledger/1000?src=trial-balance&"]
 
@@ -109,10 +109,10 @@ async def test_new_journal_entry_starts_on_the_company_day(co):
 
 
 async def test_contact_summary_counts_the_company_fiscal_year(co):
-    from ui.routes.contacts import _invoice_totals
+    from ui.routes.contacts import _side_totals
 
     calls = _spy(co, "get_doc_summary", {})
-    await _invoice_totals("token", "contact:1", {"timezone": co.tz, "fiscal_year_start": "04-01"})
+    await _side_totals("token", "contact:1", {"timezone": co.tz, "fiscal_year_start": "04-01"}, "customer")
     ytd = next(params for _, params in calls if "date_from" in params)
     # On 1 April the fiscal year starts that day; on 31 March it is the year that began a year before.
     fy_start = co.day if co.day == date(2031, 4, 1) else date(2030, 4, 1)

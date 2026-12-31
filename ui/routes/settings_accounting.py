@@ -41,7 +41,7 @@ CASH_FLOW_CATEGORIES = ("operating", "investing", "financing")
 # mirrored the same way and asserted by the same kind of test.
 _ACCOUNT_CODE_MAX = 32
 from ui.routes.settings import _token, _check_permission, _get_role
-from ui.routes.settings_general import _section_breadcrumb
+from ui.routes.settings_general import _section_breadcrumb, _settings_tabs
 from ui.i18n import refusal_text, role_label, t
 from ui.components.list_page import filter_field, filter_panel
 from ui.components.encode import as_js, call, EVENT, safe_url, THIS
@@ -52,26 +52,16 @@ from ui.components.encode import as_js, call, EVENT, safe_url, THIS
 _BANK_TYPES = ("checking", "savings", "credit_card", "cash")
 
 
-
-def _accounting_settings_tabs(active: str) -> FT:
-    tabs = [
-        ("bank-accounts", t("settings_accounting.tab_bank_accounts")),
-        ("chart", t("settings_accounting.chart_of_accounts")),
-        ("rules", t("page.reconciliation_rules")),
-        ("period-lock", t("page.period_lock")),
-        ("posting-accounts", t("posting.tab")),
-        ("older-stock", t("older_stock.tab")),
-        ("funds", t("funds.title")),
-        ("recognition", t("page.revenue_recognition")),
-    ]
-    return Div(
-        *[
-            A(label, href=f"/settings/accounting?tab={key}",
-              cls=f"tab {'tab--active' if key == active else ''}")
-            for key, label in tabs
-        ],
-        cls="settings-tabs",
-    )
+_ACCOUNTING_TABS = {
+    "bank-accounts": "settings_accounting.tab_bank_accounts",
+    "chart": "settings_accounting.chart_of_accounts",
+    "rules": "page.reconciliation_rules",
+    "period-lock": "page.period_lock",
+    "posting-accounts": "posting.tab",
+    "older-stock": "older_stock.tab",
+    "funds": "funds.title",
+    "recognition": "page.revenue_recognition",
+}
 
 
 def _bank_account_row(b: dict) -> FT:
@@ -251,7 +241,9 @@ async def _period_lock_refused(token: str, message: str, close_value: str = "",
                             reverse=reverse, lock_value=lock_value)
 
 
-def _rules_tab(rules: list[dict], banks: list[dict]) -> FT:
+def _rules_tab(rules: list[dict], banks: list[dict], chart: list[dict] | None = None) -> FT:
+    parents = {a.get("parent_code") for a in chart or ()}
+    candidates = [a for a in chart or () if a.get("is_active", True) and a["code"] not in parents]
     bank_names = {b["id"]: f"{b['bank_name']} {b.get('account_number', '')}".strip() for b in banks}
     bank_options = [Option(t("acct.rule_every_bank"), value=""),
                     *[Option(name, value=bank_id) for bank_id, name in bank_names.items()]]
@@ -273,7 +265,7 @@ def _rules_tab(rules: list[dict], banks: list[dict]) -> FT:
             Td(
                 Button(t("btn.delete"),
                        hx_delete=f"/settings/accounting/rules/{r['id']}",
-                       hx_target="#rules-list",
+                       hx_target="#rules-list", hx_select="#rules-list",
                        hx_swap="outerHTML",
                        hx_confirm=t("settings_accounting.delete_rule_confirm"),
                        cls="btn btn--xs btn--outline"),
@@ -316,8 +308,9 @@ def _rules_tab(rules: list[dict], banks: list[dict]) -> FT:
             ),
             Div(
                 Label(t("label.target_account_code"), cls="form-label"),
-                Input(type="text", name="target_account_code", placeholder=t("settings_accounting.ph_account_code"),
-                      cls="form-input", required=True),
+                account_picker("target_account_code", candidates, aria_label=t("label.target_account_code"))
+                if candidates else Input(type="text", name="target_account_code", cls="form-input", required=True,
+                                         placeholder=t("settings_accounting.ph_account_code")),
                 cls="form-field",
             ),
             Div(
@@ -330,7 +323,7 @@ def _rules_tab(rules: list[dict], banks: list[dict]) -> FT:
                 cls="form-actions mt-md",
             ),
             hx_post="/settings/accounting/rules",
-            hx_target="#rules-list",
+            hx_target="#rules-list", hx_select="#rules-list",
             hx_swap="outerHTML",
         ),
         cls="settings-card",
@@ -1039,7 +1032,12 @@ def setup_routes(app):
                 rules = rules_data.get("items", [])
             except Exception:
                 rules = []
-            content = _rules_tab(rules, banks)
+            try:
+                chart = (await api.get_chart(token)).get("items", [])
+            except APIError as e:
+                api.raise_if_signed_out(e)
+                chart = None
+            content = _rules_tab(rules, banks, chart)
         elif tab == "period-lock":
             try:
                 lock_data = await api.get_period_lock(token)
@@ -1081,10 +1079,10 @@ def setup_routes(app):
 
         msg = request.query_params.get("msg", "").strip()
         return await base_shell(
-            _section_breadcrumb(t("page.accounting")),
+            _section_breadcrumb("nav.group.finance", request, tab),
             page_header(t("settings_accounting.finance_settings")),
             flash(msg) if msg else None,
-            _accounting_settings_tabs(tab),
+            _settings_tabs("accounting", _ACCOUNTING_TABS, tab),
             content,
             title=page_title("settings_accounting.finance_settings"),
             nav_active="settings-accounting",

@@ -49,6 +49,7 @@ from celerp_docs.routes import (
     imported_opening_snapshot,
     imported_settlement_free,
     import_digest,
+    invoices_credited,
     refuse_malformed_input,
     refuse_reused_import_key,
     schedule_fields_refusal,
@@ -76,8 +77,8 @@ async def import_doc_records(
     """Create imported documents once per per-company idempotency key and entity.
 
     With `upsert`, a replayed key refreshes the document's editable fields through
-    the normal document patch. Lifecycle permissions are checked for every record
-    before the first write. Without `post_ledger`, an issued document is written
+    the normal document patch. A record whose status needs a lifecycle permission the
+    caller lacks is refused by name before it is written, and the others go on. Without `post_ledger`, an issued document is written
     without its normal accounting entry, for a caller that posts the entry the
     source books carry instead. A document the batch creates takes the funds the import
     screen chose for it and its lines (``fund_choices``) before it posts; one it updates or
@@ -110,14 +111,16 @@ async def import_doc_records(
         {r.entity_id: len(li) if isinstance(li := r.data.get("line_items"), list) else 0 for r in records})
     company = await session.get(Company, company_id)
     base_currency = company.settings.get("currency", "USD") if company else "USD"
-    # Fail authorization before the first row writes, so a mixed-status import cannot
-    # partially apply before discovering that the caller lacks a lifecycle permission.
-    for rec in records:
-        if rec.event_type == DOC_CREATED:
-            _assert_doc_import_permissions(settings, role, rec.data)
+    credited = {str(r.data.get("original_doc_id")) for r in records} | await invoices_credited(
+        session, company_id, create_entity_ids)
     for rec in records:
         if rec.event_type != DOC_CREATED:
             outcome.add(rec.entity_id, "rejected", record_refused(rec.entity_id, "not_import_safe", event_type=rec.event_type))
+            continue
+        try:
+            _assert_doc_import_permissions(settings, role, rec.data)
+        except HTTPException as exc:
+            outcome.add(rec.entity_id, "rejected", row_refusal(rec.entity_id, exc))
             continue
 
         # A row names an existing document either by the key an earlier import gave it or,
@@ -157,7 +160,7 @@ async def import_doc_records(
                 else:
                     entry = await create_imported_doc(
                         session, company_id, user, role, settings, rec, base_currency, post_ledger=post_ledger,
-                        origin=origin, funds=fund_choices.of(rec.entity_id),
+                        origin=origin, funds=fund_choices.of(rec.entity_id), credited=rec.entity_id in credited,
                     )
                     status = "skipped" if getattr(entry, "was_deduped", False) else "created"
         except Exception as exc:
@@ -192,12 +195,14 @@ async def _upsert_doc(session, company_id, user, role, settings, rec: DocImportR
 async def create_imported_doc(
     session, company_id, user, role: str, settings: dict, rec: DocImportRecord, base_currency: str, *,
     post_ledger: bool, origin: str, funds: tuple[str | None, dict[str, str]] = (None, {}),
+    credited: bool = True,
 ):
     """Write one imported document and, when it is issued into live books, what its import
     treatment books for it (import_treatment): nothing when the opening balances hold it,
     otherwise the entries the app posts for it (_import_auto_je). ``funds``: the document's
     fund and its lines' own (by line number), chosen on the import screen and written before
-    anything posts. Shared by the single and batch imports; returns the doc.created entry."""
+    anything posts. ``credited`` False: no credit note names the document, so none is looked for
+    (invoices_credited). Shared by the single and batch imports; returns the doc.created entry."""
     from celerp.services import auto_je
 
     if (refused := schedule_fields_refusal(rec.data)) is not None:
@@ -210,7 +215,7 @@ async def create_imported_doc(
     refuse_malformed_input(rec.data)
     # Checked as creating the document checks them; the file's own taxes and amounts are what is stored.
     build_written_taxes(copy.deepcopy(rec.data), settings)
-    await check_imported_snapshot(session, company_id, rec.entity_id, rec.data, base_currency)
+    await check_imported_snapshot(session, company_id, rec.entity_id, rec.data, base_currency, credited=credited)
     await require_ship_from(session, company_id, rec.data.get("from_location_id"))
     priced = numbered
     if str(rec.data.get("status") or "draft") not in UNISSUED_STATUSES:
@@ -270,7 +275,8 @@ async def create_imported_doc(
     if getattr(entry, "was_deduped", False):
         return entry
     data = await _chosen_funds(session, company_id, user, rec, data, *funds)
-    await settle_imported_credit(session, company_id, user.id, entry.entity_id, data)
+    if credited or data.get("doc_type") == "credit_note":
+        await settle_imported_credit(session, company_id, user.id, entry.entity_id, data)
     if treatment == RECORD_NOW:
         await _import_auto_je(session, company_id, user, role, settings, entry.entity_id, data, received,
                               key=rec.idempotency_key, base_currency=base_currency)

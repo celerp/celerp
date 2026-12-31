@@ -6,7 +6,7 @@
   "routes": ["/settings/sales", "/settings/purchasing"],
   "permission": "manage_module_settings",
   "order": 6,
-  "checked": "738d68f91a1c88f03c725381c2d06527fd07ead69da5e9295ae3420b072d41d8",
+  "checked": "9dd4b979d0226e24a2b0313de9d062564fae5fd31c538354109ee2de00b7f516",
   "steps": [
     {
       "text": "On {title}, the tabs cover {taxes}, {terms}, {numbering} and {lines} for sales documents.",

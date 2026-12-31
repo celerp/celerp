@@ -207,7 +207,9 @@ async def install(session, install_fn, *args, **kwargs) -> dict:
 
 
 def _installed_folders() -> list[Path]:
-    dirs = [Path(d.strip()) for d in os.environ.get("MODULE_DIR", "").split(",") if d.strip()]
+    from celerp.modules.loader import split_module_dirs
+
+    dirs = split_module_dirs(os.environ.get("MODULE_DIR", ""))
     return sorted(p for d in dirs if d.is_dir() for p in d.iterdir()
                   if (p / "__init__.py").is_file() and not p.name.startswith("."))
 
@@ -240,9 +242,9 @@ def _import_roots() -> list[str]:
     """Where the packages of every installed module import from (a module's folder and the
     directory holding it), as the running app has them: the document rule the outputs are
     computed by lives in a bundled module."""
-    from celerp.modules.loader import module_search_path
+    from celerp.modules.loader import module_search_path, split_module_dirs
 
-    dirs = [d for d in map(Path, module_search_path().split(",")) if d.is_dir()]
+    dirs = [d for d in split_module_dirs(module_search_path()) if d.is_dir()]
     return [str(p) for d in dirs for p in (d, *sorted(c for c in d.iterdir() if c.is_dir() and not c.name.startswith(".")))]
 
 

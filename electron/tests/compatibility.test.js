@@ -261,7 +261,8 @@ describe("app-main startup", () => {
     };
   }
 
-  async function startPackaged(result, marker = "2.6.0", { config = EXTERNAL, preflight, argv } = {}) {
+  async function startPackaged(result, marker = "2.6.0", { config = EXTERNAL, configText = JSON.stringify(config), answer = () => 1, preflight, argv,
+                                                      check = async () => ({ updateInfo: {} }) } = {}) {
     const userData = fs.mkdtempSync(path.join(os.tmpdir(), "celerp-compat-"));
     const dataDir = path.join(userData, "celerp-data");
     const moduleDir = path.join(dataDir, "modules");
@@ -270,7 +271,7 @@ describe("app-main startup", () => {
     if (marker) fs.writeFileSync(path.join(moduleDir, ".default-modules-version"), marker);
     fs.mkdirSync(path.join(dataDir, "attachments"));
     fs.writeFileSync(path.join(dataDir, "attachments", "invoice-0001.pdf"), "business document\n");
-    fs.writeFileSync(path.join(dataDir, "celerp-config.json"), JSON.stringify(config));
+    fs.writeFileSync(path.join(dataDir, "celerp-config.json"), configText);
     const resources = fs.mkdtempSync(path.join(os.tmpdir(), "celerp-res-"));
     const bundled = path.join(resources, "app", "default_modules", "celerp-inventory");
     fs.mkdirSync(bundled, { recursive: true });
@@ -295,7 +296,7 @@ describe("app-main startup", () => {
         relaunch: () => events.push("relaunch"),
       },
       dialog: {
-        showMessageBoxSync: (opts) => { events.push(`messageSync:${opts.message}`); return 1; },
+        showMessageBoxSync: (opts) => { events.push(`messageSync:${opts.message}`); return answer(dataDir); },
         // With or without the window it belongs to.
         showMessageBox: async (...args) => { events.push(`message:${args.at(-1).message}`); return { response: 1 }; },
         showErrorBox: (title) => events.push(`error:${title}`),
@@ -321,7 +322,8 @@ describe("app-main startup", () => {
       resourcesPath: resources,
       ...(argv ? { argv } : {}),
     });
-    loaded.updater.checkForUpdates = async () => { events.push("checkForUpdates"); return { updateInfo: {} }; };
+    loaded.updater.checkForUpdates = async () => { events.push("checkForUpdates"); return check(); };
+    loaded.updater.downloadUpdate = async () => { events.push("downloadUpdate"); return []; };
     await started;
     return { events, before, after: snapshot(dataDir), listeners: loaded.listeners, handlers: loaded.handlers,
              updater: loaded.updater, loaded, page };
@@ -516,6 +518,43 @@ describe("app-main startup", () => {
       expect(dataAfter["attachments/invoice-0001.pdf"]).toBe("business document\n");
     });
 
+  // Which database holds the data is unknown while the settings file cannot be read, so
+  // the person is asked before any database is opened, and the file is never overwritten.
+  const UNREADABLE = "messageSync:Celerp could not read the settings that say where your data is kept.";
+  const savedConfigs = (files) => Object.keys(files).filter((name) => name.startsWith("celerp-config.json"));
+
+  test.each([["cut short", '{"db_mode": "external", "external_db_'], ["empty", ""], ["not an object", "[]"]])(
+    "a settings file that is %s opens no database until the person answers: Quit changes nothing",
+    async function test_app_main_unreadable_config_quit(_name, configText) {
+      const { events, before, after } = await startPackaged(COMPATIBLE, "2.6.0", { configText, answer: () => 2 });
+      expect(events).toEqual([UNREADABLE, "exit:0"]);
+      expect(after).toEqual(before);
+    });
+
+  test("Try again reads the settings file again and opens the database it names",
+    async function test_app_main_unreadable_config_retry() {
+      const readable = await startPackaged(COMPATIBLE);
+      const { events, after } = await startPackaged(COMPATIBLE, "2.6.0", {
+        configText: "",
+        answer: (dataDir) => {
+          fs.writeFileSync(path.join(dataDir, "celerp-config.json"), JSON.stringify(EXTERNAL));
+          return 0;
+        },
+      });
+      expect(events).toEqual([UNREADABLE, ...readable.events]);
+      expect(JSON.parse(after["celerp-config.json"])).toEqual(EXTERNAL);
+    });
+
+  test("continuing with the data on this computer keeps the unreadable file under another name",
+    async function test_app_main_unreadable_config_continue() {
+      const { events, after } = await startPackaged(COMPATIBLE, "2.6.0", { configText: "{broken", answer: () => 1 });
+      expect(events.slice(0, 2)).toEqual([UNREADABLE, "loadFile:loading.html"]);
+      const [kept, ...others] = savedConfigs(after);
+      expect(others).toEqual([]);
+      expect(kept).toMatch(/^celerp-config\.json\.unreadable-\d+$/);
+      expect(after[kept]).toBe("{broken");
+    });
+
   test("compatible data opens as before, after the check", async function test_app_main_compatible_starts() {
     const { events, before, after } = await startPackaged(COMPATIBLE);
     expect(events.filter((e) => /^(spawn|execFileSync|message)/.test(e))).toEqual([
@@ -525,4 +564,40 @@ describe("app-main startup", () => {
     ]);
     expect(after["modules/celerp-inventory/__init__.py"]).not.toEqual(before["modules/celerp-inventory/__init__.py"]);
   });
+
+  // A newer release on the feed, as electron-updater answers a check that found one.
+  const RELEASE = async () => ({ isUpdateAvailable: true, updateInfo: { version: "2.6.0" } });
+  const screenWords = (events) => JSON.parse(events.filter((e) => e.includes("window.showRefusal(")).at(-1)
+    .match(/showRefusal\((\{.*\})\)/)[1]);
+  const startupLog = (files) => Object.entries(files).find(([name]) => name.endsWith("startup-error.log"))?.[1];
+
+  test("a start that fails with a newer release out shows the error with Update Celerp and Close, and downloads nothing",
+    async function test_app_main_failed_start_offers_update() {
+      const { events, after, listeners, updater } = await startPackaged(COMPATIBLE, "2.5.3", { check: RELEASE });
+      expect(screenWords(events)).toMatchObject({
+        message: expect.stringMatching(/^Celerp failed to start\n\n[^]*test boundary/),
+        detail: "A newer version of Celerp is available.",
+        update: "Update Celerp", quit: "Close", download: "", installs: true,
+      });
+      expect(startupLog(after)).toMatch(/test boundary/);
+      expect(events).not.toContain("downloadUpdate");
+      expect(events).not.toContain("quit");
+      // The updater is as the app sets it, so Update Celerp downloads.
+      expect(updater.autoDownload).toBe(true);
+      listeners["quit-app"]();
+      expect(events.at(-1)).toBe("quit");
+    });
+
+  test.each([
+    ["no newer release", async () => ({ isUpdateAvailable: false, updateInfo: { version: "2.5.3" } })],
+    ["a copy that cannot update itself", async () => null],
+    ["no connection", async () => { throw new Error("net::ERR_INTERNET_DISCONNECTED"); }],
+    ["no answer in time", () => new Promise(() => {})],
+  ])("a start that fails with %s shows the error as before, then quits",
+    async function test_app_main_failed_start_without_update(_name, check) {
+      const { events } = await startPackaged(COMPATIBLE, "2.5.3", { check });
+      expect(events).toContain("checkForUpdates");
+      expect(events.some((e) => e.includes("window.showRefusal("))).toBe(false);
+      expect(events.at(-1)).toBe("quit");
+    }, 15000);
 });

@@ -620,8 +620,8 @@ async def guard_bill_status(*, session, entry, transition) -> None:
     Finalize undo Reopen. A newer document holding the period that bills nothing is let go as
     Reopen lets it go. Refused (409) only when a newer bill already bills the period. The claim
     is written under the agreement's company lock, as Reopen and Generate due take it, so a
-    concurrent bill and the claim never both hold the period."""
-    if bills(transition.before) or not bills(transition.after):
+    concurrent bill and the claim never both hold the period. A document just created was never let go."""
+    if not transition.before or bills(transition.before) or not bills(transition.after):
         return
     doc_id, company_id = entry.entity_id, entry.company_id
     ids = (await session.execute(select(Projection.entity_id).where(
@@ -698,9 +698,10 @@ def amendments_of(state: dict, *, settled_outside: int | None = None) -> list[di
 
 def lines_on(state: dict, day: date, amendments: list[dict] | None = None) -> list[dict]:
     """The agreement's lines in force on ``day``: those of the latest amendment effective by
-    then, else its own. Only mappings are lines."""
+    then that no return of billing to Stripe ended by then (its ``ends``), else its own. Only
+    mappings are lines."""
     in_force = [a for a in (amendments_of(state) if amendments is None else amendments)
-                if str(a.get("effective")) <= day.isoformat()]
+                if str(a.get("effective")) <= day.isoformat() < str(a.get("ends") or date.max)]
     stored = in_force[-1].get("line_items") if in_force else state.get("line_items")
     return [li for li in copy.deepcopy(stored if isinstance(stored, list) else []) if isinstance(li, dict)]
 
@@ -953,10 +954,11 @@ async def amend(session: AsyncSession, company_id, tid: str, *, effective: date,
                 request_key: str, actor) -> dict:
     """Change line quantities from ``effective`` on. The agreement keeps each amendment as the
     full set of lines in force from its date (lines_on), so every period from then bills them
-    (period_lines). A date inside the latest billed period settles the days from it to the
+    (period_lines), and a change entered for a later date keeps its own quantities and takes
+    this one's for every other line (_carried), whichever was entered first. A date inside the latest billed period settles the days from it to the
     period's end (or the next amendment) at once: a credit note for the old terms against the
     document that billed them, which it settles, and a document for the new terms, both linked
-    to the agreement and the period. A date before that period's start is refused, as is a
+    to the agreement and the period; so does each later change it reaches there. A date before that period's start is refused, as is a
     quantity below 0, a line the agreement does not have and a change that changes nothing. The
     same ``request_key`` repeats the first answer; with a different request it is refused.
     Caller commits."""
@@ -987,18 +989,53 @@ async def amend(session: AsyncSession, company_id, tid: str, *, effective: date,
     currency = agreement_currency(state, company)
     new = amended_lines(current, quantities, currency)
     day = effective.isoformat()
-    entry = {"effective": day, "line_items": new, "at": now_stamp(), "by": str(actor.id) if actor.id else None}
     result = {"effective": day, "credit_note_id": None, "invoice_id": None}
-    if billed is not None and effective <= schedule.service_end(billed):
-        settled = await settle_amendment(session, company, tid, state, schedule, billed, effective, current, new,
-                                         actor, key)
-        entry.update(period_index=billed, **settled)
-        result.update(settled, credit_note_ref=await doc_ref(session, company_id, settled["credit_note_id"]),
-                      invoice_ref=await doc_ref(session, company_id, settled["invoice_id"]))
-    amendments = sorted([*amendments_of(state), entry], key=lambda a: str(a.get("effective")))
+    amendments, invoices = amendments_of(state), []
+    was = {li.get("line_id"): li.get("quantity") for li in current}
+    asked = sorted(line for line, q in quantities.items() if q != was[line])
+    for start, before, after in [(effective, current, new), *_carried(state, effective, current, new, currency)]:
+        entry = {"effective": start.isoformat(), "line_items": after, "at": now_stamp(),
+                 "lines_set": asked if start == effective else [],
+                 "by": str(actor.id) if actor.id else None}
+        if billed is not None and start <= schedule.service_end(billed):
+            settled = await settle_amendment(session, company, tid, state, schedule, billed, start, before, after,
+                                             actor, key if start == effective else f"{key}:{start.isoformat()}")
+            entry.update(period_index=billed, **settled)
+            invoices.append(settled["invoice_id"])
+            if start == effective:
+                result.update(settled, credit_note_ref=await doc_ref(session, company_id, settled["credit_note_id"]),
+                              invoice_ref=await doc_ref(session, company_id, settled["invoice_id"]))
+        amendments = sorted([*amendments, entry], key=lambda a: str(a.get("effective")))
+    result["invoice_ids"] = invoices
     await write_agreement(session, company_id, tid, {"amendments": amendments}, actor.id, key=key,
                           metadata={"request": request, "result": result})
     return result
+
+
+def _carried(state: dict, effective: date, current: list[dict], new: list[dict],
+             currency: str) -> list[tuple[date, list[dict], list[dict]]]:
+    """The later amendments a change from ``current`` to ``new`` on ``effective`` reaches: each
+    one's day, its lines and its lines with the change carried in. A line carries its new
+    quantity up to the first later amendment that changed that line itself: one that records it
+    in ``lines_set`` or, stored without that, holds another quantity for it."""
+    def quantities(lines: list[dict]) -> dict:
+        return {li.get("line_id"): li.get("quantity") for li in lines}
+
+    was, carried = quantities(current), quantities(new)
+    carried = {line: q for line, q in carried.items() if q != was.get(line)}
+    out = []
+    for day in sorted({date.fromisoformat(str(a["effective"])) for a in amendments_of(state)
+                       if str(a.get("effective")) > effective.isoformat() and not a.get("ends")}):
+        lines = lines_on(state, day)
+        now = quantities(lines)
+        own = {line for a in amendments_of(state) if str(a["effective"]) == day.isoformat() for line in a.get("lines_set") or ()}
+        carried = {line: q for line, q in carried.items()
+                   if line in now and line not in own and now[line] == was.get(line)}
+        if not carried:
+            break
+        out.append((day, lines, amended_lines(lines, carried, currency)))
+        was = now
+    return out
 
 
 async def settle_amendment(session, company: Company, tid: str, state: dict, schedule: Schedule, k: int,

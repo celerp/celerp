@@ -12,6 +12,7 @@ from celerp.models.base import Base
 
 # pending -> starting -> running -> completed | failed ("Needs attention").
 FIRST_SYNC_STATES = ("pending", "starting", "running", "completed", "failed")
+ENDED_STATES = FIRST_SYNC_STATES[-2:]  # nothing of the first sync is being worked on
 
 
 class ConnectorFirstSync(Base):

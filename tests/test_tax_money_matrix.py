@@ -361,6 +361,15 @@ READERS = {
         (_DOCS + "migration_sink.py", 'total - tax'), (_DOCS + "routes.py", 'bill_line_charges('),
         (_DOCS + "routes.py", 'get("tax"'), (_DOCS + "routes_share.py", 'get("tax"'),
         ("ui/routes/documents.py", 'get("tax"'), ("ui/routes/documents.py", 'total - discount + tax'),
+        # The charges a vendor credit memo starts from, at what the bill booked for them.
+        ("ui/routes/documents.py", 'bill_line_charges('),
+        # A synced invoice's line, its price less the tax the other system states inside it: a line's
+        # own figures, read before any document holds them.
+        (_DOCS + "doc_service.py", 'total) - to_decimal(tax'),
+        # An invoice ready to push: the tax doc_tax gave it, read to hold one that carries tax.
+        ("celerp/connectors/upsert.py", 'get("tax"'),
+        # The bare-rate line taxes of a bill, checked against the tax doc_tax gives it.
+        ("celerp/services/auto_je.py", 'total(bare) <= tax - money_total(amount for by_tax'),
         # A subscription takeover's preview of its first period: the tax document_money gives it.
         ("ui/routes/subscriptions.py", 'get("tax"'),
         # A scanned receipt's tax, read to suggest a bank line's posting: no document's figure.

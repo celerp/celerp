@@ -39,6 +39,7 @@ and the assets it creates, Confirm does what was reviewed (POST /fixed-assets/op
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -61,7 +62,7 @@ from ui.components.table import (EMPTY, select_all_th, breadcrumbs, bulk_toolbar
                                  PARTY_PRELOAD, PARTY_SEARCH_URL)
 from ui.config import get_company_id, get_role, get_token
 from ui.i18n import refusal_text, t
-from ui.routes.csv_import import read_tabular_source
+from ui.routes.csv_import import TABLE_ACCEPT, read_tabular_source
 from celerp.importers import tabular
 from celerp.modules.registry import uses_module
 from celerp.services.money import SIDES, money_number, money_net, to_decimal, to_float
@@ -330,9 +331,9 @@ def _account_options(chart: list[dict], keep: str = "") -> list[tuple[str, str]]
 _STACK = "flex-col gap-md"
 
 
-def _field(label: str, control: FT, hint: str | None = None) -> FT:
+def _field(label: str, control: FT, hint: str | None = None, **attrs) -> FT:
     return Div(Label(label, cls="form-label"), control, *( [P(hint, cls="form-hint")] if hint else []),
-               cls="form-group")
+               cls="form-group", **attrs)
 
 
 def _input(name: str, value="", type_: str = "text", **attrs) -> FT:
@@ -475,6 +476,8 @@ def _preview(action: str, result: dict, currency: str) -> FT:
     if registers := result.get("registers"):
         parts.append(_detail_table([(t("fixed_assets.class"), registers["class"]),
                                     (t("fixed_assets.available_date"), registers["available_date"]),
+                                    *[(t(f"fixed_assets.{k}"), _money_td(registers[k], currency))
+                                      for k in OPENING_AMOUNTS if k in registers],
                                     *_policy_rows(registers["policy"])]))
     if result.get("classification"):
         parts += _correction_preview(result, currency)
@@ -702,11 +705,12 @@ def _run_assets_table(assets: list[dict], currency: str) -> FT:
 def _op_form(action: str, *fields: FT, review_label: str | None = None, actions: tuple = ()) -> FT:
     """A two-step operation form: Review fills the form's own #fa-preview, Confirm (inside it)
     does it. Targets are relative, so a page can carry several of these forms. ``actions`` sit
-    beside Review."""
+    beside Review. Each answer is brought into view, since it lands below the fields."""
     return Form(*fields, operation_key_input(),
                 _step(action, "review", review_label or t("fixed_assets.review"), "btn btn--primary",
                       "next #fa-preview", *actions),
                 Div(id="fa-preview"),
+                hx_on__after_settle="this.querySelector('#fa-preview')?.scrollIntoView({block: 'nearest'});",
                 onsubmit="return false;", cls=f"settings-card {_STACK}")
 
 
@@ -1857,10 +1861,6 @@ def _last_year(setup: dict) -> int:
     return date.fromisoformat(setup["today"]).year - 1
 
 
-def _last_month(today: date) -> str:
-    return f"{today.year - 1}-12" if today.month == 1 else f"{today.year}-{today.month - 1:02d}"
-
-
 def _runs_table(items: list[dict], currency: str) -> FT:
     rows = [Tr(Td(A(r["month"], href=f"/fixed-assets/runs/{r['month']}")),
                Td(t(f"fixed_assets.run_status.{r['status']}")), _money_td(r.get("total"), currency)) for r in items]
@@ -1882,18 +1882,21 @@ def _class_select(classes: list[dict], value: str = "") -> FT:
 
 
 def _asset_fields(kind: str, classes: list[dict], chart: list[dict], *, with_name: bool = True) -> list[FT]:
+    """The fields of one kind. A shared field is kept, with what is typed in it, when
+    :func:`_kind_tabs` changes the kind; a kind that does not use it (``shown`` False) holds it out of sight."""
+    def shared(name: str, label: str, control: FT, shown: bool = True) -> FT:
+        field = _field(label, control, id=f"fa-field-{name}", hx_preserve="true")
+        return field if shown else Div(field, hidden=True)
+
     fields = []
     if with_name:
-        fields.append(_field(t("fixed_assets.name"), _input("name", required=True)))
-    fields.append(_field(t("fixed_assets.class"), _class_select(classes)))
-    if kind != "physical":
-        fields += [_field(t("fixed_assets.available_date"), _input("available_date", type_="date")),
-                   _field(t("fixed_assets.cost"), _input("cost", type_="number", step="any", min="0"))]
-    if kind == "opening":
-        fields += [_field(t("fixed_assets.accumulated_depreciation"),
-                          _input("accumulated_depreciation", "0", type_="number", step="any", min="0")),
-                   _field(t("fixed_assets.accumulated_impairment"),
-                          _input("accumulated_impairment", "0", type_="number", step="any", min="0"))]
+        fields.append(shared("name", t("fixed_assets.name"), _input("name", required=True)))
+    fields.append(shared("class", t("fixed_assets.class"), _class_select(classes)))
+    financial, opening = kind != "physical", kind == "opening"
+    fields += [shared("date", t("fixed_assets.available_date"), _input("available_date", type_="date"), financial),
+               shared("cost", t("fixed_assets.cost"), _input("cost", type_="number", step="any", min="0"), financial),
+               *[shared(name, t(f"fixed_assets.{name}"), _input(name, "0", type_="number", step="any", min="0"), opening)
+                 for name in OPENING_AMOUNTS[1:]]]
     if kind == "contributed":
         fields.append(_field(t("fixed_assets.credit_account"),
                              _picker("credit_account", _account_options(chart), label=t("fixed_assets.credit_account")),
@@ -1901,15 +1904,19 @@ def _asset_fields(kind: str, classes: list[dict], chart: list[dict], *, with_nam
     return fields
 
 
-def _tabs(base: str, param: str, current: str, choices, label_prefix: str, **query) -> FT:
+def _tabs(base: str, param: str, current: str, choices, label_prefix: str, *, attrs: dict | None = None,
+          **query) -> FT:
     """One button per choice, the current one highlighted, each passing its choice (after ``query``) in the URL."""
-    return Div(*[A(t(f"{label_prefix}.{c}"), href=safe_url(f"{base}?{urlencode({**query, param: c})}"),
+    return Div(*[A(t(f"{label_prefix}.{c}"), href=safe_url(f"{base}?{urlencode({**query, param: c})}"), **(attrs or {}),
                    cls="btn btn--sm " + ("btn--primary" if c == current else "btn--secondary")) for c in choices],
                cls="flex-row flex-wrap gap-sm mb-md")
 
 
 def _kind_tabs(base: str, kind: str, kinds: tuple[str, ...]) -> FT:
-    return _tabs(base, "kind", kind, kinds, "fixed_assets.kind")
+    """The kinds an asset can be added as. A click swaps the enclosing #fa-kind in place."""
+    return _tabs(base, "kind", kind, kinds, "fixed_assets.kind", attrs={
+        "hx_boost": "true", "hx_target": "#fa-kind", "hx_select": "#fa-kind", "hx_swap": "outerHTML show:none",
+        "hx_replace_url": "true"})
 
 
 # ── Corrections ──────────────────────────────────────────────────────────────
@@ -2237,7 +2244,7 @@ async def _fair_value_lines(form) -> tuple[list[tuple[str, str, str]], str | Non
         content = await tabular.read_upload_bytes(file_obj)
     except tabular.TabularError as exc:
         return [], t("import.err_read_file", file=filename, detail=str(exc))
-    rows, _, err = read_tabular_source(content, filename, header_row=0)
+    rows, _, err = await asyncio.to_thread(read_tabular_source, content, filename, header_row=0)
     if err:
         return [], str(err)
     lines = []
@@ -2264,7 +2271,7 @@ def _revalue_files_card(request: Request, class_id: str, report: dict | None) ->
                        Button(t("fixed_assets.valuer_report_upload"), type="submit", cls="btn btn--secondary"),
                        method="post", action=safe_url(_page_company_action(request, f"{base}/report")), enctype="multipart/form-data", cls=_STACK)
     values_form = Form(_field(t("fixed_assets.fair_values_file"),
-                              Input(type="file", name="csv_file", accept=".csv,.xlsx", cls="form-input",
+                              Input(type="file", name="csv_file", accept=TABLE_ACCEPT, cls="form-input",
                                     aria_label=t("fixed_assets.fair_values_file")),
                               t("fixed_assets.fair_values_file_hint")),
                        Button(t("fixed_assets.fair_values_upload"), type="submit", cls="btn btn--secondary"),
@@ -2516,7 +2523,7 @@ def setup_ui_routes(app) -> None:
                            cls="btn btn--sm btn--secondary write-only"), cls="mb-md")
                 if kind == "contributed" else "")
         return await _page(request, crumbs, page_header(t("fixed_assets.add_asset")),
-                           _kind_tabs("/fixed-assets/assets/new", kind, kinds), bill, form,
+                           Div(_kind_tabs("/fixed-assets/assets/new", kind, kinds), bill, form, id="fa-kind"),
                            title_key="fixed_assets.add_asset")
 
     @app.get("/fixed-assets/assets/{asset_id}")
@@ -2568,7 +2575,7 @@ def setup_ui_routes(app) -> None:
                          _op_form("financial-details", Input(type="hidden", name="asset_id", value=asset_id),
                                   Input(type="hidden", name="kind", value=kind),
                                   *_asset_fields(kind, classes, chart, with_name=False)),
-                         cls="detail-card section-card")]
+                         cls="detail-card section-card", id="fa-kind")]
         if asset.get("status") == "active":
             from celerp_fixed_assets.calc import rules
 
@@ -2793,21 +2800,30 @@ def setup_ui_routes(app) -> None:
             setup, currency = await _context(token)
             if not setup["started"]:
                 return RedirectResponse("/fixed-assets", status_code=302)
-            items = (await api.fixed_assets_get(token, "/runs"))["items"]
+            listed = await api.fixed_assets_get(token, "/runs")
         except APIError as e:
             return await _refused(request, e, "fixed_assets.runs_title")
         crumbs = breadcrumbs([(t("fixed_assets.title"), "/fixed-assets"), (t("fixed_assets.runs_title"), None)])
+        items = listed["items"]
+        upcoming = listed["next"]
+        if upcoming is None:
+            # No month can be run until the first managed period is confirmed.
+            return await _page(request, crumbs, page_header(t("fixed_assets.runs_title")),
+                               _first_period_card(setup["first_period"], back=request.url.path),
+                               title_key="fixed_assets.runs_title")
+        closed = (Div(refusal_text({"message": "", "message_key": "fixed_assets.err_no_month_to_run", "params": upcoming}),
+                      cls="flash flash--info", id="fa-run-opens")
+                  if upcoming["opens"] else "")
         form = _op_form("run", _field(t("fixed_assets.run_through"),
-                                      _month_input("month", _last_month(date.fromisoformat(setup["today"])),
-                                                   required=True),
+                                      _month_input("month", upcoming["month"], required=True),
                                       t("fixed_assets.run_through_hint")))
-        body = _runs_table(items, currency) if items else empty_state_cta(t("fixed_assets.runs_empty"))
+        body = _runs_table(items, currency) if items else "" if closed else empty_state_cta(t("fixed_assets.runs_empty"))
         mode = t(f"fixed_assets.run_mode.{setup['settings']['run_mode']}")
         return await _page(request, crumbs, page_header(t("fixed_assets.runs_title")),
                            P(t("fixed_assets.runs_hint", mode=mode, day=setup["settings"]["run_day"]),
                              " ", A(t("fixed_assets.settings_title"), href="/settings/fixed-assets"),
                              cls="settings-hint"),
-                           form, body, title_key="fixed_assets.runs_title")
+                           closed, form, body, title_key="fixed_assets.runs_title")
 
     @app.get("/fixed-assets/runs/{month}")
     async def run_page(request: Request, month: str):

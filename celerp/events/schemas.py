@@ -249,6 +249,9 @@ class ItemWrittenOff(BaseModel):
     reason: str | None = None
     source_list_id: str | None = None
     doc_number: str | None = None
+    # Set when the lot was written off from Expired (celerp_inventory WRITE_OFF_FROM); undo
+    # puts it back to Expired. Unset means it left from Available.
+    prior_status: Literal["expired"] | None = None
 
 
 class ItemReturnedToSupplier(BaseModel):
@@ -256,6 +259,7 @@ class ItemReturnedToSupplier(BaseModel):
     # the whole lot, or the part carved off for it; source_doc_id is the receiving document.
     source_doc_id: str
     qty: FiniteFloat
+    reason: str | None = None
     # Present on consigned goods only: they stop being held on consignment.
     consignment_flag: str | None = None
 
@@ -282,6 +286,7 @@ class ItemSplit(BaseModel):
     # the remainder is only derived, so no false anomaly is asserted. Worked out from the weight
     # the lot holds, so it is kept as stored (LineFigure).
     delta: LineFigure | None = None
+    reason: str | None = None
 
 
 class ItemSplitFrom(BaseModel):
@@ -1545,12 +1550,14 @@ class SysOnlineFeeWithdrawn(BaseModel):
 
 class SysReconciledMarkMarked(BaseModel):
     # A person marked a record a connector listed reconciled (reconciled_marks.mark): the hand
-    # journal entry it rests on (None for none), the amount the listing missed then (minor
-    # units, signed as the bank moved, 0 for none) and the attention entry the person marked,
-    # as listed. The mark counts while its journal entry stays posted.
+    # journal entry it rests on and the one for a fee a notice asked for (each None for none),
+    # the amount the listing missed then (minor units, signed as the bank moved, 0 for none)
+    # and the attention entry the person marked, as listed. The mark counts while its journal
+    # entries stay posted.
     platform: str
     record_id: str
     je_id: str | None
+    fee_je_id: str | None = None
     missing: int
     entry: dict
 

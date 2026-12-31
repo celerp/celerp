@@ -224,21 +224,23 @@ async def companyless_ticket(session: AsyncSession, ticket: str | None) -> User:
     return user
 
 
-async def hold_direct_slot(session: AsyncSession, *, taking_over: bool = False) -> None:
+async def hold_direct_slot(session: AsyncSession, *, taking_over: bool = False) -> bool:
     """Without the cloud relay only one person may be signed in at a time.
 
     Takes the sign-in place for this transaction, held until the new session is saved,
     so two sign-ins cannot both find it free. A sign-in that is *taking_over* ends
-    everyone else's sessions instead of being refused. With the relay nothing is held."""
+    everyone else's sessions instead of being refused. With the relay nothing is held
+    and nobody has to leave. Returns whether only one person may be signed in."""
     from celerp.gateway.state import get_session_token as _get_session_token
     from celerp.services.session_tracker import active_user_ids as _active_ids
     if _get_session_token():
-        return
+        return False
     if session.get_bind().dialect.name != "sqlite":
         await session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
                               {"k": "direct-sign-in"})
     if not taking_over and await _active_ids(session):
         raise HTTPException(status_code=409, detail="direct_connection_limit")
+    return True
 
 
 @router.post("/login", openapi_extra=agent_excluded("session"))
@@ -262,20 +264,23 @@ async def login(request: Request, payload: LoginRequest, session: AsyncSession =
 
 @router.post("/login-force", openapi_extra=agent_excluded("session"))
 async def login_force(request: Request, payload: LoginRequest, session: AsyncSession = Depends(get_session)) -> dict:
-    """Like /login but evicts all other active sessions from the tracker first, in the
-    same transaction as the new session."""
+    """Like /login but takes over the one sign-in place there is without the cloud relay:
+    every other session ends, in the same transaction as the new session. With the relay
+    back, as when the sign-in page was opened before it was, nobody is signed out."""
     from celerp.credentials import issue_token_pair
     user = await authenticate(session, payload.email, payload.password, request_caller(request))
-    await hold_direct_slot(session, taking_over=True)
+    only_one = await hold_direct_slot(session, taking_over=True)
     link = await first_usable_company_link(session, user.id)
     if link is None:
         raise HTTPException(status_code=401, detail=NO_COMPANY)
     # The company is held before the auth state rows, the order every issuance keeps.
     await lock_issuance_company(session, user.id, link.company_id)
 
-    from celerp.services.session_tracker import invalidate_all_sessions as _invalidate_all
-    evicting_ip = request.client.host if request.client else None
-    await _invalidate_all(session, str(user.id), evicting_ip=evicting_ip)
+    if only_one:
+        from celerp.services.session_tracker import invalidate_all_sessions as _invalidate_all
+        # An IPv6 caller is counted by its network; the message names it as an address.
+        evicting_ip = request_caller(request).partition("/")[0]
+        await _invalidate_all(session, str(user.id), evicting_ip=evicting_ip)
     return await issue_token_pair(session, user=user, company_id=link.company_id, expected_snonce=None)
 
 

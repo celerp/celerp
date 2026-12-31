@@ -51,9 +51,11 @@ from celerp.services.company_settings import RETURNS_HELD
 from celerp.services.cash_basis import share_due_in
 from celerp.services.journal_accounts import BALANCE_SHEET_TYPES, chart_access
 from celerp.services.ledger_rows import journal_rows
+from celerp.services.line_taxes import amounts_holding_line_tax, discounted_line_amounts, line_has_tax, line_tax_definition
 from celerp.services.money import (money_net, money_value, money_total, allocate_pro_rata, doc_rate, require_line_amount, round_money, split_to_base,
                                    to_decimal, to_stored_float)
-from celerp.tax_regimes import cash_basis_key, charged, doc_side, doc_sign, line_tax, self_assessed, side_taxes, tax_day, tax_entries
+from celerp.services.payments import VOIDED
+from celerp.tax_regimes import cash_basis_key, charged, doc_side, doc_sign, line_tax, self_assessed, side_taxes, tax_day, tax_entries, withheld_on_document
 
 ENTITY = "tax_return"
 STATUSES = ("prepared", "filed", "amended")
@@ -62,6 +64,7 @@ _DOC_TYPES = ("invoice", "credit_note", "bill", "debit_note")
 _UNISSUED = (None, "draft", "void")
 SUBMISSION_KINDS = ("filed", "amended")
 _OUT, _IN = R.TAX_OUTPUT.value, R.TAX_INPUT.value
+_HELD = R.TAX_WITHHELD_PAYABLE.value  # what a bill withholds: in the boxes, on no tax account they reconcile to
 _GAP_PARTS = ("boxes", "excluded", "settled")
 _INTERNAL = ("roles", "posted")
 # The way out of tax in no box (_compute ``unboxed``), by what put it there: the step that ends
@@ -340,9 +343,12 @@ def _issued(doc: dict) -> bool:
 
 def _in_flight(doc: dict, ret: Return) -> bool:
     """Whether a governed document was sent to the tax authority on a tax day of the period and
-    is not in the books: the authority has not answered it, or accepted it and its posting was
-    refused. Its taxes join the period's once it posts."""
-    if not doc.get("legal_facts") or doc.get("finalized"):
+    the books do not stand as the authority's answer leaves it: the authority has not answered its
+    issue, or accepted it and its posting was refused, so its taxes join the period's once it
+    posts; or it cancelled the document and the void in the books was refused, so its taxes leave
+    the period's once it is voided."""
+    facts = doc.get("legal_facts")
+    if not facts or (doc.get("finalized") and not facts.get("void_refused")):
         return False
     day = tax_day({**doc, **(doc.get("statutory_issue") or {})}, ret.settings.get("timezone")).isoformat()
     return ret.start <= day <= ret.end
@@ -429,14 +435,31 @@ def _sources(doc: dict, dcur: str) -> list[tuple[int, str, Decimal, list[dict]]]
     """Every tax a document charges as (position, source, base, taxes), from the tax lists its
     entry books (doc_tax_lists): each line at its index, then the shipping and the document
     taxes at the two positions after the last line. A tax holding no base of its own applies to
-    its line's amount, to the shipping, or (a document tax) to the lines' total."""
-    from celerp.tax_regimes import doc_tax_lists
+    its line's amount less its share of the header discount, to the shipping, or (a document tax)
+    to the lines' discounted total. A tax charged from a bare rate, a line's (line_tax_definition)
+    or the header's where nothing else is taxed (document_money), is a tax with no code there, so
+    it is listed to classify and never spread over the other lines' boxes."""
+    from celerp.tax_regimes import doc_tax_lists, rate_tax
 
-    bases = [require_line_amount(line, dcur) for line in doc.get("line_items") or [] if isinstance(line, dict)]
-    sources = ["line"] * len(bases) + ["shipping", "document"]
-    bases += [to_decimal(doc.get("shipping") or 0), money_total(bases)]
-    return [(n, source, base, tax_entries(taxes))
-            for n, (source, base, taxes) in enumerate(zip(sources, bases, doc_tax_lists(doc)))]
+    lines = [line for line in doc.get("line_items") or [] if isinstance(line, dict)]
+    for line in lines:
+        require_line_amount(line, dcur)
+    amounts = discounted_line_amounts(lines, doc.get("discount_amount") or 0, dcur)
+    names = ["line"] * len(lines) + ["shipping", "document"]
+    bases = [*amounts, to_decimal(doc.get("shipping") or 0), money_total(amounts)]
+    held = [tax_entries(taxes) for taxes in doc_tax_lists(doc)]
+    if doc.get("prices_include_tax"):
+        bases[:len(lines)] = amounts_holding_line_tax(lines, amounts, held[-1])
+    rates = [*(line_tax_definition(line)[1] for line in lines), 0, 0]
+    if not held[-1] and not any(line_has_tax(line) for line in lines):
+        rates[-1] = to_decimal(doc.get("tax_rate") or 0)
+    for n, rate in enumerate(rates):
+        if rate:
+            amount = rate_tax(bases[n], rate, dcur, bool(doc.get("prices_include_tax")))
+            held[n] = [{"rate": to_stored_float(rate), "amount": to_stored_float(amount)}]
+            if doc.get("prices_include_tax"):
+                bases[n] = money_net(bases[n], amount)
+    return [(n, *source) for n, source in enumerate(zip(names, bases, held))]
 
 
 async def _compute(session, company_id, ret: Return) -> dict:
@@ -453,7 +476,7 @@ async def _compute(session, company_id, ret: Return) -> dict:
     from the bank, moved to a payable, offset with the other tax account), which settles it. So
     boxes, excluded lines and settlements add up to the movement, and the rows in no box hold
     what they fall short by (_unboxed)."""
-    from celerp.services.auto_je import issue_postings, opening_held_ids, rate_restatements
+    from celerp.services.auto_je import issue_postings, opening_held_ids, rate_restatements, tax_roles
     tz, cur = ret.settings.get("timezone"), ret.currency
     marks = ret.stored.get("marks") or {}
     out: tuple[list, list, list] = ([], [], [])
@@ -471,6 +494,13 @@ async def _compute(session, company_id, ret: Return) -> dict:
         record, issued = records.pop(doc_id, None), _issued(doc) and doc_id not in held
         if _in_flight(doc, ret):
             in_flight.append(str(doc["legal_facts"].get("number") or doc.get("ref_id") or doc_id))
+        # Tax withheld at a payment belongs to the payment's day, whenever its document was issued.
+        placed.extend(await _payment_rows(session, company_id, doc_id, doc, ret))
+        if doc_side(doc.get("doc_type")) == "sales":
+            missing = _certificates_missing(doc_id, doc, ret)
+            for row, value in zip(missing, _converted([row["amount"] for row in missing], doc_id, doc, cur)):
+                row["amount"] = to_stored_float(value)
+            certificates.extend(missing)
         if not issued and record is None:
             continue
         accrual, share = Decimal(0), {}
@@ -493,32 +523,34 @@ async def _compute(session, company_id, ret: Return) -> dict:
         left = _to_books(doc_id, doc, cur, [row for group in rows for row in group], moved)
         if issued:
             rows[0].extend(_rerated(doc_id, doc, restated.get(doc_id), ret, marks, cur, left))
-        if record is None and any(left.values()):
+        # A tax stated only on the document (a synced invoice's) is in no row, so it is read from the
+        # roles its entry books. Its entry posted without it when the invoice was issued before the
+        # tax was known.
+        stated = accrual and doc_id in postings and any(
+            role in (_OUT, _IN) for tax in tax_roles(doc) for role in tax.books)
+        if (record is None or not record["moved"]) and (stated or any(left.values())):
             # Tax on a role in the period with no entry behind it: its rows would not reconcile, so
             # none is placed and the filing names the document (_unfileable).
             unposted.append(str(doc.get("ref_id") or doc_id))
         else:
             for group, mine in zip(out, rows):
                 group.extend(mine)
-        if record is not None:
-            if any(left.values()) or any(record["lines"].values()):
+            if record is not None and (any(left.values()) or any(record["lines"].values())):
                 # Leftover movement on the side's tax role belongs to the lines whose tax goes there
                 # untagged: never a cash-basis code's, whose every line on the account it is due on
                 # names it and is placed by its share (share_due_in).
                 _adjustments(doc_id, doc, cur, _rows(doc_id, doc, ret, marks, Decimal(1), dict.fromkeys(share, Decimal(0))),
                              left, record, marks, out)
-        if doc_side(doc.get("doc_type")) == "sales":
-            missing = _certificates_missing(doc_id, doc, ret)
-            for row, value in zip(missing, _converted([row["amount"] for row in missing], doc_id, doc, cur)):
-                row["amount"] = to_stored_float(value)
-            certificates.extend(missing)
     for key, record in records.items():
-        for role, amount in record["moved"].items():
-            amount = round_money(amount, cur)
+        for role in (r for r in (_OUT, _IN) if r in record["moved"]):
+            amount = round_money(record["moved"][role], cur)
             line = max(amount, round_money(record["written_off"][role], cur)) if amount < 0 else amount
             settled[role] = money_total((settled[role], amount - line))
             if line:
                 _entry_rows(key, record["memo"] or key, 0, None, {role: line}, record, marks, out, kind="entry")
+    for row in placed:
+        if _HELD in row["roles"]:  # its boxes reconcile to no tax account
+            row["roles"], row["posted"] = (), {}
     boxes, in_box = [], set()
     for box in ret.boxes:
         lines: dict[tuple, dict] = {}
@@ -635,7 +667,8 @@ def _rows(doc_id: str, doc: dict, ret: Return, marks: dict, accrual: Decimal,
     -1 for each reversal in it, the tax day for a document with no issue entry; a credit or debit
     note signed negative), a cash-basis tax at its code's ``share`` (the share of it due in the period) when its
     issue held it pending, else at ``accrual``; a row is dropped only at a factor of 0; a tax with no
-    code or category unclassified unless the line is marked."""
+    code or category unclassified unless the line is marked. A tax withheld at payment is in no row
+    here: the document only names it, and the payment that withholds it lists it (_payment_rows)."""
     placed, unclassified, excluded = [], [], []
     side, sign = doc_side(doc.get("doc_type")), doc_sign(doc.get("doc_type"))
     dcur, side_role = _doc_currency(doc, ret.currency), (_OUT if side == "sales" else _IN,)
@@ -654,6 +687,8 @@ def _rows(doc_id: str, doc: dict, ret: Return, marks: dict, accrual: Decimal,
                 excluded.append({**row, "side": side, "reason": mark["reason"], "tax": _money(sign * accrual * money_total(
                     t.get("amount") or 0 for t in loose if charged(t)), dcur)})
         for tax in taxes:
+            if tax.get("withholding_point") == "payment":
+                continue
             tags, marked = tax.get("report_tags") or [], {}
             if _unclassified(tax):
                 if not (mark and mark["kind"] == "classify"):
@@ -674,11 +709,14 @@ def _rows(doc_id: str, doc: dict, ret: Return, marks: dict, accrual: Decimal,
 def _posts_to(side: str, tax: dict, settings: dict) -> tuple[str, ...]:
     """The tax roles a tax's entries move, as auto_je books it: a self-assessed tax those
     self_assessed_books gives its side (both on a purchase, none on a sale), a charged tax its side's (a code naming its own account only when that account
-    serves the role, _tax_line), a withholding tax neither."""
+    serves the role, _tax_line), a tax a bill withholds the withheld tax payable, the withholding of a sale none
+    (its goods come back on a credit note, a document with rows of its own)."""
     if self_assessed(tax):
         from celerp.services.auto_je import self_assessed_books
         books = {role.value for role in self_assessed_books(side == "purchase")}
         return tuple(role for role in (_OUT, _IN) if role in books)
+    if withheld_on_document(tax):
+        return (_HELD,) if side == "purchase" else ()
     if not charged(tax):
         return ()
     role = _OUT if side == "sales" else _IN
@@ -713,7 +751,7 @@ def _to_books(doc_id: str, doc: dict, cur: str, rows: list[dict], moved: dict[st
     own = [to_decimal(row["tax"]) for row in rows]
     for row, value in zip(rows, _converted([row["base"] for row in rows], doc_id, doc, cur)):
         row["base"], row["posted"] = to_stored_float(value), {}
-    plain = [n for n, row in enumerate(rows) if not row["roles"]]
+    plain = [n for n, row in enumerate(rows) if not {_OUT, _IN} & set(row["roles"])]
     for n, value in zip(plain, _converted([own[n] for n in plain], doc_id, doc, cur)):
         rows[n]["tax"] = to_stored_float(value)
     for role in (_OUT, _IN):
@@ -729,7 +767,7 @@ def _to_books(doc_id: str, doc: dict, cur: str, rows: list[dict], moved: dict[st
             rows[n]["posted"][role] = to_stored_float(share)
         left[role] = money_net(left[role], money_total(shares))
     for row in rows:
-        if row["roles"]:
+        if row["posted"]:
             row["tax"] = row["posted"][row["roles"][0]]
     return left
 
@@ -743,7 +781,9 @@ def _adjustments(doc_id: str, doc: dict, cur: str, lines: tuple[list[dict], list
     name the document line it takes tax back from (_movement ``lines``) belongs to that line's rows
     on the role (by their tax, for a line with several codes there), never to another line's. The
     rest (``left``, and what entries taking tax back moved naming no line) is spread over the lines posting to the role by their tax only when they all
-    place alike (the same list and report tags), so the spread moves nothing between boxes. What
+    place alike (the same list and report tags), so the spread moves nothing between boxes. The withheld
+    tax a return to the supplier takes back is a share of what the whole bill withheld (BillOwed.kept), so
+    it is spread over every code that withheld, whatever their boxes. What
     no row can carry is an entry row (_entry_rows), which the user classifies or excludes."""
     flat = [(k, row) for k, rows in enumerate(lines) for row in rows]
     tax = _converted([row["tax"] for _, row in flat], doc_id, doc, cur)
@@ -760,14 +800,15 @@ def _adjustments(doc_id: str, doc: dict, cur: str, lines: tuple[list[dict], list
                                          "entries": record["entries"], "posted": {}})["posted"]
             posted[role] = to_stored_float(money_total((posted.get(role, 0), part)))
 
-    for role in (_OUT, _IN):
+    for role in (_OUT, _IN, _HELD):
         on = [n for n, (_, row) in enumerate(flat) if role in row["roles"] and tax[n]]
         for line, amount in sorted((n, v) for n, v in record["lines"][role].items() if n is not None):
             if amount := round_money(amount, cur):
                 give(role, amount, [n for n in on if flat[n][1]["source"] == "line" and flat[n][1]["line_index"] == line])
         if amount := round_money(money_total((left.get(role, Decimal(0)), record["lines"][role].get(None, Decimal(0)))), cur):
-            alike = len({(flat[n][0], tuple(flat[n][1].get("tags") or ())) for n in on}) == 1
+            alike = role == _HELD or len({(flat[n][0], tuple(flat[n][1].get("tags") or ())) for n in on}) == 1
             give(role, amount, on if alike else [])
+    rest.pop(_HELD, None)  # on no tax account: with no code left to place it there is nothing to reconcile
     for n, row in sorted(made.items()):
         row["tax"] = next(row["posted"][role] for role in row["roles"] if role in row["posted"])
         row["base"] = to_stored_float(round_money(base[n] * to_decimal(row["tax"]) / tax[n], cur))
@@ -802,6 +843,37 @@ def _entry_rows(key: str, ref: str, offset: int, side: str | None, amounts: dict
             placed.append({**row, "tags": sorted(mark["report_tags"]), "classified": True})
 
 
+async def _payment_rows(session, company_id, doc_id: str, doc: dict, ret: Return) -> list[dict]:
+    """The tax withheld on the document's payments (doc_money.payment_withheld) as placed rows in
+    the company's currency, one per code of a payment under the report tags the payment keeps:
+    listed on the payment's day, and taken off on the day its void posts. They post to no output
+    or input tax account. The tax is what the payment's entry booked, shared by its codes; the
+    bases, and the tax of a payment with no entry, convert at the document's rate."""
+    from celerp.services.auto_je import payment_void_days, payment_withheld_booked
+    rows, offset = [], len(_sources(doc, _doc_currency(doc, ret.currency))) + 2  # after the entry rows (_entry_rows)
+    for payment in doc.get("payments") or []:
+        if not isinstance(payment, dict) or not payment.get("withheld") or payment.get("status") not in ("active", VOIDED):
+            continue
+        paid = str(payment.get("payment_date") or "")[:10]
+        weight = int(ret.start <= paid <= ret.end)
+        if payment["status"] == VOIDED:
+            days = await payment_void_days(session, company_id, doc_id, payment["index"]) or [paid]
+            weight -= sum(ret.start <= day <= ret.end for day in days)
+        if not weight:
+            continue
+        amounts = [to_decimal(held.get("amount") or 0) for held in payment["withheld"]]
+        booked = await payment_withheld_booked(session, company_id, doc_id, payment["index"], ret.settings)
+        taxes = allocate_pro_rata(booked, amounts, ret.currency) if booked else _converted(amounts, doc_id, doc, ret.currency)
+        for held, tax in zip(payment["withheld"], taxes, strict=True):
+            index = offset + len(rows)
+            base, tax = weight * _converted([held.get("base") or 0], doc_id, doc, ret.currency)[0], weight * tax
+            rows.append({"doc_id": doc_id, "ref_id": doc.get("ref_id"), "line_index": index,
+                         "line": f"payment:{payment['index']}", "source": "payment", "kind": "payment",
+                         "side": doc_side(doc.get("doc_type")), "tags": sorted(held.get("report_tags") or []),
+                         "roles": (), "posted": {}, "base": to_stored_float(base), "tax": to_stored_float(tax)})
+    return rows
+
+
 def _certificates_missing(doc_id: str, doc: dict, ret: Return) -> list[dict]:
     """The withholding a customer kept back on a payment in the period with no certificate."""
     return [{"doc_id": doc_id, "ref_id": doc.get("ref_id"), "payment_date": payment.get("payment_date"),
@@ -819,7 +891,8 @@ async def _movement(session, company_id, ret: Return) -> tuple[dict[str, Decimal
     lines (the chart's account types) took up: tax written off, never tax paid or offset. ``lines``
     is the part of ``moved`` that entries taking the document's tax back (takes_back_tax) moved, by
     role and the document line each of their lines names (DOC_LINE): it belongs to that line's box
-    alone; under None, what names no line, which is never the document's own tax (_adjustments)."""
+    alone; under None, what names no line, which is never the document's own tax (_adjustments).
+    The withheld tax payable (_HELD) is in ``lines`` alone, for what those entries took back."""
     from celerp.services.auto_je import DOC_LINE, takes_back_tax
     ledger = {_OUT: Decimal(0), _IN: Decimal(0)}
     records: dict[str, dict] = {}
@@ -840,13 +913,15 @@ async def _movement(session, company_id, ret: Return) -> tuple[dict[str, Decimal
                         n = None if line.get(DOC_LINE) is None else int(line[DOC_LINE])
                         by = named.setdefault(role, {})
                         by[n] = money_total((by.get(n, Decimal(0)), signed))
+            if back and _HELD in roles:
+                named.setdefault(_HELD, {})[None] = money_total((named.get(_HELD, {}).get(None, Decimal(0)), -net))
             if line.get("account") in result:
                 to_result = money_total((to_result, net))
-        if not moved:
+        if not moved and not named:
             continue
         record = records.setdefault(str(entry.get("record_id") or entity), {
-            "moved": {_OUT: Decimal(0), _IN: Decimal(0)}, "written_off": {_OUT: Decimal(0), _IN: Decimal(0)},
-            "lines": {_OUT: {}, _IN: {}}, "entries": [], "day": day, "memo": entry.get("memo")})
+            "moved": {}, "written_off": {_OUT: Decimal(0), _IN: Decimal(0)},
+            "lines": {_OUT: {}, _IN: {}, _HELD: {}}, "entries": [], "day": day, "memo": entry.get("memo")})
         for role, by in named.items():
             for n, amount in by.items():
                 record["lines"][role][n] = money_total((record["lines"][role].get(n, Decimal(0)), amount))
@@ -855,9 +930,10 @@ async def _movement(session, company_id, ret: Return) -> tuple[dict[str, Decimal
         record["day"] = max(record["day"], day)
         # Output tax comes off by a debit, so income or expense takes it up by a credit; input tax the reverse.
         for role, taken_up in ((_OUT, to_result), (_IN, -to_result)):
-            ledger[role] = money_total((ledger[role], moved.get(role, Decimal(0))))
-            record["moved"][role] = money_total((record["moved"][role], moved.get(role, Decimal(0))))
-            record["written_off"][role] += min(Decimal(0), max(moved.get(role, Decimal(0)), taken_up))
+            if role in moved:
+                ledger[role] = money_total((ledger[role], moved[role]))
+                record["moved"][role] = money_total((record["moved"].get(role, Decimal(0)), moved[role]))
+                record["written_off"][role] += min(Decimal(0), max(moved[role], taken_up))
     return ledger, records
 
 
@@ -900,8 +976,9 @@ def _no_box(ret: Return, refs: list[str], step: str) -> dict:
 
 def _unfileable(ret: Return, figures: dict) -> dict | None:
     """Why the figures cannot be submitted, as the refusal's detail; None when they can. The one
-    evaluation a filing and an amendment read (``_filing_refused``): an invoice of the period sent to the tax authority and not in the books (the figures leave it
-    out and the filing would lock its day), a line left unclassified, an issued document whose tax
+    evaluation a filing and an amendment read (``_filing_refused``): an invoice of the period sent to the
+    tax authority whose answer the books do not follow yet (``_in_flight``: the figures would change
+    once they do, and the filing would lock its day), a line left unclassified, an issued document whose tax
     never reached the books (``unposted``: its rows are not placed), boxes that do not add up to
     the tax accounts (_unreconciled) or a line that reaches no box (_unboxed), naming each record
     whose tax reaches no box and its way out."""

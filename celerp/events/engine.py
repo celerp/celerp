@@ -315,14 +315,16 @@ async def connector_upsert(
     platform's order); each connector states it.
 
     Returns "created" (new projection), "updated" (existing projection, changed
-    content), or "noop" (this exact content was already applied, or the record is one
+    content), or "noop" (this is the content last applied, or the record is one
     Celerp created on the platform, found only by ``external_identity``: Celerp owns
     it, so nothing is written). Raises ConnectorIdentityConflict when
     ``external_identity`` and ``idem_key`` resolve to different projections.
 
     ``idem_key`` (the stable platform id) is stored in projection state so a re-import
     resolves the SAME projection; the event's idempotency key varies with the content,
-    so an unchanged re-import dedups (no-op) while a changed one updates. ``on_create``
+    so an unchanged re-import dedups (no-op) while a changed one updates. Content the record
+    had before a later change (a payment taken back) is a change again, keyed on the event it
+    follows. ``on_create``
     holds fields written only when the record is created (an item's starting status);
     they are not part of the content, so a re-import never writes them again.
 
@@ -336,6 +338,8 @@ async def connector_upsert(
     """
     import hashlib
     import json as _json
+    import re
+    import uuid as _uuid
 
     existing_id, external_only = await _connector_entity_id(
         session, company_id, entity_type, idem_key, external_identity
@@ -351,12 +355,16 @@ async def connector_upsert(
     )
     event_idem = f"{idem_key}:{hashlib.sha1(content.encode()).hexdigest()[:12]}"
 
-    seen = (await session.execute(
-        text("SELECT id FROM ledger WHERE company_id = CAST(:cid AS uuid) AND idempotency_key=:k"),
-        {"cid": str(company_id), "k": event_idem},
-    )).first()
-    if seen:
-        return "noop"
+    cid = _uuid.UUID(str(company_id))
+    if await find_event_by_idempotency(session, cid, event_idem):
+        last_id, last_key = (await session.execute(
+            select(LedgerEntry.id, LedgerEntry.idempotency_key).where(
+                LedgerEntry.company_id == cid, LedgerEntry.entity_id == entity_id,
+                LedgerEntry.idempotency_key.regexp_match(f"^{re.escape(idem_key)}:[0-9a-f]{{12}}(:after:[0-9]+)?$"),
+            ).order_by(LedgerEntry.id.desc()).limit(1))).first() or (None, event_idem)
+        if last_key.split(":after:")[0] == event_idem:
+            return "noop"
+        event_idem = f"{event_idem}:after:{last_id}"
     if existing_id and update is not None:
         return "updated" if await update(session, existing_id, data, event_idem) else "noop"
     if not existing_id and on_create:

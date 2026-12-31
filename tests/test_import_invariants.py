@@ -446,7 +446,7 @@ class TestMappingInvariant:
                     seen += 1
                     kws = {k.arg for k in node.keywords}
                     assert {"core_fields", "required_targets"} <= kws, f"{path.name}:{node.lineno}"
-        assert seen >= 7
+        assert seen >= 3  # one of them serves every import that uses the shared steps
 
 
 async def _seed_company(session) -> uuid.UUID:
@@ -1512,7 +1512,7 @@ class TestTabularParityInvariant:
         assert await _read(data, "items.xlsx") == ([{"sku": "A"}], None)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("filename", ["items.xls", "items.xlsm", "items.pdf"])
+    @pytest.mark.parametrize("filename", ["items.xls", "items.pdf"])
     async def test_unsupported_formats_are_refused_with_a_reason(self, filename):
         rows, err = await _read(b"whatever", filename)
         suffix = "." + filename.rsplit(".", 1)[1]
@@ -1526,7 +1526,7 @@ class TestTabularParityInvariant:
 
     def test_upload_form_accepts_csv_and_xlsx(self):
         html = to_xml(ci.upload_form(template_href="/t", preview_action="/p"))
-        assert 'accept=".csv,.xlsx"' in html and "xlsx" in html
+        assert f'accept="{ci.TABLE_ACCEPT}"' in html and "xlsx" in html
         assert 'name="sheet"' not in html
 
     @pytest.mark.asyncio
@@ -1770,14 +1770,15 @@ async def _run_import_scenario(importer: str, aspect: str) -> tuple[dict, _Impor
 
 
 @pytest.mark.asyncio
-async def test_a_contact_file_credit_limit_is_stored_as_typed_or_the_contact_refused_naming_it(stage_dir, monkeypatch):
+async def test_a_contact_file_credit_limit_is_stored_as_typed_or_left_unset_naming_it(stage_dir, monkeypatch):
     """A credit limit cell is read as typed: one a stored float keeps goes to the API exactly,
-    one it would change (99999999999999.99 kept as ...98) refuses that contact, naming the figure."""
+    one it would change (99999999999999.99 kept as ...98) is not sent, and the result names the figure."""
     monkeypatch.setitem(_IMPORTERS["contacts"], "csv",
                         "name,credit_limit\nKept Buyer,1234567.89\nShort Buyer,99999999999999.99\n")
     result, api = await _run_import_scenario("contacts", "typed_cell")
     [(_, _, records, _)] = api.writes()
-    assert [(r["data"]["name"], r["data"]["credit_limit"]) for r in records] == [("Kept Buyer", 1234567.89)]
+    assert [(r["data"]["name"], r["data"].get("credit_limit")) for r in records] == [
+        ("Kept Buyer", 1234567.89), ("Short Buyer", None)]
     assert "Short Buyer" in result["texts"][0] and "99999999999999.99" in result["texts"][0]
 
 

@@ -17,7 +17,9 @@ import pytest
 from fasthtml.common import to_xml
 
 from ui import i18n
-from ui.routes.dashboard import _dl, _kpi_card, _kpi_values, _quick_links
+from ui.routes.dashboard import (
+    _VERTICAL_CONFIGS, _dl, _kpi_card, _kpi_grid, _kpi_values, _quick_links, _secondary_kpi_grid,
+)
 
 # Sentinel catalog: one unmistakable value per key exercised below. Covers each
 # conversion mechanism used in the file - a module-dict config label, an
@@ -27,6 +29,7 @@ _XX = {
     "dashboard.all_inventory": "XX_ALL_INV",
     "dashboard.view_and_manage_stock": "XX_VIEW_MANAGE",
     "dashboard.sub.active_items": "XX_ITEMS {n}",
+    "dashboard.sub.active_deals": "XX_DEALS {n}",
     "dashboard.sub.past_due": "XX_PAST_DUE",
 }
 
@@ -58,9 +61,21 @@ def test_kpi_card_label_translates():
 
 
 def test_kpi_sub_label_interpolates_and_translates():
-    values = _kpi_values({}, {"active_item_count": 5}, {}, {}, {}, {}, "USD")
+    values = _kpi_values({}, {"active_item_count": 5}, {}, {}, "USD")
     assert values["active_items_sub"] == "XX_ITEMS 5"
     assert values["past_due_sub"] == "XX_PAST_DUE"
+
+
+def test_active_deals_shows_the_count_and_pipeline_shows_the_amount():
+    kpis = {"crm": {"active_deals": 7, "deal_value_pipeline": "4500.32", "total_contacts": 1234, "deals_won_mtd": 3},
+            "manufacturing": {"orders_in_progress": 11}}
+    values = _kpi_values(kpis, {}, {}, {}, "USD")
+    electronics = to_xml(_secondary_kpi_grid(_VERTICAL_CONFIGS["electronics"], values))
+    assert '<p class="kpi-value">7</p>' in electronics
+    consulting = to_xml(_kpi_grid(_VERTICAL_CONFIGS["consulting"], values))
+    assert "$4,500.32" in consulting and "XX_DEALS 7" in consulting
+    assert values["total_contacts"] == "1,234"
+    assert values["deals_won_mtd"] == "3"
 
 
 def test_quick_link_description_translates():

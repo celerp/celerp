@@ -31,6 +31,7 @@ from celerp.config import settings
 from celerp.services.backup import (
     _CHUNK,
     ENC_OVERHEAD,
+    BackupFailed,
     BackupResult,
     _parse_key,
     add_bytes_member,
@@ -45,10 +46,11 @@ from ui.i18n import t
 log = logging.getLogger(__name__)
 
 
-def _members() -> list[tuple[str, Path]]:
-    """(arcname, path) for every backed-up file, in the local export's layout."""
+def _members(cloud_files: Path) -> list[tuple[str, Path]]:
+    """(arcname, path) for every backed-up file, in the local export's layout: the local
+    files and *cloud_files*, the copy of the attachments kept in cloud storage."""
     from celerp.services.backup_export import archive_members, restore_roots
-    return archive_members(restore_roots().values())
+    return archive_members([*restore_roots().values(), cloud_files])
 
 
 def _hash_file(path: Path) -> tuple[str, int]:
@@ -131,43 +133,62 @@ async def _get_blob(client: httpx.AsyncClient, blob_hash: str, key: bytes, dest:
 async def run_snapshot(label: str | None = None) -> BackupResult:
     """Back up the database + files as a deduplicated snapshot. Never raises."""
     if not settings.backup_encryption_key:
-        return BackupResult(ok=False, size_bytes=0, error="BACKUP_ENCRYPTION_KEY is not configured")
+        return BackupResult(ok=False, size_bytes=0, error=t("error.backup_key_missing"))
     if settings.cloud_disconnected:
         return BackupResult(ok=False, size_bytes=0, error=t("error.cloud_backup_disconnected"))
 
     try:
         from celerp.services import backup_export
+        from celerp.services.attachments import cloud_files_left_out, copy_cloud_files
         from celerp.services.backup_state import writes_paused
 
         key = _parse_key(settings.backup_encryption_key)
 
-        # Pause writes for the clean point; blocking work runs off the event loop so
-        # reads stay served throughout.
-        with writes_paused(), disk_full_as_error(), tempfile.TemporaryDirectory() as work:
-            # Hash every member first (streamed) so we only ever upload what's missing.
-            dump = Path(work) / "database.dump"
-            await asyncio.to_thread(dump_database, settings.database_url, dump)
-            db_hash, _ = await asyncio.to_thread(_hash_file, dump)
-            files = []  # manifest entries
-            by_hash: dict[str, Path] = {db_hash: dump}
-            for arcname, path in _members():
-                fhash, size = await asyncio.to_thread(_hash_file, path)
-                files.append({"path": arcname, "hash": fhash, "size": size})
-                by_hash.setdefault(fhash, path)
+        uploaded = 0
+        sizes: dict[str, int] = {}
 
-            manifest = {"meta": await backup_export.archive_meta(), "db_dump": db_hash, "files": files}
-            manifest_path = Path(work) / "manifest.json"
-            manifest_path.write_bytes(json.dumps(manifest, indent=2).encode())
-            manifest_hash, _ = _hash_file(manifest_path)
-            by_hash[manifest_hash] = manifest_path
+        async def upload(client: httpx.AsyncClient, hashes: set[str]) -> None:
+            nonlocal uploaded
+            for h in hashes:
+                sizes[h] = await _put_blob(client, h, by_hash[h], key)
+                uploaded += sizes[h]
 
-            uploaded = 0
+        with disk_full_as_error(), tempfile.TemporaryDirectory() as work:
+            # Attachments kept in cloud storage are copied while people work, then the few
+            # added meanwhile once writes are paused.
+            cloud_files = Path(work) / "attachments"
+            left_out = await cloud_files_left_out(await copy_cloud_files(cloud_files))
+            # Pause writes for the clean point; blocking work runs off the event loop so
+            # reads stay served throughout.
+            with writes_paused():
+                # Hash every member first (streamed) so we only ever upload what's missing.
+                dump = Path(work) / "database.dump"
+                await asyncio.to_thread(dump_database, settings.database_url, dump)
+                db_hash, _ = await asyncio.to_thread(_hash_file, dump)
+                cloud_url = await copy_cloud_files(cloud_files)
+                files = []  # manifest entries
+                by_hash: dict[str, Path] = {db_hash: dump}
+                for arcname, path in _members(cloud_files):
+                    fhash, size = await asyncio.to_thread(_hash_file, path)
+                    files.append({"path": arcname, "hash": fhash, "size": size})
+                    by_hash.setdefault(fhash, path)
+
+                meta = {**await backup_export.archive_meta(), "cloud_attachments_url": cloud_url,
+                        "cloud_attachments_missing": left_out}
+                manifest = {"meta": meta, "db_dump": db_hash, "files": files}
+                manifest_path = Path(work) / "manifest.json"
+                manifest_path.write_bytes(json.dumps(manifest, indent=2).encode())
+                manifest_hash, _ = _hash_file(manifest_path)
+                by_hash[manifest_hash] = manifest_path
+
+                async with _relay() as client:
+                    missing = await _missing(client, set(by_hash))
+                    await upload(client, missing - {db_hash, manifest_hash})
+
+            # The dump and the manifest are copies of their own, so writes go on while they
+            # are sent: a snapshot made in working hours holds people up only briefly.
             async with _relay() as client:
-                missing = await _missing(client, set(by_hash))
-                sizes: dict[str, int] = {}
-                for h in missing:
-                    sizes[h] = await _put_blob(client, h, by_hash[h], key)
-                    uploaded += sizes[h]
+                await upload(client, missing & {db_hash, manifest_hash})
 
                 # size matters only for newly-uploaded blobs (quota); the relay keeps
                 # the stored size for blobs it already has, so 1 is a harmless placeholder.
@@ -179,9 +200,21 @@ async def run_snapshot(label: str | None = None) -> BackupResult:
                 r.raise_for_status()
 
         log.info("Snapshot committed: %d blobs referenced, %d bytes uploaded", len(by_hash), uploaded)
-        return BackupResult(ok=True, size_bytes=uploaded)
+        return BackupResult(ok=True, size_bytes=uploaded,
+                            warnings=[t("backup.s3_attachments_missing")] if left_out else [])
     except Exception as exc:  # never raise — surfaced in result
         return BackupResult(ok=False, size_bytes=0, error=str(exc))
+
+
+def key_problem() -> str | None:
+    """Why the backup key kept here cannot open any backup, or None when it can be used."""
+    if not settings.backup_encryption_key:
+        return t("error.backup_key_missing")
+    try:
+        _parse_key(settings.backup_encryption_key)
+    except ValueError as exc:
+        return str(exc)
+    return None
 
 
 async def list_snapshots() -> dict:
@@ -194,6 +227,7 @@ async def list_snapshots() -> dict:
 
 async def reassemble_snapshot(snapshot_id: str) -> Path:
     """Download a snapshot and rebuild it as a ``.celerp-backup`` temp file."""
+    from celerp.services.backup_export import archive_suffix
     key = _parse_key(settings.backup_encryption_key)
     async with _relay() as client:
         r = await client.get("/repo/snapshots")
@@ -207,7 +241,11 @@ async def reassemble_snapshot(snapshot_id: str) -> Path:
         try:
             with disk_full_as_error(), tempfile.TemporaryDirectory() as work:
                 blob = Path(work) / "blob"
-                await _get_blob(client, snap["manifest_hash"], key, blob)
+                try:
+                    await _get_blob(client, snap["manifest_hash"], key, blob)
+                except BackupFailed as exc:
+                    # The first thing read: once it opens, the key is the right one.
+                    raise BackupFailed(t("error.backup_key_mismatch")) from exc
                 manifest = json.loads(blob.read_bytes())
                 with tarfile.open(tmp.name, "w:gz") as tar:
                     await _get_blob(client, manifest["db_dump"], key, blob)
@@ -222,13 +260,14 @@ async def reassemble_snapshot(snapshot_id: str) -> Path:
             Path(tmp.name).unlink(missing_ok=True)
             raise
 
-    return Path(tmp.name)
+    made = Path(tmp.name)
+    return made.rename(made.with_name(made.stem + archive_suffix(manifest["meta"])))
 
 
 async def restore_snapshot(snapshot_id: str) -> BackupResult:
     """Reassemble a cloud snapshot and restore it through the canonical importer."""
     if not settings.backup_encryption_key:
-        return BackupResult(ok=False, size_bytes=0, error="BACKUP_ENCRYPTION_KEY is not configured")
+        return BackupResult(ok=False, size_bytes=0, error=t("error.backup_key_missing"))
     try:
         from celerp.services import backup_import
         path = await reassemble_snapshot(snapshot_id)

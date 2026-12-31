@@ -6,7 +6,7 @@ from __future__ import annotations
 from copy import deepcopy
 from decimal import Decimal
 
-from celerp.services.doc_balance import CREDITED_DOC_TYPES, amount_due, credited_amount, payment_balances
+from celerp.services.doc_balance import CREDITED_DOC_TYPES, amount_due, payment_balances, payment_status
 from celerp.services.document_lines import received_line_index
 from celerp.services.money import discount_from_inputs, document_line_amount, held, money_net, money_total, round_money, to_decimal, to_float, to_stored_float
 from celerp_docs.doc_constants import LEGACY_CONTACT_FIELDS
@@ -50,6 +50,12 @@ def _legacy_list_totals(state: dict) -> dict:
 # The totals a recalculated list can restore (list.totals_recalculated). They belong to that list
 # alone: a list created from another one's state (duplicate, import) starts without them.
 RESTORE_POINT = "totals_before_recalc"
+
+
+def _drop_receipt(current: dict) -> None:
+    """Take off a transfer the receipt an earlier version's Move left on it."""
+    for k in ("result", "to_location_id"):
+        current.pop(k, None)
 
 
 def _list_fields(current: dict, event_type: str, data: dict) -> dict:
@@ -139,14 +145,6 @@ def _copy_issue_snapshot(current: dict, data: dict) -> None:
 def _left_of(payment: dict) -> Decimal:
     """What a payment still holds of amount_paid: its amount less what was refunded of it."""
     return money_net(payment.get("amount"), payment.get("refunded"))
-
-
-def payment_status(state: dict, paid: Decimal, outstanding: Decimal) -> str:
-    """Paid once nothing is owed; partial while a payment or an issued credit note
-    (``credited``) has settled part of it; otherwise final."""
-    if outstanding == 0:
-        return "paid"
-    return "partial" if paid > 0 or credited_amount(state) > 0 else "final"
 
 
 def _receipt_status(current: dict) -> str:
@@ -489,6 +487,7 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         if target is not None:
             target["refunded"] = to_stored_float(to_decimal(target.get("refunded", 0)) + refunded)
             target["refund_count"] = int(target.get("refund_count", 0)) + 1
+            target["refund_date"] = data.get("refund_date")
         paid, outstanding = payment_balances(
             current, to_decimal(current.get("amount_paid", 0)) - refunded)
         current["amount_paid"] = to_stored_float(paid)
@@ -735,6 +734,15 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         current = _apply_list_totals(_list_fields(current, event_type, data), data)
         if event_type == "list.updated":
             current.pop(RESTORE_POINT, None)
+            changed = data.get("fields_changed") or {}
+            if "moved_to_location_id" in changed and current.get("list_type") == "transfer":
+                # An earlier version's Move recorded only where the goods went, on a list left
+                # finalized. That transfer is received; Receive must not move its goods again.
+                current.update(status="closed", result="received", to_location_id=current["moved_to_location_id"])
+            elif "list_type" in changed and current.get("result") == "received":
+                # That version could then give the list another type, which nothing received.
+                current["status"] = "finalized"
+                _drop_receipt(current)
     elif event_type == "list.totals_recalculated":
         # The current rule's totals for a list an earlier version totalled; what it held before
         # stays with it until the user restores it or edits the list.
@@ -750,12 +758,17 @@ def apply_documents_event(state: dict, event_type: str, data: dict) -> dict:
         # audits, the frozen on-hand snapshot (line_items with l["on_hand"]).
         current.update(data)
         current["status"] = "finalized"
+        current.pop("issue_again", None)
     elif event_type == "list.reverted":
         # finalized -> draft (go back, before any terminal action). Drop finalize milestones so the
         # badge/UX reflect a clean draft again.
         current["status"] = "draft"
         for k in ("finalized_at", "sent_at", "issued_at", "accepted_at"):
             current.pop(k, None)
+        if current.get("result") == "received":
+            _drop_receipt(current)
+        if data.get("issue_again"):
+            current["issue_again"] = True
     elif event_type == "list.closed":
         # finalized -> closed. The terminal outcome lives in `result`; terminal-specific fields
         # (converted_to / line_items+adjust_count for audit) ride along in data.

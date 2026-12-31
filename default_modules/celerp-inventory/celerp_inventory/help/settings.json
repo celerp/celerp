@@ -2,17 +2,17 @@
   "id": "inventory.settings",
   "title": "Inventory settings",
   "summary": "Set up locations, categories, units and reorder alerts.",
-  "keywords": ["settings", "locations", "categories", "units", "reorder"],
+  "keywords": ["settings", "locations", "categories", "units", "numbering", "reorder"],
   "routes": ["/settings/inventory"],
   "permission": "manage_module_settings",
   "order": 4,
-  "checked": "0dbd1712ee1bcc4b96f11a5c6f0db6e41cece811e82f15cea9059687bc583c86",
+  "checked": "32c583549ccb68b49292360479b74d67e03c497299c0e892ae79d5fd8a8aa93c",
   "steps": [
     {
-      "text": "On {title}, the tabs cover {loc}, {cat}, {units}, {reorder}, {bulk} and {history}.",
-      "labels": {"title": "settings_inventory.page_header", "loc": "settings.tab_locations", "cat": "settings.tab_categories", "units": "page.units", "reorder": "settings_inventory.tab_reorder", "bulk": "settings.tab_bulk_attach", "history": "settings.tab_import_history"},
+      "text": "On {title}, the tabs cover {loc}, {cat}, {units}, {numbering}, {reorder}, {bulk} and {history}.",
+      "labels": {"title": "settings_inventory.page_header", "loc": "settings.tab_locations", "cat": "settings.tab_categories", "units": "page.units", "numbering": "settings_sales.tab_numbering", "reorder": "settings_inventory.tab_reorder", "bulk": "settings.tab_bulk_attach", "history": "settings.tab_import_history"},
       "image": "img/settings-1.webp",
-      "capture": {"route": "/settings/inventory", "selector": "main", "actions": [], "evidence": ["{title}", "{loc}", "{cat}", "{units}", "{reorder}", "{bulk}", "{history}"]}
+      "capture": {"route": "/settings/inventory", "selector": "main", "actions": [], "evidence": ["{title}", "{loc}", "{cat}", "{units}", "{numbering}", "{reorder}", "{bulk}", "{history}"]}
     },
     {
       "text": "You can also ask the assistant to add or change locations, categories or units. It shows each change as a card and makes it only when you confirm.",

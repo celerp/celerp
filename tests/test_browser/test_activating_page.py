@@ -8,15 +8,15 @@ Covers the two-phase /health poll logic:
   ACT-01: Page renders spinner + status text
   ACT-02: Redirects to the dashboard when server stays up (no restart in flight)
   ACT-03: Redirects to the dashboard after simulated down→up cycle
-  ACT-04: Shows the timeout message, Retry and Open the dashboard after max attempts
-  ACT-05: Shows the module failure, Retry and Open the dashboard when modules stay stuck
+  ACT-04: A long start keeps waiting, shows the time so far, then offers Retry and Open the dashboard
+  ACT-05: Shows the module failure, Retry and Open the dashboard when a module did not start
 
 NOTE: These tests are excluded from CI (--ignore=tests/test_browser).
 Run locally with:
     pytest tests/test_browser/test_activating_page.py --headed
 """
 import pytest
-from playwright.sync_api import Page
+from playwright.sync_api import Page, expect
 
 from ui.i18n import t
 
@@ -77,7 +77,7 @@ def test_activating_page_redirects_when_up(page, ui_server):
     }""")
 
     # Wait for redirect to /dashboard (up to 8s; poll interval is 800ms + 3s stability window)
-    page.wait_for_url(f"{ui_server}/dashboard", timeout=8000)
+    page.wait_for_url(f"{ui_server}/dashboard", timeout=8000, wait_until="commit")  # the redirect is the behaviour; the dashboard's own load is not
     assert "/dashboard" in page.url, f"Expected redirect to /dashboard, got {page.url}"
 
 
@@ -114,60 +114,52 @@ def test_activating_page_status_updates(page, ui_server):
     assert "/dashboard" in page.url
 
 
-# ── ACT-04: Timeout message after max attempts ────────────────────────────────
+# ── ACT-04: A long start keeps waiting and offers a way on ────────────────────
 
-def test_activating_page_timeout_message(page, ui_server):
-    """ACT-04: After exhausting max attempts, says the modules did not start and offers a way on."""
+@pytest.mark.parametrize("phase", ["down", "loading"])
+def test_activating_page_long_start_is_not_a_failure(page, ui_server, phase):
+    """ACT-04: After two minutes the page still waits, shows the time so far and offers a way on."""
+    page.route("**/setup/activating-status*", lambda route: route.fulfill(json={
+        "phase": phase, "requested": 1, "loaded": 0,
+        "modules": [{"name": "celerp-docs", "label": "Documents", "running": False}]}))
     page.goto(f"{ui_server}/setup/activating", wait_until="domcontentloaded")
 
-    # Fetch always fails — server never comes back up
-    page.evaluate("""() => {
-        window.fetch = function() {
-            return Promise.reject(new Error('always down'));
-        };
-    }""")
+    elapsed = page.locator("#activating-elapsed")
+    expect(elapsed).to_contain_text("Celerp is still starting. Time so far: 0:0")
+    expect(page.locator("#activating-failed")).to_be_hidden()
 
-    # maxUpAttempts=40 at 800ms each = 32s worst case. Speed it up by
-    # replacing setTimeout with an immediate executor after the first call.
-    page.evaluate("""() => {
-        const orig = window.setTimeout;
-        let calls = 0;
-        window.setTimeout = function(fn, delay) {
-            calls++;
-            // First call is the 500ms initial delay — keep it tiny
-            return orig(fn, calls <= 1 ? 10 : 0);
-        };
-    }""")
+    page.evaluate("() => { const now = Date.now; Date.now = () => now() + 125000; }")
+    expect(elapsed).to_contain_text("Time so far: 2:")
+    expect(page.locator("#activating-failed")).to_be_visible()
+    expect(page.locator(".activating-spinner")).to_be_visible()
+    expect(page.locator("#activating-status")).not_to_contain_text(t("setup.modules_failed_to_start", "en"))
 
-    status_el = page.locator("#activating-status")
-    # Wait for the timeout message to appear (up to 5s with accelerated timers)
-    status_el.wait_for(timeout=5000)
-    page.wait_for_function(
-        "() => document.getElementById('activating-status').textContent.includes('did not start')",
-        timeout=5000,
-    )
-    text = status_el.inner_text()
-    assert "did not start" in text.lower(), f"Expected timeout message, got: {text!r}"
-    _assert_failure_links(page)
-    assert "/setup/activating" in page.url, "Should not redirect on timeout"
+    # The start finishes: the page moves on by itself.
+    page.unroute("**/setup/activating-status*")
+    page.route("**/setup/activating-status*", lambda route: route.fulfill(json={
+        "phase": "ready", "requested": 1, "loaded": 1,
+        "modules": [{"name": "celerp-docs", "label": "Documents", "running": True}]}))
+    expect(elapsed).to_be_hidden(timeout=2500)  # before the redirect: a finished start is not "still starting"
+    page.wait_for_url(lambda u: "/setup/activating" not in u, timeout=15000)
 
 
-# ── ACT-05: Error message when modules stay stuck in loading ──────────────────
+# ── ACT-05: Error message when a module did not start ──────────────────
 
-def test_activating_page_error_on_stuck_loading(page, ui_server):
-    """ACT-05: After maxLoadingStreak consecutive 'loading' responses, shows the error and a way on."""
+def test_activating_page_error_on_failed_module(page, ui_server):
+    """ACT-05: Once 'incomplete' stays, the page shows the error and a way on."""
     page.goto(f"{ui_server}/setup/activating", wait_until="domcontentloaded")
 
-    # Always return loading with one stuck module
+    # Always return failed with one module that did not start
     page.evaluate("""() => {
         window.fetch = function() {
             return Promise.resolve({
                 ok: true,
                 json: function() {
                     return Promise.resolve({
-                        phase: 'loading',
+                        phase: 'incomplete',
                         requested: 1,
                         loaded: 0,
+                        message: 'Some modules are missing their files.',
                         modules: [{ name: 'celerp-docs', label: 'Documents', running: false }]
                     });
                 }
@@ -187,7 +179,7 @@ def test_activating_page_error_on_stuck_loading(page, ui_server):
 
     status_el = page.locator("#activating-status")
     # Wait for error text to appear
-    expected = t("setup.modules_failed_to_start", "en")
+    expected = "Some modules are missing their files."
     page.wait_for_function(
         "(msg) => document.getElementById('activating-status').textContent.includes(msg)",
         arg=expected, timeout=5000,

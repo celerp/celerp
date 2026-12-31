@@ -49,7 +49,7 @@ async def _pushes_outbound(session, company_id: str, connector: str, entity_type
     return _pushes(config, entity_type)
 
 
-def _identity(link: dict) -> str:
+def link_identity(link: dict) -> str:
     product_id = str(link.get("product_id") or "")
     variation_id = link.get("variation_id")
     return product_id + (f":{variation_id}" if variation_id not in (None, "") else "")
@@ -146,7 +146,7 @@ async def enqueue_item_change(session, entry, *, previous_state: dict | None = N
             and link.get("remote_deleted") is not True
             and link.get("inventory_sync_paused") is not True
         ):
-            key = _identity(link)
+            key = link_identity(link)
             if key:
                 identities.add(key)
 
@@ -164,7 +164,7 @@ async def enqueue_item_change(session, entry, *, previous_state: dict | None = N
             and link.get("remote_deleted") is not True
             and link.get("inventory_sync_paused") is not True
         ):
-            key = _identity(link)
+            key = link_identity(link)
             if key:
                 identities.add(key)
 
@@ -197,7 +197,7 @@ async def enqueue_item_change(session, entry, *, previous_state: dict | None = N
                     and link.get("remote_deleted") is not True
                     and link.get("inventory_sync_paused") is not True
                 ):
-                    key = _identity(link)
+                    key = link_identity(link)
                     if key:
                         identities.add(key)
 
@@ -315,11 +315,11 @@ _OUTBOUND_HANDLERS = {
 async def enqueue_outbound(
     company_id: str, connector: str, entity_type: str, entity_id: str
 ) -> None:
-    """Queue one identity unless it is already queued. Concurrent enqueues may
-    both insert; the processor keeps one row per identity. Nothing is queued
-    unless the connector is set to send changes to the store."""
+    """Queue one identity unless it is already queued. Nothing is queued unless the
+    company is there and its connector is set to send changes to the store."""
     async with get_session_ctx() as session:
-        if not await _pushes_outbound(session, str(company_id), connector, entity_type):
+        if not await _hold_company(session, company_id) or not await _pushes_outbound(
+                session, str(company_id), connector, entity_type):
             return
         existing = await session.scalar(
             sa.select(OutboundQueue.id).where(

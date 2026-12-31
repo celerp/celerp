@@ -17,7 +17,7 @@ import sqlalchemy as sa
 
 from celerp.connectors.base import SyncFrequency
 from celerp.models.connector_config import ConnectorConfig
-from celerp.models.connector_first_sync import ConnectorFirstSync
+from celerp.models.connector_first_sync import ENDED_STATES, ConnectorFirstSync
 
 log = logging.getLogger(__name__)
 
@@ -59,7 +59,8 @@ async def check_and_run_daily_syncs(company_id: str) -> list[str]:
         # Reconcile every connection once a day, including realtime (webhook) ones,
         # so a daily pass backstops any webhooks missed while the instance or tunnel
         # was offline (idempotency keys make webhook + reconcile converge to a single
-        # write). A connection whose first sync a person has not started yet, or that
+        # write). After a first sync that failed in part, the parts that completed go on.
+        # A connection whose first sync a person has not started yet, or that
         # is set to sync by hand, is left alone.
         rows = await session.execute(
             sa.select(ConnectorConfig).join(ConnectorFirstSync, sa.and_(
@@ -67,7 +68,7 @@ async def check_and_run_daily_syncs(company_id: str) -> list[str]:
                 ConnectorFirstSync.connector == ConnectorConfig.connector,
             )).where(
                 ConnectorConfig.company_id == company_id,
-                ConnectorFirstSync.state == "completed",
+                ConnectorFirstSync.state.in_(ENDED_STATES),
                 ConnectorConfig.sync_frequency != SyncFrequency.MANUAL.value,
             )
         )

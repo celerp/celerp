@@ -359,6 +359,17 @@ async def test_a_write_off_weighing_more_than_the_lot_is_refused(client, session
     assert (await _st(session, auth, wo))["status"] == "draft"
 
 
+async def test_a_write_off_the_lot_cannot_be_split_into_keeps_the_reason_it_was_refused(client, session, auth):
+    """Red statement: the split's own refusal reached the person as English text with its key lost."""
+    sku = f"LSR-{uuid.uuid4().hex[:6]}"
+    lot = await _new_item(client, auth, sku, quantity=5, cost_total=50, weight=15, weight_unit="carat")
+    r, _wo = await _writeoff(client, auth, lot, 2, weight=20)
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["message_key"] == "documents.err_writeoff_failed", detail
+    assert detail["params"]["error"]["message_key"] == "inventory.split_weight_exceeds_lot", detail
+
+
 async def test_merge_with_an_unweighed_source_has_no_weight(client, session, auth):
     sku = f"LSG-{uuid.uuid4().hex[:6]}"
     a = await _new_item(client, auth, sku, quantity=2, cost_total=20, weight=3, weight_unit="carat")

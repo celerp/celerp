@@ -298,9 +298,9 @@ async def test_every_report_renders_its_own_figures_end_to_end(seeded):
     assert "105.00" in bs, "receivables: 100 + 30 + 15 less the 40 paid"
 
     tb = await _fetch(ui, tok, urls["trial-balance"])
-    # Gross, not net: the trial balance shows what went through the account, so
-    # receivables reads 145 raised against 40 settled rather than the 105 left.
-    assert "1120" in tb and "145.00" in tb and "40.00" in tb
+    # Net, on one side: receivables reads the 105 left of the 145 raised and 40 settled.
+    row = tb[tb.index("/reports/ledger/1120"):].split("</tr>", 1)[0]
+    assert "105.00" in row and "145.00" not in row and "40.00" not in row
 
     gl = await _fetch(ui, tok, urls["general-ledger"])
     assert "6200" in gl and "25.00" in gl

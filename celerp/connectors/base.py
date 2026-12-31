@@ -23,7 +23,10 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
+
+if TYPE_CHECKING:
+    from celerp.connectors.upsert import UnreadRecord
 
 
 class SyncDirection(str, Enum):
@@ -252,7 +255,7 @@ class ExternalImportRecord:
 
     ``created``: (entity id, ledger key of its creation) for each item it created.
     ``linked``: {"entity_id", "remote", "restore", "applied"} for each existing item it
-    newly linked by SKU: ``remote`` the store product's identity it linked to, ``restore``
+    newly linked by SKU, and in a first sync for each it found by its link: ``remote`` the store product's identity it linked to, ``restore``
     the item's values before the store's replaced them and ``applied`` the store's values
     written (both None when the item kept its own). A first sync adds ``files``, the ids
     of the files it pulled onto the item, and its undo an ``outcome``. ``conflicts``: {"entity_id", "fields"} for each linked item
@@ -307,8 +310,17 @@ class ExternalImportRecord:
         if linked is not None:
             undo = dict(row.undo or {})
             links = list(undo.get("links") or [])
-            if not any(_open_link(link, linked["entity_id"], linked.get("remote")) for link in links):
+            at = next((i for i, link in enumerate(links)
+                       if _open_link(link, linked["entity_id"], linked.get("remote"))), None)
+            if at is None:
                 undo["links"] = [*links, linked]
+                row.undo = undo
+            elif linked.get("applied"):
+                # Taken again (a retry, or a value the store changed since): the values the
+                # item had before the first take stay the ones to bring back.
+                links[at] = {**links[at], "restore": {**linked["restore"], **(links[at].get("restore") or {})},
+                             "applied": {**(links[at].get("applied") or {}), **linked["applied"]}}
+                undo["links"] = links
                 row.undo = undo
         batch = await _first_sync_batch(session, row) if created is not None else None
         if batch is not None and created[0] not in batch.entity_ids:
@@ -412,7 +424,8 @@ class IssueRefused(Exception):
 
 class GovernedChange(Exception):
     """A platform changed an order whose invoice is issued under a tax authority obligation and
-    the change was not recorded: ``detail`` says what a person does next. ``signature`` names
+    the change was not recorded, or sent an invoice under the number of another one here
+    (``doc_id``): ``detail`` says what a person does next. ``signature`` names
     the order state only a person reconciles (a refund, a changed order); ``payment`` is what
     the platform reports paid when its payment waits (the authority's answer, a deposit
     account) and a later run records."""
@@ -462,6 +475,30 @@ class SyncResult:
             self.skipped += 1
 
 
+def storable(value):
+    """``value`` of a platform's answer with the characters no database text can hold taken
+    care of: a NUL is left out, half of a character pair becomes "?"."""
+    if isinstance(value, str):
+        return value.replace("\0", "").encode("utf-8", "replace").decode()
+    if isinstance(value, list):
+        return [storable(entry) for entry in value]
+    if isinstance(value, dict):
+        return {storable(key): storable(entry) for key, entry in value.items()}
+    return value
+
+
+def listed(answer, key: str, service: str) -> list:
+    """The list under ``key`` of a platform's answer, its text ``storable``. An answer that
+    does not hold it is a failed read, never an empty list: a run that took it for one would
+    move past what it did not read."""
+    from celerp.accounting_roles import Refused
+
+    rows = answer.get(key) if isinstance(answer, dict) else None
+    if not isinstance(rows, list):
+        raise Refused("connectors.list_unreadable", service=service)
+    return storable(rows)
+
+
 async def follow_pages(ask: Callable[[dict[str, Any]], Awaitable[tuple[list, dict[str, Any] | None]]],
                        query: dict[str, Any]) -> list:
     """Every item of a paged remote list: ``ask(query)`` answers one page's items and the
@@ -505,6 +542,9 @@ class ConnectorBase(ABC):
     # Syncs that send records referring to records another sync sends (a journal names
     # its contacts): each runs only once the syncs it needs have completed.
     outbound_dependencies: dict[str, frozenset[str]] = {}
+    # Syncs that wait, in a run that has them, for another that failed. Unlike a dependency,
+    # the other may be Off.
+    outbound_after: dict[str, frozenset[str]] = {}
     # The platform's words for an order's status, each with the label a person reads it
     # by (connectors.order_status_<label>); a status not named reads as the platform's word.
     order_statuses: dict[str, str] = {}
@@ -531,13 +571,14 @@ class ConnectorBase(ABC):
         document states. Connectors that cannot tell return False."""
         return False
 
-    async def preview_products(self, ctx: ConnectorContext) -> list[RemoteProduct]:
-        """Every product the platform holds, read only. Override if products sync."""
+    async def preview_products(self, ctx: ConnectorContext) -> list[RemoteProduct | UnreadRecord]:
+        """Every product the platform holds, read only, and an UnreadRecord for each one the
+        import leaves out. Override if products sync."""
         return []
 
-    async def preview_orders(self, ctx: ConnectorContext, orders_from: datetime) -> list[RemoteOrder]:
-        """The platform's orders placed on or after ``orders_from``, read only.
-        Override if orders sync."""
+    async def preview_orders(self, ctx: ConnectorContext, orders_from: datetime) -> list[RemoteOrder | UnreadRecord]:
+        """The platform's orders placed on or after ``orders_from``, read only, and an
+        UnreadRecord for each one that cannot be read. Override if orders sync."""
         return []
 
     async def before_outbound(self, ctx: ConnectorContext, now: datetime | None = None) -> None:

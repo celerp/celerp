@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
-from celerp.importers.adapters.base import MigrationDecisions, ScanError
+from celerp.importers.adapters.base import MigrationDecisions, OpenBalances, ScanError
 from celerp.importers.adapters.manager_io.book import (
     AP, AR, FX_GAIN, INVENTORY, INVENTORY_PURCHASES, RETAINED, STARTING, Book, Document, Journal, JournalLine,
     Movement, Settlement, line_account,
@@ -114,7 +114,7 @@ class Ledger:
                 or (p.part in ("settlement", "fx") and p.document in docs)]
 
 
-def _document_postings(book: Book, doc: Document) -> list[Posting]:
+def _document_postings(book: Book, doc: Document, still_open: OpenBalances) -> list[Posting]:
     party_sign = PARTY_SIGN[doc.source_type]
     party = AR if doc.source_type in SALES_TYPES else AP
     out: list[Posting] = []
@@ -130,16 +130,18 @@ def _document_postings(book: Book, doc: Document) -> list[Posting]:
                                native=-party_sign * line.tax))
     out.append(Posting(doc.key, "document", doc.date, party, party_sign * doc.base_total, contact=doc.contact,
                        native=party_sign * doc.total))
+    if doc.source_type != "DebitNote":         # carried as a payment of its bill, not as a document
+        still_open.post(doc.key, doc.base_total, doc.total, book.currency_code(doc.currency))
     if doc.applies_to:
-        out += _note_difference(book, doc)
+        out += _note_difference(book, doc, still_open)
     return out
 
 
-def _note_difference(book: Book, note: Document) -> list[Posting]:
+def _note_difference(book: Book, note: Document, still_open: OpenBalances) -> list[Posting]:
     """A note relieves its invoice or bill at that document's rate; the difference from the note's
     own base total is an exchange difference on the customer or supplier balance."""
     target = book.documents[note.applies_to]
-    relieved = round_money(note.total * target.rate, book.base_code)
+    relieved = still_open.settle(target.key, note.total, target.rate)
     difference = -PARTY_SIGN[note.source_type] * (note.base_total - relieved)
     if not difference:
         return []
@@ -148,20 +150,24 @@ def _note_difference(book: Book, note: Document) -> list[Posting]:
             Posting(note.key, "fx", note.date, FX_GAIN, -difference, document=target.key)]
 
 
-def _settlement_postings(book: Book, s: Settlement) -> list[Posting]:
-    """The bank moves at the settlement's rate and the document is relieved at its own."""
+def _settlement_postings(book: Book, s: Settlement, still_open: OpenBalances) -> list[Posting]:
+    """One payment per document, as Celerp records it: the document is relieved at its own rate,
+    the last payment of all it still holds, and the bank moves at the settlement's rate, by the
+    same amount when the two rates are one."""
     bank_sign = 1 if s.source_type == "Receipt" else -1
     party = AR if s.source_type == "Receipt" else AP
     out: list[Posting] = []
-    for line in s.party_lines:
-        relieved = round_money(line.net * book.documents[line.document].rate, book.base_code)
-        out.append(Posting(s.key, "settlement", s.date, party, -bank_sign * relieved, contact=line.contact,
-                           description=line.description, document=line.document, native=-bank_sign * line.net))
-        out.append(Posting(s.key, "settlement", s.date, s.bank, bank_sign * line.base_net,
-                           description=line.description, document=line.document, native=bank_sign * line.net))
-        if line.base_net != relieved:
-            out.append(Posting(s.key, "fx", s.date, FX_GAIN, -bank_sign * (line.base_net - relieved),
-                               document=line.document))
+    for key in dict.fromkeys(line.document for line in s.party_lines):
+        lines = [line for line in s.party_lines if line.document == key]
+        first, amount, rate = lines[0], money_total(line.net for line in lines), book.documents[key].rate
+        relieved = still_open.settle(key, amount, rate)
+        moved = relieved if s.rate == rate else round_money(amount * s.rate, book.base_code)
+        out.append(Posting(s.key, "settlement", s.date, party, -bank_sign * relieved, contact=first.contact,
+                           description=first.description, document=key, native=-bank_sign * amount))
+        out.append(Posting(s.key, "settlement", s.date, s.bank, bank_sign * moved,
+                           description=first.description, document=key, native=bank_sign * amount))
+        if moved != relieved:
+            out.append(Posting(s.key, "fx", s.date, FX_GAIN, -bank_sign * (moved - relieved), document=key))
     other: list[Posting] = []
     for line in s.other_lines:
         other.append(Posting(s.key, "fallback", s.date, line.account, -bank_sign * line.base_net,
@@ -178,12 +184,21 @@ def _settlement_postings(book: Book, s: Settlement) -> list[Posting]:
 
 def record_postings(book: Book, keys: set[str]) -> list[Posting]:
     """The postings of the given dated records, in date order."""
+    ordered = sorted(keys, key=lambda k: _record_date(book, k))
+    # Celerp posts every document, with its note and what was paid before the books began, before the first settlement.
+    still_open = OpenBalances(book.base_code)
+    paid = book.starting_paid()
+    documents = {}
+    for key in (k for k in ordered if k in book.documents):
+        documents[key] = _document_postings(book, book.documents[key], still_open)
+        if key in paid:
+            still_open.settle(key, paid[key], book.documents[key].rate)
     out: list[Posting] = []
-    for key in sorted(keys, key=lambda k: _record_date(book, k)):
-        if key in book.documents:
-            out += _document_postings(book, book.documents[key])
+    for key in ordered:
+        if key in documents:
+            out += documents[key]
         elif key in book.settlements:
-            out += _settlement_postings(book, book.settlements[key])
+            out += _settlement_postings(book, book.settlements[key], still_open)
         elif key in book.transfers:
             t = book.transfers[key]
             out.append(Posting(key, "transfer", t.date, t.from_bank, -t.base, description=t.description,

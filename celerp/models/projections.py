@@ -131,6 +131,14 @@ class Projection(Base):
     __table_args__ = (
         PrimaryKeyConstraint("company_id", "entity_id"),
         sa.Index("ix_projections_asset", "company_id", "entity_type", sa.text("(state ->> 'asset_id')")),
+        # The reads of a document's cost of sales (auto_je.cogs_legs): the notes issued on it, its
+        # automatic entries by id prefix (any collation), and the entries that moved cost.
+        sa.Index("ix_projections_original_doc", "company_id", sa.text("(state ->> 'original_doc_id')"),
+                 postgresql_where=sa.text("entity_type = 'doc'")),
+        sa.Index("ix_projections_id_prefix", "company_id", "entity_id",
+                 postgresql_ops={"entity_id": "text_pattern_ops"}),
+        sa.Index("ix_projections_cost_moves", "company_id",
+                 postgresql_where=sa.text(r"entity_id LIKE 'je\:auto\:%\:cost-move\:%'")),
         # Built on PostgreSQL only, the database numbering runs on: btrim and strpos are its own.
         *(sa.Index(f"ix_projections_canonical_number_{name}", "company_id", number).ddl_if(dialect="postgresql")
           for name, number in (("shown", NUMBER_SHOWN), ("kept", NUMBER_KEPT), ("key", NUMBER_KEYED))),

@@ -21,6 +21,7 @@ import asyncio
 import contextlib
 import uuid
 
+import httpx
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
@@ -32,7 +33,7 @@ from celerp.models.company import Company, User
 from celerp.notifications.sse import _subscribers, publish, shutdown_all
 from celerp.services import runtime_state
 from celerp.credentials import create_access_token
-from test_helpers import own_sessions_on
+from test_helpers import own_sessions_on, ui_signed_in
 
 
 async def _bearer(session, snonce: str = "stream-nonce") -> tuple[str, uuid.UUID, uuid.UUID, str]:
@@ -237,6 +238,111 @@ async def test_events_stream_emits_drain_when_draining(session, monkeypatch):
         await agen.aclose()
 
     assert chunk.startswith("event: drain")
+
+
+@contextlib.asynccontextmanager
+async def _stream_during_recovery(session, tmp_path, monkeypatch):
+    """The connection predates the marker. Drive it to a keepalive first so it
+    has actually subscribed and polled, then change state between reads."""
+    from celerp.config import settings
+    from celerp.services import backup_import, backup_state
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(events_mod, "_STREAM_TICK_SECONDS", 0.02)
+    token, _, user_id, _ = await _bearer(session)
+    resp = await events_mod.events_stream(token=token)
+    async with contextlib.aclosing(resp.body_iterator) as stream:
+        assert (await _next_event(stream)).startswith(": keepalive")
+        with backup_state.writes_paused():
+            backup_import._mark_recovery_started(tmp_path / "safety.celerp-backup", [], [])
+            assert backup_import.recovery_incomplete()
+            yield stream, user_id
+
+
+async def _no_session_redirect(stream):
+    # Silence, comments and a clean close are all safe. Check the whole window,
+    # including ticks after a keepalive, without waiting for a particular event.
+    async def read():
+        async for chunk in stream:
+            assert "event: evicted" not in chunk and "event: drain" not in chunk, chunk
+
+    with contextlib.suppress(asyncio.TimeoutError):
+        await asyncio.wait_for(read(), timeout=0.25)
+
+
+@pytest.mark.asyncio
+async def test_open_stream_does_not_evict_during_recovery(session, tmp_path, monkeypatch):
+    async with _stream_during_recovery(session, tmp_path, monkeypatch) as (stream, user_id):
+        await _rotate_nonce(session, user_id, "restored-nonce")
+        await _no_session_redirect(stream)
+
+
+@pytest.mark.asyncio
+async def test_open_stream_does_not_drain_during_recovery(session, tmp_path, monkeypatch):
+    async with _stream_during_recovery(session, tmp_path, monkeypatch) as (stream, _):
+        runtime_state._drain_cache_set({"draining": True})
+        await _no_session_redirect(stream)
+
+
+async def _reopen_stream(ui, monkeypatch, token, refused):
+    """The proxy gets the headers before it reads the refusal from the stream."""
+    from ui.routes import events
+
+    opened = []
+
+    async def _upstream(self, request):
+        opened.append((request.url.path, request.headers.get("Authorization")))
+        return httpx.Response(503, stream=httpx.ByteStream(refused.content), headers=refused.headers)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(events, "_RETRY_DELAYS", [0])
+        mp.setattr(httpx.AsyncHTTPTransport, "handle_async_request", _upstream)
+        response = await asyncio.wait_for(ui.get("/events/stream"), timeout=2)
+    assert opened == [("/events/stream", f"Bearer {token}")]
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert response.text.startswith(": keepalive")
+    return response.text
+
+
+async def _reconnect_during_recovery(token, monkeypatch, key):
+    async with ui_signed_in(token) as ui:
+        refused = await asyncio.wait_for(ui.api.get("/events/stream"), timeout=2)
+        assert refused.status_code == 503
+        assert refused.json()["detail"]["message_key"] == key
+        stream = await _reopen_stream(ui, monkeypatch, token, refused)
+    assert any(event.startswith(("event: evicted\n", "event: drain\n")) and "\ndata:" in event
+               for event in stream.split("\n\n")[:-1]), stream
+
+
+@pytest.mark.asyncio
+async def test_reconnected_stream_sends_the_page_to_sign_in_during_recovery(session, tmp_path, monkeypatch):
+    from celerp.config import settings
+    from celerp.services import backup_import, backup_state
+
+    token, *_ = await _bearer(session)
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    with backup_state.writes_paused():
+        backup_import._mark_recovery_started(tmp_path / "safety.celerp-backup", [], [])
+        await _reconnect_during_recovery(token, monkeypatch, "error.recovery_running")
+
+
+@pytest.mark.asyncio
+async def test_reconnected_stream_sends_the_page_to_sign_in_after_interruption(session, tmp_path, monkeypatch):
+    from celerp.config import settings
+    from celerp.services import backup_import, backup_state
+
+    token, *_ = await _bearer(session)
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    # A temporary outage alone leaves the page in place for the next connection.
+    async with ui_signed_in(token) as ui:
+        outage = httpx.Response(503, json={"detail": {"message_key": "api.busy"}})
+        stream = await _reopen_stream(ui, monkeypatch, token, outage)
+        assert "event: evicted" not in stream and "event: drain" not in stream
+    with backup_state.writes_paused():
+        backup_import._mark_recovery_started(tmp_path / "safety.celerp-backup", [], [])
+    assert not backup_import.recovery_running()
+    await _reconnect_during_recovery(token, monkeypatch, "error.recovery_incomplete")
 
 
 def _start_flood(company_id: uuid.UUID, user_id: uuid.UUID, stop: asyncio.Event) -> asyncio.Task:

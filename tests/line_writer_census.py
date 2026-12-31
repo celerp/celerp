@@ -123,7 +123,7 @@ ROWS: dict[str, tuple[str, str]] = {
     f"{_ROUTES}::write_doc_patch": (
         "PATCH", "the document PATCH; received.update_draft and the document import pass origin="),
     f"{_ROUTES}::_emit_list": ("PATCH", "List create, update and duplicate_list (a duplicate copies lines, LK2b)"),
-    **_many(_ROUTES, "mark_doc_sent void_document close_doc reopen_doc revert_doc_to_draft renumber_doc unvoid_doc "
+    **_many(_ROUTES, "mark_doc_sent void_document close_doc reopen_doc revert_doc_to_draft renumber_doc "
             "apply_doc_payment apply_payment_refund return_consignment_items", "NO-LINE-CHANGE"),
     **_many(_ROUTES, "complete_finalize emit_credit_settlement set_memo_tax_rate record_historical_delivery "
             "reprice_doc _apply_split_plan _fulfill_lines_impl _reverse_whole_lines", "LOCAL",
@@ -180,7 +180,6 @@ ROWS: dict[str, tuple[str, str]] = {
         "SEND", "create credit note: sends source_line_id per invoice line and strips the fund keys"),
     f"{_UI}::list_detail": ("READ", "List page"),
     "ui/routes/inventory.py::send_to_action": ("SEND", "stored lines plus items"),
-    "ui/routes/subscriptions_import.py::subs_import_confirm": ("SEND", "agreement import sends no lines"),
     f"{_CORE}/peer_lines.py::change_posted_fund": (
         "CHOICE", "Change fund on an outside journal: the posted lines copied with their origin and each line's "
         "new choice under the grant require_fund_choices builds"),

@@ -34,7 +34,6 @@ PRESET_PAGES = [
     "/reports/ledger/1111",
     "/reports/statement",
     "/reports/funds/activity",
-    "/reports/ar-aging",
     "/reports/sales",
     "/reports/purchases",
 ]

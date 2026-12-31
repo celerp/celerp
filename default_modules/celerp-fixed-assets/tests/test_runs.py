@@ -524,6 +524,21 @@ async def test_loop_prepares_and_notifies(fa):
     assert [r["month"] for r in await _runs(fa)] == ["2026-02", "2026-01"]
 
 
+async def test_a_reversed_month_with_no_journal_prepared_again_posts_again(fa):
+    await _managed_from(fa)
+    car = await _contributed(fa)
+    await fa.ok(await fa.post(f"/assets/{car}/skip", {"month": "2026-01", "reason": "Vehicle off the road"}))
+    await _run(fa, "2026-01")
+    await _reverse(fa, "2026-01")
+    assert await _tick(fa, date(2026, 2, 1)) == "prepared"
+    assert [r["status"] for r in await _runs(fa)] == ["prepared"]
+    await _run(fa, "2026-01")
+    (posted,) = await _runs(fa)
+    assert posted["status"] == "posted_with_exceptions" and posted["cycle"] == 2, posted
+    again = await fa.post("/runs", {"month": "2026-01", "preview": True, "op_key": "again"})
+    assert again.json()["detail"]["message_key"] == "fixed_assets.err_run_posted", again.text
+
+
 # ── Movements and the projection ─────────────────────────────────────────────
 
 

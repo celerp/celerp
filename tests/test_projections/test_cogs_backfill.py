@@ -184,6 +184,22 @@ async def test_backfill_posts_cogs_for_unfulfilled_invoice(session):
 
 
 @pytest.mark.asyncio
+async def test_backfill_logs_the_progress_the_desktop_app_waits_on(session, caplog):
+    """The desktop app gives up on a start that stays quiet too long, so posting the cost
+    of many invoices reports how far it is, invoices with nothing to post included."""
+    await _clear_marker(session)
+    company_id = await _seed_company(session)
+    for n in range(101):
+        _seed_doc(session, company_id, f"doc:INV-{n}", line_items=[],
+                  finalized_at="2024-03-05", issue_date="2024-03-01")
+    await session.commit()
+    with caplog.at_level("INFO", logger="celerp.projections.engine"):
+        await run_cogs_backfill(session)
+    assert [m for m in caplog.messages if m.startswith("Rebuilding records: ")] == [
+        "Rebuilding records: 100 of 101 documents", "Rebuilding records: 101 of 101 documents"]
+
+
+@pytest.mark.asyncio
 async def test_backfill_skips_invoice_with_fulfill_cogs(session):
     """An old invoice whose COGS was posted at fulfillment keeps its exact
     posted-JE id set and ledger row count."""

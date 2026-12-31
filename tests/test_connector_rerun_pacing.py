@@ -76,6 +76,7 @@ class _Stub:
     reviewed_first_sync = True
     entity_flows = {"orders": EntityFlow(inbound=("orders",))}
     outbound_dependencies: dict = {}
+    outbound_after: dict = {}
     default_directions = {"orders": "inbound"}
 
     def __init__(self):

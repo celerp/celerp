@@ -665,6 +665,7 @@ async def _financials(session, company_id, fa: dict, body: dict) -> dict:
     cost = _money_in(body.get("cost"), "Cost", currency, positive=True)
     out = {"kind": kind, "cls": cls, "available": available, "cost": cost, "currency": currency,
            "policy": setup.policy_of(cls, fa)}
+    out["registers"] = _registers(cls, available, out["policy"])
     cut = setup.cutover(fa)
     if kind == "opening":
         if cut and available > cut:
@@ -674,6 +675,8 @@ async def _financials(session, company_id, fa: dict, body: dict) -> dict:
         if dep + imp > cost:
             raise setup.refuse(WRITTEN_OFF_OVER_COST)
         out.update(dep=dep, imp=imp, posting=cut or available)
+        out["registers"].update(accumulated_depreciation=money_text(dep, currency),
+                                accumulated_impairment=money_text(imp, currency))
     elif kind == "contributed":
         credit = str(body.get("credit_account") or "")
         if not credit:
@@ -735,7 +738,7 @@ async def create_asset(session, company_id, user_id, body: dict) -> dict:
         details = await _financials(session, company_id, fa, body)
         _, shown = _financials_shown(details)
         return ({"journals": shown, "assets": [{"number": number, "name": name, "cost": money_text(details["cost"], details["currency"])}],
-                 "registers": _registers(details["cls"], details["available"], details["policy"])},
+                 "registers": details["registers"]},
                 {"name": name, "number": number, "details": details})
 
     async def apply(context, op_key):
@@ -772,7 +775,7 @@ async def add_financial_details(session, company_id, user_id, asset_id: str, bod
         _, shown = _financials_shown(details)
         return ({"journals": shown, "assets": [{"number": row.state["number"], "name": row.state["name"],
                                                 "cost": money_text(details["cost"], details["currency"])}],
-                 "registers": _registers(details["cls"], details["available"], details["policy"])},
+                 "registers": details["registers"]},
                 {"asset": row.state, "details": details})
 
     async def apply(context, op_key):

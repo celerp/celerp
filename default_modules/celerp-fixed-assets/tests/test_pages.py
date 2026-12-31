@@ -7,6 +7,7 @@ import html
 import json
 import re
 import uuid
+from datetime import date
 from decimal import Decimal
 from urllib.parse import quote
 
@@ -154,6 +155,17 @@ async def test_add_an_opening_asset_by_hand(owner_ui):
     page = await owner_ui.get(href)
     assert page.status_code == 200 and "Warehouse" in page.text
     assert t("fixed_assets.movement.opening") in page.text and t("fixed_assets.origin.opening") in page.text
+
+
+async def test_an_opening_review_shows_what_was_already_written_off(owner_ui):
+    await _demo(owner_ui)
+    await _start(owner_ui)
+    vehicles = next(c for c in (await owner_ui.api.get(f"{API}/classes")).json()["items"] if c["name"] == "Vehicles")
+    review = (await _review(owner_ui, "add-asset", {
+        "kind": "opening", "name": "Forklift", "class_id": vehicles["id"], "available_date": "2020-01-01",
+        "cost": "10000", "accumulated_depreciation": "3000", "accumulated_impairment": "500"})).text
+    for label, amount in (("accumulated_depreciation", "3,000.00"), ("accumulated_impairment", "500.00")):
+        assert re.search(rf">{t(f'fixed_assets.{label}')}</th>\s*<td[^>]*>[^<]*{amount}", review), review
 
 
 async def test_a_review_whose_figures_changed_is_refused_on_confirm(owner_ui):
@@ -337,11 +349,15 @@ async def test_forms_open_on_the_companys_today_not_the_servers(owner_ui):
 async def test_runs_page_reviews_posts_and_reverses_a_run(owner_ui):
     await _demo(owner_ui)
     await owner_ui.post("/fixed-assets/start")
-    empty = await owner_ui.get("/fixed-assets/runs")
-    assert empty.status_code == 200 and t("fixed_assets.runs_empty") in empty.text
-    assert "fixed_assets." not in empty.text, "every label on the page reads as words"
+    unset = await owner_ui.get("/fixed-assets/runs")
+    assert unset.status_code == 200 and 'id="fa-first-period"' in unset.text
+    assert 'name="back" value="/fixed-assets/runs"' in unset.text, "confirming the month comes back here"
+    assert 'name="month"' not in unset.text and t("fixed_assets.runs_empty") not in unset.text, "no month can be run yet"
 
     await _managed_car(owner_ui)
+    empty = await owner_ui.get("/fixed-assets/runs")
+    assert 'name="month"' in empty.text and t("fixed_assets.runs_empty") in empty.text
+    assert "fixed_assets." not in empty.text, "every label on the page reads as words"
     review = await owner_ui.post("/fixed-assets/op/run/review",
                                  data={"month": "2026-09", "idempotency_key": str(uuid.uuid4())})
     assert "2026-08" in review.text and "2026-09" in review.text and "6400" in review.text
@@ -364,6 +380,20 @@ async def test_runs_page_reviews_posts_and_reverses_a_run(owner_ui):
     assert await _review_and_confirm(owner_ui, "reverse-run", {"month": "2026-09"}) == "/fixed-assets/runs/2026-09"
     runs = {r["month"]: r["status"] for r in (await owner_ui.api.get(f"{API}/runs")).json()["items"]}
     assert runs == {"2026-08": "posted", "2026-09": "reversed"}
+
+
+async def test_runs_page_says_when_the_first_month_opens(owner_ui):
+    await _demo(owner_ui)
+    await owner_ui.post("/fixed-assets/start")
+    today = date.fromisoformat((await owner_ui.api.get(f"{API}/setup")).json()["today"])
+    r = await owner_ui.api.patch(f"{API}/settings", json={"first_managed_period": today.replace(day=1).isoformat()})
+    assert r.status_code == 200, r.text
+    page = (await owner_ui.get("/fixed-assets/runs")).text
+    assert 'id="fa-run-opens"' in page and f'value="{today:%Y-%m}"' in page, page
+    assert t("fixed_assets.runs_empty") not in page, "it asks for a month that has ended, and none can be run"
+    refused = await owner_ui.post("/fixed-assets/op/run/review",
+                                  data={"month": f"{today:%Y-%m}", "idempotency_key": str(uuid.uuid4())})
+    assert "No month can be run yet." in refused.text and "data-field" not in refused.text
 
 
 async def test_asset_page_shows_what_holds_it_and_takes_skips_and_readings(owner_ui):
@@ -1325,7 +1355,7 @@ async def test_r2_21_a_file_sent_after_a_switch_in_another_tab_is_refused_and_ne
     upload = await owner_ui.post(f"/fixed-assets/assets/{car}/files", headers=headers, files=pdf)
     assert said in html.unescape(re.sub(r"<[^>]+>", "", upload.text)), upload.text
     receipt = await owner_ui.post(f"/fixed-assets/maintenance/{entry.json()['id']}/files", headers=headers, files=pdf)
-    assert _toast(receipt) == said
+    assert receipt.status_code == 409 and said in html.unescape(re.sub(r"<[^>]+>", "", receipt.text)), receipt.text
     problem = await owner_ui.post(f"/fixed-assets/mine/{car}/problems", headers=headers, data={"text": "Dent"},
                                   files={"photo": ("dent.png", b"\x89PNG", "image/png")})
     assert _toast(problem) == said

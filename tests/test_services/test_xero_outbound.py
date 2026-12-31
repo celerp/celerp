@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import uuid
 from datetime import datetime, timedelta, timezone
+from decimal import ROUND_HALF_UP, Decimal
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -67,9 +68,11 @@ async def company(_db_engine):
             state={
                 "doc_type": "invoice",
                 "ref_id": "INV-1",
+                "status": "final",
+                "currency": "EUR",
                 "customer_external_id": CONTACT,
                 "line_items": [
-                    {"description": "Service", "quantity": 1, "unit_price": 100, "total": 100},
+                    {"description": "Service", "quantity": 1, "unit_price": 100, "line_total": 100},
                 ],
             },
         ))
@@ -131,9 +134,13 @@ def _remote(number: str = "INV-1", contact: str = CONTACT, amount: float = 100.0
         "Type": "ACCREC",
         "InvoiceNumber": number,
         "Contact": {"ContactID": contact},
+        "CurrencyCode": "EUR",
+        "LineAmountTypes": "NoTax",
         "LineItems": [
             {"Description": "Service", "Quantity": 1.0, "UnitAmount": amount, "LineAmount": amount},
         ],
+        "Total": amount,
+        "AmountDue": amount,
     }
 
 
@@ -178,6 +185,181 @@ def _created(invoice_id: str = "xero-1") -> httpx.Response:
     return httpx.Response(200, json={"Invoices": [{"InvoiceID": invoice_id}]})
 
 
+def _line(quantity, price, total, **more) -> dict:
+    return {"description": "Service", "quantity": quantity, "unit_price": price, "line_total": total, **more}
+
+
+# An invoice and what the other side must add it up to: (currency, total), or the start of why it waits.
+PUSHES = {
+    "the books' currency": ({"currency": None, "line_items": [_line(1, 100, 100)], "total": 100}, ("GBP", 100)),
+    "a foreign currency": ({"currency": "JPY", "line_items": [_line(3, 500, 1500)], "total": 1500}, ("JPY", 1500)),
+    "a line discount": ({"line_items": [_line(4, 12.5, 45, discount_pct=10)], "total": 45}, ("EUR", 45)),
+    # 1000 at 0.12345 is 123.45; the price kept to 4 decimals would charge 123.50.
+    "a price finer than 4 decimals": ({"line_items": [_line(1000, 0.12345, 123.45)], "total": 123.45}, ("EUR", 123.45)),
+    # 90 less 15 is 75, and 9.50 shipping makes 84.50.
+    "a discount and shipping": ({"line_items": [_line(2, 45, 90)], "discount": 15, "discount_type": "flat",
+                                 "shipping": 9.5, "total": 84.5}, ("EUR", 84.5)),
+    "a percentage discount": ({"line_items": [_line(2, 45, 90)], "discount": 10, "discount_type": "percentage",
+                               "total": 81}, ("EUR", 81)),
+    "tax on top": ({"line_items": [_line(1, 100, 100)], "tax": 20, "total": 120}, "it carries tax"),
+    "prices including tax": ({"line_items": [_line(1, 120, 120)], "prices_include_tax": True, "tax": 20,
+                              "total": 120}, "it carries tax"),
+    "a total its lines do not make": ({"line_items": [_line(1, 100, 100)], "total": 130},
+                                      "its lines, discount and shipping come to EUR 100.00, but its total is EUR 130.00"),
+}
+
+
+def _xero_total(sent: dict) -> Decimal:
+    """What Xero makes of an invoice: each line is Quantity x UnitAmount (kept to 4 decimals) less its
+    DiscountRate, and must be the LineAmount given; NoTax adds nothing."""
+    assert sent["LineAmountTypes"] == "NoTax"
+    total = Decimal(0)
+    for line in sent["LineItems"]:
+        amount = (Decimal(str(line["Quantity"])) * round(Decimal(str(line["UnitAmount"])), 4)
+                  * (100 - Decimal(str(line.get("DiscountRate", 0)))) / 100).quantize(Decimal("0.01"), ROUND_HALF_UP)
+        assert amount == Decimal(str(line["LineAmount"]))
+        total += amount
+    return total
+
+
+def _quickbooks_total(sent: dict, country: str) -> Decimal:
+    """What QuickBooks makes of an invoice: sales lines that name an item, whose Amount is Qty x
+    UnitPrice, less the discount line. Outside the US the invoice says no tax applies; there, its lines do."""
+    assert ("GlobalTaxCalculation" in sent) == (country != "US")
+    total = Decimal(0)
+    for line in sent["Line"]:
+        amount = Decimal(str(line["Amount"]))
+        if line["DetailType"] == "DiscountLineDetail":
+            total -= amount
+            continue
+        detail = line["SalesItemLineDetail"]
+        assert detail["ItemRef"] == {"value": "7"} and detail.get("TaxCodeRef") == ({"value": "NON"} if country == "US" else None)
+        assert amount == (Decimal(str(detail["Qty"])) * Decimal(str(detail["UnitPrice"]))).quantize(Decimal("0.01"), ROUND_HALF_UP)
+        total += amount
+    return total
+
+
+async def _set_books(company_id, currency: str) -> None:
+    from celerp.db import get_session_ctx
+    from celerp.services.company_lock import locked_company
+    async with get_session_ctx() as session:
+        (await locked_company(session, company_id)).settings = {"currency": currency}
+        await session.commit()
+
+
+def _assert_waits(result, service: str, reason: str) -> None:
+    assert result.created == 0 and not result.errors
+    [entry] = result.attention
+    assert (entry["id"], entry["label"], entry["doc_id"]) == (DOC_ID, "INV-1", DOC_ID)
+    assert entry["reason"].startswith(f"It was not sent to {service}: {reason}")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", PUSHES)
+async def test_xero_is_sent_the_invoice_total_or_nothing(relay, company, name):
+    state, expected = PUSHES[name]
+    await _set_books(company, "GBP")
+    await _edit_doc(company, **state)
+    with _Xero(put=[_created()]) as xero:
+        result = await _sync(company)
+    if isinstance(expected, str):
+        _assert_waits(result, "Xero", expected)
+        assert xero.puts == [] and await _rows(company) == []
+        return
+    [body] = xero.put_bodies()
+    assert xero.puts[0].url.params["unitdp"] == "4"
+    assert (body["CurrencyCode"], _xero_total(body)) == (expected[0], Decimal(str(expected[1])))
+    assert result.created == 1 and result.attention == [] and not result.errors
+
+
+def _quickbooks(monkeypatch, *, country: str = "GB", items=({"Id": "7", "Name": "Services"},),
+                multicurrency: bool = True) -> list[dict]:
+    """A stand-in QuickBooks; returns the list each invoice sent to it is added to."""
+    sent: list[dict] = []
+
+    class Client:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def get(self, url, params=None, **_kw):
+            tables = {"CompanyInfo": [{"Country": country}], "Item": list(items), "Preferences": [
+                {"CurrencyPrefs": {"MultiCurrencyEnabled": multicurrency, "HomeCurrency": {"value": "GBP"}}}]}
+            table = params["query"].split()[3]
+            return httpx.Response(200, request=httpx.Request("GET", url), json={"QueryResponse": {table: tables[table]}})
+
+        async def post(self, url, json=None, **_kw):
+            sent.append(json)
+            return httpx.Response(200, request=httpx.Request("POST", url), json={"Invoice": {"Id": "qb-1"}})
+
+    monkeypatch.setattr("celerp.connectors.quickbooks.RateLimitedClient", lambda *a, **k: Client())
+    return sent
+
+
+async def _push_quickbooks(company_id):
+    from celerp.connectors.quickbooks import QuickBooksConnector
+    return await QuickBooksConnector().sync_invoices_out(
+        ConnectorContext(company_id=str(company_id), access_token="t", store_handle="123"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("country", ["GB", "US"])
+@pytest.mark.parametrize("name", PUSHES)
+async def test_quickbooks_is_sent_the_invoice_total_or_nothing(company, monkeypatch, name, country):
+    state, expected = PUSHES[name]
+    await _set_books(company, "GBP")
+    await _edit_doc(company, **state)
+    sent = _quickbooks(monkeypatch, country=country)
+    result = await _push_quickbooks(company)
+    if isinstance(expected, str):
+        _assert_waits(result, "QuickBooks", expected)
+        assert sent == []
+        return
+    [body] = sent
+    assert (body["CurrencyRef"], _quickbooks_total(body, country)) == ({"value": expected[0]}, Decimal(str(expected[1])))
+    assert result.created == 1 and result.attention == [] and not result.errors
+
+
+@pytest.mark.asyncio
+async def test_quickbooks_with_no_services_item_says_what_to_add(company, monkeypatch):
+    sent = _quickbooks(monkeypatch, items=())
+    _assert_waits(await _push_quickbooks(company), "QuickBooks", "a QuickBooks invoice line needs an item")
+    assert sent == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("currency", ["GBP", "EUR"])
+async def test_quickbooks_without_multicurrency_is_sent_its_own_currency_only(company, monkeypatch, currency):
+    await _edit_doc(company, currency=currency)
+    sent = _quickbooks(monkeypatch, multicurrency=False)
+    result = await _push_quickbooks(company)
+    if currency == "GBP":
+        assert len(sent) == 1 and result.attention == []
+    else:
+        _assert_waits(result, "QuickBooks", "it is in EUR, and your QuickBooks company holds GBP only")
+        assert sent == []
+
+
+@pytest.mark.asyncio
+async def test_a_request_saved_before_currency_was_sent_still_links(relay, company):
+    from celerp.db import get_session_ctx
+    with _Xero(put=[LOST, _created()]) as xero:
+        await _sync(company)
+        async with get_session_ctx() as session:
+            row = (await session.execute(
+                sa.select(OutboundQueue).where(OutboundQueue.company_id == str(company)))).scalar_one()
+            state = json.loads(row.payload_json)
+            for field in ("CurrencyCode", "LineAmountTypes"):
+                del state["request"]["Invoices"][0][field]
+            row.payload_json = json.dumps(state)
+            await session.commit()
+        result = await _sync(company)
+    assert result.created == 1 and result.errors is None and len(xero.puts) == 2
+    assert await _rows(company) == []
+
+
 LOST = httpx.Response(504, json={"detail": "Xero did not respond in time."})
 
 
@@ -198,6 +380,45 @@ async def test_first_push_creates_and_links_the_invoice(relay, company):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("currency, price, charged", [("USD", 50, 90), ("KWD", 1.13, 2.034)])
+async def test_a_discounted_line_reaches_xero_at_what_it_charges(relay, company, currency, price, charged):
+    """2 at 50 less 10% charge 90, and 2 at 1.13 dinars 2.034: Xero reads the line total as
+    quantity x price less DiscountRate."""
+    await _edit_doc(company, currency=currency, line_items=[
+        {"description": "Service", "quantity": 2, "unit_price": price, "discount_pct": 10, "line_total": charged}])
+    with _Xero(put=[_created()]) as xero:
+        assert (await _sync(company)).created == 1
+    [line] = xero.put_bodies()[0]["LineItems"]
+    assert (line["Quantity"], line["UnitAmount"], line["DiscountRate"], line["LineAmount"]) == (2, price, 10, charged)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", ["draft", "void"])
+async def test_an_invoice_not_issued_is_never_sent(relay, company, status):
+    """Neither a draft nor a void is owed. One voided after a send whose answer was lost is looked
+    up in Xero and never sent again; found there, it is linked and a person is told."""
+    await _edit_doc(company, status=status)
+    with _Xero() as xero:
+        result = await _sync(company)
+    assert xero.puts == [] and result.created == 0 and await _rows(company) == []
+
+    await _edit_doc(company, status="final")
+    with _Xero(put=[LOST], get=[httpx.Response(200, json={"Invoices": []})]) as xero:
+        await _sync(company)
+        await _edit_doc(company, status=status)
+        result = await _sync(company)
+    assert len(xero.puts) == 1 and result.created == 0 and await _rows(company) == []
+
+    await _edit_doc(company, status="final")
+    with _Xero(put=[LOST], get=[httpx.Response(200, json={"Invoices": [_remote()]})]) as xero:
+        await _sync(company)
+        await _edit_doc(company, status=status)
+        result = await _sync(company)
+    assert len(xero.puts) == 1 and "changed in Celerp since" in result.errors[0]
+    assert (await _doc(company))["xero_invoice_id"] == "xero-1"
+
+
+@pytest.mark.asyncio
 async def test_write_back_failure_links_on_retry_without_resending(relay, company):
     with _Xero(put=[_created()]) as xero:
         with patch("celerp.connectors.upsert.mark_doc_pushed",
@@ -210,6 +431,20 @@ async def test_write_back_failure_links_on_retry_without_resending(relay, compan
     assert len(xero.puts) == 1 and xero.gets == []
     assert (await _doc(company))["xero_invoice_id"] == "xero-1"
     assert await _rows(company) == []
+
+
+@pytest.mark.asyncio
+async def test_an_invoice_sent_by_customer_name_links_once_the_id_is_known(relay, company):
+    await _edit_doc(company, customer_external_id=None, contact_name="Acme")
+    with _Xero(put=[_created()]) as xero:
+        with patch("celerp.connectors.upsert.mark_doc_pushed",
+                   new=AsyncMock(side_effect=RuntimeError("write-back failed"))):
+            assert (await _sync(company)).errors
+        assert xero.put_bodies()[0]["Contact"] == {"Name": "Acme"}
+        await _edit_doc(company, customer_external_id=CONTACT)
+        second = await _sync(company)
+    assert second.created == 1 and second.errors is None and len(xero.puts) == 1
+    assert (await _doc(company))["xero_invoice_id"] == "xero-1"
 
 
 @pytest.mark.asyncio
@@ -270,7 +505,7 @@ async def test_local_edit_while_unresolved_links_the_original_and_holds(relay, c
         await _edit_doc(
             company,
             ref_id="INV-99",
-            line_items=[{"description": "Service", "quantity": 2, "unit_price": 100, "total": 200}],
+            line_items=[{"description": "Service", "quantity": 2, "unit_price": 100, "line_total": 200}],
         )
         result = await _sync(company)
         assert result.created == 0
@@ -291,7 +526,7 @@ async def test_local_edit_while_unresolved_links_the_original_and_holds(relay, c
         await _edit_doc(
             company,
             ref_id="INV-1",
-            line_items=[{"description": "Service", "quantity": 1, "unit_price": 100, "total": 100}],
+            line_items=[{"description": "Service", "quantity": 1, "unit_price": 100, "line_total": 100}],
         )
         settled = await _sync(company)
     assert settled.created == 1 and settled.errors is None
@@ -306,7 +541,7 @@ async def test_after_key_window_confirmed_absence_sends_the_current_invoice(rela
         await _edit_doc(
             company,
             ref_id="INV-99",
-            line_items=[{"description": "Service", "quantity": 2, "unit_price": 100, "total": 200}],
+            line_items=[{"description": "Service", "quantity": 2, "unit_price": 100, "line_total": 200}],
         )
         frozen = await _age_attempt(company)
         result = await _sync(company)
@@ -551,10 +786,10 @@ async def test_unconfirmed_invoice_in_another_organisation_does_not_hold_imports
 def _sent() -> dict:
     from celerp.connectors.xero import _invoice_request
     return _invoice_request({
-        "ref_id": "INV-1", "customer_external_id": CONTACT,
+        "ref_id": "INV-1", "customer_external_id": CONTACT, "currency": "EUR",
         "line_items": [
-            {"description": "Service", "quantity": 1, "unit_price": 100, "total": 100},
-            {"description": "Parts", "quantity": 4, "unit_price": 2.5, "total": 10},
+            {"description": "Service", "quantity": 1, "unit_price": 100, "line_total": 100},
+            {"description": "Parts", "quantity": 4, "unit_price": 2.5, "line_total": 10},
         ],
     })["Invoices"][0]
 
@@ -566,7 +801,7 @@ def _echo(**changes) -> dict:
         {"Description": "Service", "Quantity": 1.0, "UnitAmount": 100.0, "LineAmount": 100.0},
     ]
     remote = {"InvoiceID": "xero-1", "Type": "ACCREC", "InvoiceNumber": "INV-1",
-              "Status": "PAID", "Contact": {"ContactID": CONTACT}, "LineItems": lines}
+              "Status": "PAID", "Contact": {"ContactID": CONTACT}, "CurrencyCode": "EUR", "LineAmountTypes": "NoTax", "LineItems": lines}
     for key, value in changes.items():
         if key.startswith("line_"):
             lines[1][key[5:]] = value

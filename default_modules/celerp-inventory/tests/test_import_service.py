@@ -814,7 +814,15 @@ async def test_shared_sku_needs_a_lots_decision_and_disagreeing_rows_block(sessi
     assert _codes(plan) == [(1, "duplicate_sku_lots"), (2, "duplicate_sku_lots")]
     assert plan.duplicate_groups == [{"sku": "D-1", "rows": [1, 2], "quantity": 3.0, "conflict": False}]
 
-    conflict = [lots[0], {**lots[1], "cost_price": "12"}]
+    # Lots of one product are often bought at different costs: a choice, not a conflict.
+    bought_twice = [lots[0], {**lots[1], "cost_price": "12"}]
+    plan = await svc.build_import_plan(session, company_id, "admin", {}, bought_twice, upsert=False)
+    assert _codes(plan) == [(1, "duplicate_sku_lots"), (2, "duplicate_sku_lots")]
+    plan = await svc.build_import_plan(session, company_id, "admin", {}, bought_twice, upsert=False,
+                                       decisions={"separate_lots": ["D-1"]})
+    assert (_codes(plan), [r["data"]["cost_price"] for r in plan.records]) == ([], [10.0, 12.0])
+
+    conflict = [{**lots[0], "retail_price": "20"}, {**lots[1], "retail_price": "25"}]
     plan = await svc.build_import_plan(session, company_id, "admin", {}, conflict, upsert=False,
                                        decisions={"separate_lots": ["D-1"]})
     assert _codes(plan) == [(1, "duplicate_sku_conflict"), (2, "duplicate_sku_conflict")]
@@ -1042,3 +1050,32 @@ async def test_upsert_of_an_exported_row_keeps_a_weight_held_in_another_unit(ses
     session.expire_all()
     [item] = await _item_projections(session, company_id)
     assert (float(item.state["quantity"]), float(item.state["weight"]), item.state["weight_unit"]) == (10.0, 2.0, "gram")
+
+
+async def test_a_file_of_forty_thousand_items_fits_every_whole_file_query(session):
+    # The database driver takes at most 32,767 values in one statement.
+    from celerp.accounting_roles import SCHEMA_KEY
+    from celerp.services.company_lock import lock_projections
+    from celerp.services.item_erasure import erase_items
+    from celerp.services.lot_origin import _recorded, _recorded_accounts, recognize_opening_lots
+    company_id, ids = uuid.uuid4(), [f"item:{n}" for n in range(40_000)]
+    session.add(Company(id=company_id, name="Many", slug="many", settings={
+        "currency": "USD", SCHEMA_KEY: 1}))
+    await session.commit()
+    await recognize_opening_lots(session, company_id, ids, None, "op-many")
+    assert await _recorded(session, company_id, ids) == set()
+    assert await _recorded_accounts(session, company_id, ids, placement=True) == {}
+    assert await lock_projections(session, company_id, ids) == {}
+    await erase_items(session, company_id, ids)
+    rows = [{"sku": f"S{n}", "barcode": f"B{n}", "name": "Part", "sell_by": "piece"} for n in range(40_000)]
+    plan = await svc.build_import_plan(session, company_id, "owner", {"currency": "USD"}, rows, upsert=True)
+    assert len(plan.rows) == 40_000
+
+
+@pytest.mark.asyncio
+async def test_a_row_that_needs_a_change_is_not_counted_as_ready_too(session):
+    company_id, _user_id, _ = await _seed(session, locations=[{"name": "Main"}])
+    rows = [{"name": "Good", "sell_by": "piece", "quantity": "1", "cost_price": "2"},
+            {"name": "Bad cost", "sell_by": "piece", "quantity": "1", "cost_price": "abc"}]
+    plan = await svc.build_import_plan(session, company_id, "admin", {}, rows, upsert=False)
+    assert plan.counts == {"create": 1, "update": 0, "excluded": 0, "blocked": 1}

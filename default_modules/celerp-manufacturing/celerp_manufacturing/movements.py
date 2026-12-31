@@ -38,7 +38,7 @@ from celerp.accounting_roles import (
     catalog_refusal,
 )
 from celerp.events.engine import emit_event, find_event_by_idempotency, request_fingerprint
-from celerp.models.company import Company
+from celerp.models.company import Company, Location
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from celerp.notifications import service as notification_service
@@ -57,6 +57,7 @@ from celerp.services.document_lines import listing_record
 from celerp.services.goods_cost import GOODS_COST_UNKNOWN
 from celerp.services.ledger_display import run_reference
 from celerp.services.line_measures import splitting_allowed
+from celerp.services.locations import default_location
 from celerp.services.lot_origin import (
     DELETED,
     RECORDED,
@@ -67,6 +68,7 @@ from celerp.services.lot_origin import (
     held_value,
     is_stock_type,
     period_open,
+    ready_to_ship,
     refuse_draft,
     value_moved,
 )
@@ -133,8 +135,8 @@ async def require_not_merged(session: AsyncSession, company_id, state: dict, ite
     target = await session.get(Projection, {"company_id": company_id, "entity_id": target_id}) if target_id else None
     into = ((target.state or {}) if target is not None else {}).get("sku") or target_id or "another item"
     raise refuse(http_status, "component_merged",
-                 f"{sku} was merged into {into}, so it holds no stock of its own. Name {into} in the recipe "
-                 "instead.", sku=sku, merged_into=into)
+                 f"{sku} was merged into {into}, so it holds no stock of its own. Use {into} in the "
+                 "bill of materials instead.", sku=sku, merged_into=into)
 
 
 async def require_valid_extras(session: AsyncSession, company_id, lines: list[dict], product_id: str,
@@ -270,6 +272,11 @@ def _require_open(state: dict, action: str) -> None:
     if state.get("status") in CLOSED_RUN_STATUSES:
         raise refuse(409, "run_closed", f"This run is {state.get('status')}, so it cannot be {action}.",
                      status=state.get("status"), action=action)
+
+
+def _require_not_on_hold(state: dict) -> None:
+    if state.get("status") == "on_hold":
+        raise refuse(409, "run_on_hold", "This run is on hold. Resume it before receiving its output or completing it.")
 
 
 def _require_one_output(state: dict) -> None:
@@ -511,18 +518,18 @@ async def _return(op: _Op, run: Projection, wanted: list[dict], rk: str, request
         raise refuse(409, "return_after_receipt",
                      "Output was already received from this run, so its materials cannot be returned. "
                      "Undo the receipts first.")
+    from celerp_inventory.projections import is_item_available
+    from celerp_inventory.services import carve_cost, goods_cost_empty, goods_cost_known, topped_up_cost
+
     values: dict[str, Decimal] = {}
     for line in wanted:
         inp = inputs[line["item_id"]]
         if "issued_value" not in inp:
             raise _reconcile()
         issued_qty, recorded = float(inp.get("issued_qty") or 0), to_decimal(inp["issued_value"])
-        values[line["item_id"]] = (recorded if line["quantity"] >= issued_qty - EPS
-                                   else round_money(recorded * to_decimal(line["quantity"]) / to_decimal(issued_qty),
-                                                    op.currency))
-
-    from celerp_inventory.projections import is_item_available
-    from celerp_inventory.services import topped_up_cost
+        values[line["item_id"]] = (recorded if line["quantity"] >= issued_qty - EPS else round_money(
+            carve_cost({"quantity": issued_qty, "cost_base": recorded}, line["quantity"], op.currency).part_goods,
+            op.currency))
 
     rows = await lock_projections(op.session, op.company_id, list(values))
     # Value each lot holds on the books before the return; None for one an older release let
@@ -564,9 +571,13 @@ async def _return(op: _Op, run: Projection, wanted: list[dict], rk: str, request
             continue
         landed = money_total(to_decimal(v or 0) for v in (s.get("landed_costs") or {}).values())
         target = befores[item_id] + value
-        # The lot takes back exactly the value issued; whether its goods cost is known
-        # follows the one top-up rule (topped_up_cost).
-        known = {k: v for k, v in topped_up_cost(s, to_stored_float(value)).items() if k == GOODS_COST_UNKNOWN}
+        # The lot takes back exactly the value issued. Its goods cost is unknown when the units
+        # coming back left with an unknown one, or it still holds units of unknown cost; else
+        # the one top-up rule says (topped_up_cost).
+        if inputs[item_id].get(GOODS_COST_UNKNOWN) or not (goods_cost_empty(s) or goods_cost_known(s)):
+            known = {GOODS_COST_UNKNOWN: True}
+        else:
+            known = {k: v for k, v in topped_up_cost(s, to_stored_float(value)).items() if k == GOODS_COST_UNKNOWN}
         await op.emit(item_id, "item", "item.quantity.adjusted",
                       {**adjusted, "cost_base": to_stored_float(target - landed, what="field.cost_total"), **known},
                       f"mfg:{op.order_id}:return:{rk}:{item_id}", metadata={_ORDER_MARK: op.order_id})
@@ -581,8 +592,13 @@ async def _return(op: _Op, run: Projection, wanted: list[dict], rk: str, request
         returned.append({**line, "value": str(value)})
     await op.post(f"return:{rk}", f"Components returned from production run {op.ref}", wip_code, -total,
                   debits)
+    # With every component back, an in progress run is planned again; a run on hold stays on hold.
+    given_back = {line["item_id"]: line["quantity"] for line in wanted}
+    emptied = state.get("status") == "in_progress" and all(
+        float(i.get("issued_qty") or 0) - given_back.get(i.get("item_id"), 0.0) <= EPS for i in state.get("inputs", []))
     await op.emit_run("mfg.order.returned", {
-        "items": returned, "returned_by": str(op.user_id), "value": str(total), "request": request},
+        "items": returned, "returned_by": str(op.user_id), "value": str(total), "request": request,
+        **({"status": "planned"} if emptied else {})},
         f"mfg:{op.order_id}:return:{rk}")
     return {"returned": returned, "value": str(total)}
 
@@ -603,6 +619,7 @@ async def receive(session: AsyncSession, company_id, user_id, order_id: str, qua
         return {"received": stored.data.get("quantity"), "lot_item_id": stored.data.get("lot_item_id")}
     run = await _run(op)
     _require_open(run.state, "received into")
+    _require_not_on_hold(run.state)
     await _require_executable_shape(op, run.state)
     _require_settled(op, run.state)
     qty = outstanding_output(run.state) if quantity is None else float(quantity)
@@ -612,6 +629,23 @@ async def receive(session: AsyncSession, company_id, user_id, order_id: str, qua
     if outstanding_output(run.state) <= EPS and not run_outputs(run.state):
         await _close(op, run, {}, request, f"receive:{rk}")
     return {"received": qty, "lot_item_id": lot_id}
+
+
+async def _output_location(op: _Op, item_id: str, product: dict) -> str | None:
+    """Where a new lot of the product goes: the product's own location, else the one place the
+    lots made of it are in stock, else the company's default location."""
+    if product.get("location_id"):
+        return product["location_id"]
+    lots = (await op.session.execute(select(Projection.state).where(
+        Projection.company_id == op.company_id, Projection.entity_type == "item",
+        Projection.state["parent_item_id"].as_string() == item_id))).scalars()
+    places = {s["location_id"] for s in lots
+              if ready_to_ship(s) and s.get("location_id") and float(s.get("quantity") or 0) > EPS}
+    if len(places) == 1:
+        return places.pop()
+    default = default_location((await op.session.execute(
+        select(Location).where(Location.company_id == op.company_id))).scalars().all())
+    return str(default.id) if default else None
 
 
 async def _receive(op: _Op, run: Projection, qty: float, rk: str, request: str,
@@ -658,7 +692,7 @@ async def _receive(op: _Op, run: Projection, qty: float, rk: str, request: str,
     # Sold by weight, the lot weighs its quantity in its unit, so the weight moves as it is produced.
     unit_map = build_unit_map(await get_company_units(op.session, op.company_id))
     amounts = resolve_item_amounts({}, {"sell_by": p.get("sell_by"), "quantity": 0}, unit_map)
-    loc = p.get("location_id")
+    loc = await _output_location(op, out_id, p)
     mark = {_ORDER_MARK: op.order_id}
     await op.emit(lot_id, "item", "item.created", {
         "sku": p.get("sku"), "name": p.get("name"), "sell_by": p.get("sell_by"),
@@ -701,6 +735,7 @@ async def complete(session: AsyncSession, company_id, user_id, order_id: str, pa
         return {"status": "completed"}
     run = await _run(op)
     _require_open(run.state, "completed")
+    _require_not_on_hold(run.state)
     await _require_executable_shape(op, run.state)
     _require_settled(op, run.state)
     wasted, names = await _waste_request(op, run.state, payload)
@@ -1493,7 +1528,7 @@ def _untracked_qty(state: dict) -> float:
                                                        for r in main_receipts(state))
 
 
-async def _untracked_lots(session: AsyncSession, company_id, order_id: str, state: dict) -> list[dict] | None:
+async def untracked_lots(session: AsyncSession, company_id, order_id: str, state: dict) -> list[dict] | None:
     """Each lot an older release received from a run before value was tracked, with the
     quantity it was produced with and the cost it was given then, read from the lot's own
     events marked with the run. None when a lot's history does not show both."""
@@ -1515,15 +1550,15 @@ async def _untracked_lots(session: AsyncSession, company_id, order_id: str, stat
 
 async def unlotted(session: AsyncSession, company_id, order_id: str, state: dict) -> float | None:
     """What an older release recorded as received from a run without making a lot for it
-    (_untracked_lots). None when the lots' history cannot say."""
-    lots = await _untracked_lots(session, company_id, order_id, state)
+    (untracked_lots). None when the lots' history cannot say."""
+    lots = await untracked_lots(session, company_id, order_id, state)
     return None if lots is None else round(_untracked_qty(state) - sum(r["quantity"] for r in lots), 9)
 
 
 async def legacy_output(session: AsyncSession, company_id, order_id: str, state: dict) -> list[dict] | None:
     """The output an older release received from a run before value was tracked
-    (_untracked_lots). None when that history does not account for everything the run received."""
-    found = await _untracked_lots(session, company_id, order_id, state)
+    (untracked_lots). None when that history does not account for everything the run received."""
+    found = await untracked_lots(session, company_id, order_id, state)
     if found is None or abs(sum(r["quantity"] for r in found) - _untracked_qty(state)) > EPS:
         return None
     return found

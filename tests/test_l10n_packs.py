@@ -200,15 +200,16 @@ def test_pack_retired_list_is_read_from_the_pack(l10n_dir):
     assert packs()["AU"]["retired"] == []
 
 
-def test_pack_missing_is_absent_and_logged(l10n_dir, caplog):
+def test_missing_packs_are_absent_and_logged_in_one_line(l10n_dir, caplog):
     from celerp.localization import missing
     from celerp.tax_regimes import tax_countries
 
-    _drop(l10n_dir, "AU")
+    _drop(l10n_dir, "AU", "MY")
     with caplog.at_level(logging.ERROR):
-        assert tax_countries() == ("TH", "MY", "IN", "zzPH", "zzES", "zzET")
-    assert missing() == ("AU",)
-    assert "AU.json" in caplog.text
+        assert tax_countries() == ("TH", "IN", "zzPH", "zzES", "zzET")
+    assert set(missing()) == {"AU", "MY"}
+    lines = [r.getMessage() for r in caplog.records if r.name == "celerp.localization"]
+    assert len(lines) == 1 and "AU" in lines[0] and "MY" in lines[0], lines
 
 
 def test_loader_makes_no_network(l10n_dir, monkeypatch):
@@ -457,7 +458,7 @@ async def test_country_editor_takes_an_address_that_is_not_a_record(l10n_dir, ad
         async with _ui_client() as ui:
             r = await ui.get("/settings/locations/loc1/country/edit")
     assert r.status_code == 200, r.text
-    assert f'value="{t("setup.country_other")}"' in r.text
+    assert f'placeholder="{t("setup.country_other")}"' in r.text
 
 
 async def test_pack_notice_names_countries_in_the_readers_language(l10n_dir, session):
@@ -604,9 +605,14 @@ def test_tax_regimes_has_no_country_data():
     source = (REPO / "celerp" / "tax_regimes.py").read_text(encoding="utf-8")
     assert "TAX_REGIMES" not in source
     tree = ast.parse(source)
+
+    def code(node) -> bool:
+        return (isinstance(node, ast.Constant) and isinstance(node.value, str) and len(node.value) == 2
+                and node.value.isupper())
+
+    # A code that only stands for another code (UK for GB) names a country and says nothing of its tax.
     country_keyed = [node.lineno for node in ast.walk(tree) if isinstance(node, ast.Dict)
-                     and any(isinstance(k, ast.Constant) and isinstance(k.value, str) and len(k.value) == 2
-                             and k.value.isupper() for k in node.keys)]
+                     and any(map(code, node.keys)) and not all(map(code, node.values))]
     assert country_keyed == []
     regimes = [node for node in ast.walk(tree) if isinstance(node, ast.Dict)
                and {k.value for k in node.keys if isinstance(k, ast.Constant)} >= {"currency", "taxes"}]

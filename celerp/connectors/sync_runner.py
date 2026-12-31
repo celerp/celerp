@@ -74,6 +74,19 @@ def _links_products(connector: ConnectorBase, entity: str, directions: dict,
     )
 
 
+async def _rereads_products(connector: ConnectorBase, company_id, entity: str, directions: dict) -> bool:
+    """After its first sync, a connection whose products only go out reads again the products
+    left on its list (upsert.listed_products), to link the ones Celerp has."""
+    from celerp.connectors.upsert import listed_products
+
+    return (
+        entity == "products" and not entity_allowed(connector, entity, directions)
+        and flow_direction(connector, "products", directions) != SyncDirection.OFF
+        and "listed_only" in inspect.signature(getattr(connector, _SYNC_METHODS[entity])).parameters
+        and bool(listed_products(await attention_entries(str(company_id), connector.name, entity)))
+    )
+
+
 async def run_connector_sync(
     connector: ConnectorBase,
     company_id,
@@ -92,13 +105,17 @@ async def run_connector_sync(
 
     directions = await _directions(company_id, connector.name)
     plan = sync_plan(connector, directions)
-    if "products" not in plan and _links_products(connector, "products", directions, first_sync):
+    if "products" not in plan and (
+            _links_products(connector, "products", directions, first_sync)
+            or first_sync is None and await _rereads_products(connector, company_id, "products", directions)):
         plan.insert(0, "products")
     full = set(plan)
     resources = sorted({_resource_of(entity) for entity in plan} | set(plan_resources(connector, directions)))
     if resource is not None:
-        plan = [entity for entity in plan if _resource_of(entity) == resource]
         resources = [resource]
+    elif purpose != "first_sync":
+        resources = await _admitted(connector, company_id, purpose, resources)
+    plan = [entity for entity in plan if _resource_of(entity) in resources]
     results: list[SyncResult] = []
     async with _sync_execution(connector, company_id, purpose, resources, plan) as ex:
         if any(entity in OUTBOUND_ENTITIES for entity in plan):
@@ -120,6 +137,7 @@ async def run_connector_sync(
                 continue
             # An entity whose dependency did not complete does not run; the rest still do.
             waits_for = sorted(dep for dep in dependencies.get(entity, ()) if completed.get(dep) is not True)
+            waits_for += sorted(dep for dep in connector.outbound_after.get(entity, ()) if completed.get(dep) is False)
             if waits_for:
                 completed[entity] = False
                 if off := [dep for dep in waits_for if dep not in full]:
@@ -144,6 +162,26 @@ async def run_connector_sync(
             if first_sync is not None and last_of[phase] == entity:
                 await _record_phase(company_id, connector.name, phase, phases[phase])
     return results
+
+
+async def _admitted(connector: ConnectorBase, company_id, purpose: str, resources: list[str]) -> list[str]:
+    """The ``resources`` a whole sync may write now: after a first sync that failed in part,
+    those that may go on (execution.eligible). All of them when none may, so the execution
+    refuses the sync with its reason."""
+    import sqlalchemy as sa
+
+    from celerp.connectors.execution import eligible
+    from celerp.db import get_session_ctx
+    from celerp.models.connector_config import ConnectorConfig
+    from celerp.models.connector_first_sync import ConnectorFirstSync
+
+    async with get_session_ctx() as session:
+        first_sync = await session.get(ConnectorFirstSync, (str(company_id), connector.name))
+        if first_sync is None or first_sync.state != "failed":
+            return resources
+        config = await session.scalar(sa.select(ConnectorConfig).where(
+            ConnectorConfig.company_id == str(company_id), ConnectorConfig.connector == connector.name))
+        return [r for r in resources if eligible(connector, config, first_sync, purpose, r) is None] or resources
 
 
 async def _completed_since_reset(company_id, connector_name: str, entities) -> dict[str, bool]:
@@ -417,6 +455,7 @@ async def _last_success_watermark(company_id: str, connector: str, entity: str):
                     *_since_reset(company_id, connector),
                     SyncRun.entity == entity,
                     SyncRun.status == "success",
+                    SyncRun.direction != SyncDirection.OUTBOUND.value,
                 )
             )
     except Exception as exc:
@@ -532,18 +571,56 @@ async def _begin_run(company_id: str, connector: str, entity: str, direction_str
         return run.id
 
 
-async def _finish_run(run_id, company_id, connector, entity, result, started_at, finished_at, status):
-    """Update the in-progress row with the final outcome."""
+# What a person decides on an entry (the connector routes write them).
+_DECISION = ("reconciled", "import_next", "marked")
+
+
+def _decisions(entries: list[dict]) -> dict[tuple[str, str], dict]:
+    """What a person decided on each entry, by the record's id and the state they reviewed."""
+    return {(str(entry.get("id")), entry["signature"]): {key: entry[key] for key in _DECISION if key in entry}
+            for entry in entries if entry.get("signature")}
+
+
+async def _with_latest_decisions(session, company_id, connector, entity, entries: list[dict],
+                                 decided: dict[tuple[str, str], dict]) -> list[dict]:
+    """``entries``, a finished sync's list, with what a person decided since the sync read the
+    list (``decided``, its _decisions then). A decision holds for the state they reviewed; an
+    entry whose state could not be read is listed as the person left it."""
+    from celerp.connectors.upsert import UNWRITTEN
+
+    run = await _attention_run(session, company_id, connector, entity, for_update=True)
+    current = run.attention if run is not None else []
+    latest = {key: decision for key, decision in _decisions(current).items() if decided.get(key) != decision}
+    left = {str(entry["id"]): entry for entry in current if (str(entry.get("id")), entry.get("signature")) in latest}
+    signed = {str(entry.get("id")) for entry in entries if entry.get("signature")}
+    merged = []
+    for entry in entries:
+        record_id = str(entry.get("id"))
+        decision = latest.get((record_id, entry.get("signature")))
+        if decision is not None:
+            entry = {**{key: value for key, value in entry.items() if key not in _DECISION}, **decision}
+        elif entry.get("kind") == UNWRITTEN and record_id in left and record_id not in signed:
+            entry = left[record_id]
+        merged.append(entry)
+    return merged
+
+
+async def _finish_run(run_id, company_id, connector, entity, result, started_at, finished_at, status, decided=None):
+    """Update the in-progress row with the final outcome. ``decided`` is what a person had
+    decided on the list the sync started from (_with_latest_decisions)."""
     import sqlalchemy as sa
 
     from celerp.db import get_session_ctx
 
     direction_str = result.direction.value if hasattr(result.direction, "value") else str(result.direction)
     errors_json = dump_json(result.errors) if result.errors else None
-    attention_json = dump_json(result.attention) if result.attention is not None else None
     try:
         async with get_session_ctx() as session:
             await lock_company(session, uuid.UUID(str(company_id)))
+            if result.attention:
+                result.attention = await _with_latest_decisions(
+                    session, company_id, connector, entity, result.attention, decided or {})
+            attention_json = dump_json(result.attention) if result.attention is not None else None
             await session.execute(
                 sa.update(SyncRun).where(SyncRun.id == run_id).values(
                     direction=direction_str, finished_at=finished_at,
@@ -609,6 +686,7 @@ async def run_sync(
     import sqlalchemy as sa
 
     from celerp.connectors.execution import ExecutionError
+    from celerp.connectors.upsert import held_stock, send_freed_stock
     from celerp.db import get_session_ctx
     from celerp.models.connector_config import ConnectorConfig
 
@@ -625,13 +703,16 @@ async def run_sync(
     async with _sync_execution(connector, company_id, purpose, [_resource_of(entity)], [entity]) as ex:
         started_at = datetime.now(timezone.utc)
         run_id = await _begin_run(company_id, connector.name, entity, effective_direction.value, started_at)
+        decided: dict = {}
+        held: set[str] = set()
         try:
             async with get_session_ctx() as session:
                 config = await session.scalar(sa.select(ConnectorConfig).where(
                     ConnectorConfig.company_id == company_id, ConnectorConfig.connector == connector.name))
                 directions = dict(config.entity_directions or {})
                 orders_from = await import_start(session, company_id, config, not_before=ex.ctx.not_before)
-            if not (entity_allowed(connector, entity, directions)
+            listed_only = first_sync is None and await _rereads_products(connector, company_id, entity, directions)
+            if not (listed_only or entity_allowed(connector, entity, directions)
                     or _links_products(connector, entity, directions, first_sync)):
                 try:
                     entity_enum = SyncEntity(entity)
@@ -653,13 +734,21 @@ async def run_sync(
                     options: dict = {}
                     if "attention" in accepts:
                         options["attention"] = await attention_entries(company_id, connector.name, entity)
+                        decided = _decisions(options["attention"])
+                        held = held_stock(options["attention"])
                     if reconcile and "reconcile" in accepts:
                         options["reconcile"] = True
                     if "orders_from" in accepts:
                         options["orders_from"] = orders_from
                     if first_sync is not None and "first_sync" in accepts:
                         options["first_sync"] = first_sync
+                    if listed_only:
+                        options["listed_only"] = True
                     result = await sync_method(ex.ctx, since=since, **options)
+                    if listed_only:
+                        # Part of sending products out: no read of the store's changes, so
+                        # it is not where a later one starts (_last_success_watermark).
+                        result.direction = SyncDirection.OUTBOUND
         except ExecutionError:
             raise
         except (ConnectorUpgradeRequired, ConnectRequired, ModuleRefused) as exc:
@@ -698,7 +787,10 @@ async def run_sync(
             started_at,
             finished_at,
             status,
+            decided,
         )
+        if held and result.attention is not None:
+            await send_freed_stock(company_id, connector.name, held - held_stock(result.attention))
 
         log.info(
             "sync_run %s.%s company=%s status=%s created=%d updated=%d skipped=%d errors=%d",

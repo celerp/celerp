@@ -68,9 +68,10 @@ from celerp.accounting_roles import (
     no_account_chosen,
     refusal,
 )
+from celerp.db import among
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
-from celerp.projections.engine import Transition
+from celerp.projections.engine import Transition, reported
 from celerp.services.account_roles import (
     PostingRoleError,
     continue_role,
@@ -279,7 +280,7 @@ async def evidence_entries(session: AsyncSession, company_id, settings: dict,
         return entries
     paid = set((await session.execute(select(LedgerEntry.entity_id).where(
         LedgerEntry.company_id == company_id, LedgerEntry.event_type == "acc.journal_entry.created",
-        LedgerEntry.entity_id.in_(ids),
+        among(LedgerEntry.entity_id, ids),
         LedgerEntry.metadata_["trigger"].as_string().startswith(PAYMENT_TRIGGER)))).scalars())
     return [(je, e) for je, e in entries if je not in paid]
 
@@ -639,7 +640,7 @@ async def _recorded(session: AsyncSession, company_id, item_ids: list[str]) -> s
         return set()
     return set((await session.execute(select(LedgerEntry.entity_id).where(
         LedgerEntry.company_id == company_id,
-        LedgerEntry.idempotency_key.in_([_record_key(i) for i in item_ids])))).scalars())
+        among(LedgerEntry.idempotency_key, [_record_key(i) for i in item_ids])))).scalars())
 
 
 async def _recorded_accounts(session: AsyncSession, company_id, item_ids: list[str], *,
@@ -651,7 +652,7 @@ async def _recorded_accounts(session: AsyncSession, company_id, item_ids: list[s
     by = LedgerEntry.metadata_["placement"].as_string()
     return dict((await session.execute(select(LedgerEntry.entity_id, LedgerEntry.data[LOT_ACCOUNT_FIELD].as_string()).where(
         LedgerEntry.company_id == company_id, LedgerEntry.event_type == RECORDED,
-        LedgerEntry.entity_id.in_(item_ids), by.is_not(None) if placement else by.is_(None)))).all())
+        among(LedgerEntry.entity_id, item_ids), by.is_not(None) if placement else by.is_(None)))).all())
 
 
 async def placed_automatically(session: AsyncSession, company_id, item_ids: list[str]) -> dict[str, str]:
@@ -825,7 +826,7 @@ async def _place(session: AsyncSession, company_id) -> bool:
         raise _Locked
     ids = [r.entity_id for r in pending]
     pid = _placement_id(company_id, ids)
-    for item_id in ids:
+    for item_id in reported(ids, "items"):
         await _record(session, company_id, item_id, target, PLACED_BY, None, {"placement": pid})
     journal = []
     if moved:
@@ -1224,7 +1225,7 @@ async def _normalize(session: AsyncSession, company_id, user_id) -> bool:
             memo="Opening inventory moved into purchased inventory, where older releases booked its sales",
             entries=[_line(debit[0], debit[1], debit=amount), _line(credit[0], credit[1], credit=amount)],
             metadata_={"trigger": "inventory_origin.normalized"}, ts=day)
-    for row in sorted(pending, key=lambda r: r.entity_id):
+    for row in reported(sorted(pending, key=lambda r: r.entity_id), "items"):
         await _record(session, company_id, row.entity_id, p, "normalized", None)
     await _mark(session, company_id)
     if moved:
@@ -1286,7 +1287,7 @@ async def _open(session: AsyncSession, company_id, user_id) -> bool:
     if any(e.get("account") in inventory and stock_line(settings, e) for _, e in entries):
         await _normalize(session, company_id, user_id)
         return True
-    for row in sorted(pending, key=lambda r: r.entity_id):
+    for row in reported(sorted(pending, key=lambda r: r.entity_id), "items"):
         await _record(session, company_id, row.entity_id, codes[opening], "accounting turned on", None)
     await book_opening_inventory(session, company_id=company_id, user_id=user_id, in_production=Decimal("0"))
     await _mark(session, company_id)
@@ -1552,7 +1553,7 @@ async def book_resulting_value(session: AsyncSession, company_id, actor_id, code
 
 
 async def recognize_opening_lots(session: AsyncSession, company_id, item_ids, actor_id, operation_id: str,
-                                 at=None) -> None:
+                                 at=None, progress=None) -> None:
     """Book the stock one operation brought in with no purchase behind it (an import, a
     store sync, the sample items) as opening stock, in the operation's own transaction.
     Each of the named lots that is the company's own, holds stock and records no account
@@ -1562,7 +1563,8 @@ async def recognize_opening_lots(session: AsyncSession, company_id, item_ids, ac
     accounts are checked before anything is written, so a refusal leaves the operation
     to roll back whole. With Accounting off nothing is recorded or booked: the stock is
     opening stock when Accounting is turned on (open_inventory_origins). The entry is
-    keyed by the operation and the lots it booked, so a retry books nothing more."""
+    keyed by the operation and the lots it booked, so a retry books nothing more.
+    ``progress(done, total)``, when given, is told each lot before it is booked."""
     from celerp.services.auto_je import entry_day
     from celerp.services.company_lock import locked_company
 
@@ -1574,7 +1576,7 @@ async def recognize_opening_lots(session: AsyncSession, company_id, item_ids, ac
     if SCHEMA_KEY not in settings:
         return
     rows = (await session.execute(select(Projection).where(
-        Projection.company_id == company_id, Projection.entity_type == "item", Projection.entity_id.in_(ids))
+        Projection.company_id == company_id, Projection.entity_type == "item", among(Projection.entity_id, ids))
         .order_by(Projection.entity_id).with_for_update().execution_options(populate_existing=True))).scalars()
     lots = [r for r in rows if held_value(r) is not None and not (r.state or {}).get(LOT_ACCOUNT_FIELD)]
     if not lots:
@@ -1583,7 +1585,9 @@ async def recognize_opening_lots(session: AsyncSession, company_id, item_ids, ac
     code = await opening_lot_account(session, company_id)
     await resolve_many(session, company_id, [AccountRole.RETAINED_EARNINGS.value])
     day = await entry_day(session, company_id, at)
-    for lot in lots:
+    for done, lot in enumerate(lots):
+        if progress:
+            progress(done, len(lots))
         await _record(session, company_id, lot.entity_id, code, "opening stock", actor_id)
     digest = _hash("\n".join(lot.entity_id for lot in lots))
     key = f"opening-stock:{operation_id}:{digest}"
@@ -1609,7 +1613,7 @@ async def remove_opening_lots(session: AsyncSession, company_id, item_ids, actor
     if SCHEMA_KEY not in (company.settings or {}):
         return
     rows = (await session.execute(select(Projection).where(
-        Projection.company_id == company_id, Projection.entity_type == "item", Projection.entity_id.in_(ids))
+        Projection.company_id == company_id, Projection.entity_type == "item", among(Projection.entity_id, ids))
         .order_by(Projection.entity_id).with_for_update().execution_options(populate_existing=True))).scalars()
     currency = books_currency(company.settings or {})
     values: dict[str, list[Decimal]] = {}

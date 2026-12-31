@@ -341,6 +341,12 @@ def line_item_id(line: dict) -> str | None:
     return line.get("item_id") or line.get("entity_id")
 
 
+def stock_quantity(line: dict) -> float:
+    """How many of its quantity a document line draws from stock: all but those that had left
+    before the count its item started from (``shopify_left_before``), which that count never held."""
+    return max(float(line.get("quantity") or 0) - float(line.get("shopify_left_before") or 0), 0.0)
+
+
 async def listing_record(session, company_id, item_id: str) -> Projection | None:
     """A document or List with a line linked to ``item_id``, or None. Lines are keyed by
     ``item_id`` or ``entity_id`` depending on the writer (``line_item_id``), so either matches."""

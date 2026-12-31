@@ -432,8 +432,8 @@ class TestLabelsUIRoutes:
     def test_labels_list_page_has_breadcrumbs(self, mock_templates):
         ur = _import_ui_routes()
         html = _html(ur._label_settings_root(mock_templates))
-        assert "breadcrumb" in html
-        assert "/inventory" in html
+        # The trail starts where the settings pages' trails do.
+        assert html.index("/settings/general") < html.index("/settings/inventory") < html.index("breadcrumb-current")
 
     def test_labels_list_page_empty_has_settings_link(self):
         ur = _import_ui_routes()

@@ -86,8 +86,8 @@ def resolve_worker_config(existing: str | None, worker: str, tmpdir: str | None 
 def resolve_worker_data_dir(existing: str | None, worker: str, tmpdir: str | None = None) -> str:
     """Return the data directory (DATA_DIR) this worker must use.
 
-    Unset, settings.data_dir is the relative ./data of the checkout, shared by
-    every worker and by any app booted from the same checkout. Runtime state kept
+    Unset, settings.data_dir is one folder for the installation, shared by every
+    worker and by the Celerp installed on this computer, if any. Runtime state kept
     there (uploads, caches, the System Recovery in-progress marker that puts the
     API into maintenance) would then cross from one process into another. Same
     rule as resolve_worker_config: our own temp path or unset is recomputed per

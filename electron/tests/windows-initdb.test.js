@@ -61,6 +61,19 @@ test("a failed setup rejects, leaves the data folder as it was and cleans up aft
   expect(fs.readdirSync(path.dirname(dataDir))).toEqual(["pg"]);
 });
 
+test("a lock that could not be written (a full disk) does not hold up the next start", async () => {
+  const dataDir = dataDirIn();
+  const write = jest.spyOn(fs, "writeSync").mockImplementationOnce(() => {
+    throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+  });
+  try {
+    await expect(initialiseClusterOnce({ dataDir, runInitdb: goodInitdb })).rejects.toThrow("ENOSPC");
+  } finally {
+    write.mockRestore();
+  }
+  await expect(initialiseClusterOnce({ dataDir, runInitdb: goodInitdb })).resolves.toBe(true);
+});
+
 // Starts a setup whose initdb writes part of a cluster and then never finishes,
 // as when the app is closed or the PC switched off during setup.
 async function cutShortSetup(dataDir) {

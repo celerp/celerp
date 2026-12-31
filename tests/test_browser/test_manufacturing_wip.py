@@ -10,7 +10,7 @@ Drives the REAL UI (no API bypass for the action under test):
   move to in_progress (verified by polling the backend list — effect verification, not the trigger).
 - Re-ticking, accepting the confirm dialog, and choosing "Complete" closes both runs and the
   product's stock increases.
-- The Excel column funnel on the Priority header (data-col 3) filters live: unchecking a value
+- The Excel column funnel on the Priority header (data-col 4) filters live: unchecking a value
   hides matching rows (.dp-row-hidden) without a reload and marks the funnel .colfilter--active.
 
 Runs are SEEDED via the build API (setup, not the action under test).
@@ -152,13 +152,13 @@ def test_wip_bulk_actions_and_priority_funnel(page, ui_server, api):
     assert _lot_total() >= 8, "produced quantity (8) should land as discrete lots"
     assert float(api.get(f"/items/{widget}").json()["quantity"]) == 0  # the product row is never the pile
 
-    # ── Priority Excel funnel filters live (data-col 3) ──
+    # ── Priority Excel funnel filters live (data-col 4) ──
     page.goto(f"{ui_server}/manufacturing/production?status=completed", wait_until="domcontentloaded")
     page.wait_for_selector("#mfg-table:has-text('WIP-WIDGET')", timeout=8000)
 
-    # The Priority header has a .colfilter funnel at data-col=3 (checkbox col is 0, Product 1).
-    prio_funnel = page.locator("#mfg-table .colfilter[data-col='3']")
-    assert prio_funnel.count() >= 1, "Priority colfilter (data-col=3) not found in WIP header"
+    # The Priority header has a .colfilter funnel at data-col=4 (checkbox col is 0, Product 1).
+    prio_funnel = page.locator("#mfg-table .colfilter[data-col='4']")
+    assert prio_funnel.count() >= 1, "Priority colfilter (data-col=4) not found in WIP header"
     # And the Product header has one too (data-col=1).
     assert page.locator("#mfg-table .colfilter[data-col='1']").count() >= 1, \
         "Product colfilter (data-col=1) not found in WIP header"

@@ -12,7 +12,11 @@ API: WooCommerce REST API v3 (/wp-json/wc/v3/)
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
+from functools import partial
 from typing import Any
 
 import httpx
@@ -20,10 +24,10 @@ import httpx
 import json
 
 from celerp.accounting_roles import catalog_refusal, refusal_detail
-from celerp.connectors.http import RateLimitedClient, raise_for_store_status
+from celerp.connectors.http import RateLimitedClient, is_request_refused, raise_for_store_status
 from celerp.connectors.product_links import INVENTORY
 from celerp.services.outbound_url import validate_public_base_url
-from celerp.connectors.execution import stored_line
+from celerp.connectors.execution import reason_line, stored_line, stored_refusal
 from celerp.connectors.images import _CERT_TAGS, pull_store_files, retry_unpulled_files
 from celerp.connectors.base import (
     ConnectorBase,
@@ -37,6 +41,8 @@ from celerp.connectors.base import (
     SyncEntity,
     SyncResult,
     contact_matches,
+    follow_pages,
+    listed,
     direction_label,
     entity_allowed,
     flow_direction,
@@ -98,7 +104,7 @@ def _gmt_param(instant: datetime) -> str:
     return instant.astimezone(timezone.utc).isoformat()
 
 
-def _gmt(value) -> datetime | None:
+def gmt_time(value) -> datetime | None:
     """A WooCommerce *_gmt timestamp (no zone, in UTC) as an aware datetime."""
     if not value:
         return None
@@ -108,8 +114,17 @@ def _gmt(value) -> datetime | None:
         return None
 
 
+def _answered_at(resp: httpx.Response, asked: datetime) -> datetime:
+    """When the store answered, by its own clock, which its orders are dated by; ``asked``, when
+    this computer sent the request, if the answer does not say."""
+    try:
+        return parsedate_to_datetime(resp.headers["Date"]).astimezone(timezone.utc)
+    except (KeyError, ValueError):
+        return asked
+
+
 def _modified(raw: dict) -> datetime | None:
-    return _gmt(raw.get("date_modified_gmt"))
+    return gmt_time(raw.get("date_modified_gmt"))
 
 
 def _http_client(*, max_retries: int = 3) -> RateLimitedClient:
@@ -140,9 +155,8 @@ class LinkNeedsConfirmation(ValueError):
 
 def _counted_stock(product: dict) -> float | None:
     """The stock WooCommerce counts for a product or variation; None when it counts none
-    (manage_stock false, or a variation whose parent counts it)."""
-    quantity = product.get("stock_quantity")
-    return float(quantity) if product.get("manage_stock") is True and quantity is not None else None
+    (manage_stock false, or a variation whose parent counts it) or gives no figure."""
+    return to_float(product.get("stock_quantity"), tolerant=True) if product.get("manage_stock") is True else None
 
 
 # The WooCommerce field each sent item field goes to.
@@ -192,6 +206,8 @@ class WooCommerceConnector(ConnectorBase):
         "orders": EntityFlow(inbound=("orders",)),
         "customers": EntityFlow(),
     }
+    # Stock Celerp has not taken the new orders from yet is not sent over the store's.
+    outbound_after = {"inventory_out": frozenset({"orders"})}
     order_statuses = {
         "pending": "pending", "processing": "processing", "on-hold": "on_hold", "completed": "completed",
         "cancelled": "cancelled", "refunded": "refunded", "failed": "failed", "draft": "draft",
@@ -278,36 +294,27 @@ class WooCommerceConnector(ConnectorBase):
         path: str,
         params: dict | None = None,
     ) -> list[dict[str, Any]]:
-        """Fetch all pages using WooCommerce page-based pagination."""
-        results: list[dict[str, Any]] = []
+        """Fetch all pages using WooCommerce page-based pagination. Each product says when the
+        store answered with it (``readAt``)."""
         base_url = _base_url(ctx)
         auth = _auth(ctx)
-        page = 1
 
         async with _http_client() as client:
-            while True:
-                page_params = {"per_page": _PER_PAGE, "page": page, **(params or {})}
-                resp = await client.get(
-                    f"{base_url}{path}",
-                    auth=auth,
-                    params=page_params,
-                )
+            async def ask(query: dict[str, Any]) -> tuple[list, dict[str, Any] | None]:
+                asked = datetime.now(timezone.utc)
+                resp = await client.get(f"{base_url}{path}", auth=auth, params=query)
                 _raise_for_status(resp)
-                data = resp.json()
-                results.extend(data)
-                if not data:
-                    break
-                total_pages_hdr = resp.headers.get("X-WP-TotalPages")
-                if total_pages_hdr is not None:
-                    if page >= int(total_pages_hdr):
-                        break
-                elif len(data) < _PER_PAGE:
-                    # No total-pages header (proxy stripped it / error envelope):
-                    # keep paging until a short page rather than truncating at 1.
-                    break
-                page += 1
+                rows = listed({"rows": resp.json()}, "rows", self.display_name)
+                if path.startswith("/products"):
+                    read_at = _answered_at(resp, asked).isoformat()
+                    rows = [{**row, "readAt": read_at} if isinstance(row, dict) else row for row in rows]
+                pages = resp.headers.get("X-WP-TotalPages")
+                # No total-pages header (proxy stripped it / error envelope):
+                # keep paging until a short page rather than truncating at 1.
+                more = query["page"] < int(pages) if pages is not None else len(rows) >= _PER_PAGE
+                return rows, {**query, "page": query["page"] + 1} if rows and more else None
 
-        return results
+            return await follow_pages(ask, {"per_page": _PER_PAGE, "page": 1, **(params or {})})
 
     # -- Products --------------------------------------------------------------
 
@@ -328,6 +335,7 @@ class WooCommerceConnector(ConnectorBase):
         reconcile: bool = False,
         attention: list[dict] | None = None,
         first_sync: FirstSync | None = None,
+        listed_only: bool = False,
     ) -> SyncResult:
         """Pull WooCommerce products into Celerp catalog product anchors. The
         daily ``reconcile`` pass pulls every product, so ones deleted in the
@@ -338,14 +346,18 @@ class WooCommerceConnector(ConnectorBase):
         values and waits on a person with both. Entries for products this run did
         not read are carried. ``first_sync`` carries the first sync's choices: whether
         new products are created, whether SKU matches keep Celerp's values, and the
-        import batch created items join; what it did is recorded on it."""
+        import batch created items join; what it did is recorded on it. ``listed_only``
+        reads and links only the products waiting on the list."""
         result = SyncResult(entity=SyncEntity.PRODUCTS)
         errors: list[str] = []
+        failed: set[str] = set()
         pending: dict[str, dict] = {}
         processed: set[str] = set()
         if reconcile or first_sync is not None:
             since = None
-        full_scan = since is None
+        held, since = ((_upsert.listed_products(attention), None) if listed_only
+                       else _upsert.to_retry(attention, since))
+        full_scan = since is None and not listed_only
         seen_identities: set[tuple[str, str | None]] = set()
         params: dict = {}
         if since:
@@ -353,121 +365,154 @@ class WooCommerceConnector(ConnectorBase):
             params["dates_are_gmt"] = "true"
 
         try:
-            products, read_errors, incomplete_parents = await self._store_products(ctx, params)
+            products, unanswered, incomplete, unread = await self._store_products(
+                ctx, params, held, listed_only)
         except (httpx.HTTPStatusError, ValueError) as exc:
             result.errors = [stored_line(exc, self.name, "WooCommerce API error")]
             return result
-        errors += read_errors
+        errors += [reason_line(record.reason, record.label) for record in unanswered]
+        failed.update(record.key for record in unanswered)
+        _upsert.hold_unread(pending, unread)
 
+        if listed_only:
+            products = await _upsert.to_link(ctx, self, products, held)
         for remote in products:
             seen_identities.add((remote.product_id, remote.variation_id))
             processed.add(remote.key)
             manage_stock = remote.extra["manage_stock"]
-            stock_quantity = remote.extra["stock_quantity"]
             non_stock_virtual = remote.extra["virtual"] and manage_stock is False
             entity_id = await _upsert.import_store_product(
                 ctx, self, key=remote.key, label=remote.name, result=result, pending=pending,
-                first_sync=first_sync, errors=errors,
+                first_sync=first_sync, errors=errors, failed=failed,
                 product_id=remote.product_id,
                 variation_id=remote.variation_id,
                 sku=remote.sku,
                 name=remote.name or remote.sku,
                 description=remote.description,
                 sale_price=remote.price,
-                quantity=float(stock_quantity) if stock_quantity is not None else None,
+                quantity=remote.stock,
                 seed_quantity=(manage_stock is True),
+                stock_unknown=manage_stock is True and remote.stock is None,
                 link_fields={"manage_stock": manage_stock},
+                read_at=remote.extra["read_at"],
                 inventory_type="service" if non_stock_virtual else None,
                 sell_by="service" if non_stock_virtual else None,
+                listed_only=listed_only,
             )
             if entity_id:
                 await pull_store_files(
                     ctx, self, key=remote.key, label=remote.name, entity_id=entity_id,
-                    files=self._product_files(remote.extra["files"]), pending=pending, processed=processed,
+                    files=remote.extra["files"], pending=pending, processed=processed,
                     operation=first_sync and first_sync.operation)
         await retry_unpulled_files(ctx, self, attention, pending, processed)
+        if listed_only:
+            _upsert.settle_listed(attention, held, processed, failed)
 
-        if full_scan:
+        # A record without an id could be any linked product, so none is taken as deleted.
+        if full_scan and all(record.key for record in unread):
             try:
                 result.updated += await self._reconcile_missing_product_links(
-                    ctx, seen_identities, incomplete_parents
+                    ctx, seen_identities, incomplete
                 )
             except Exception as exc:
                 errors.append(stored_line(exc, self.name, "Product reconciliation"))
 
         result.errors = errors or None
-        result.attention = _upsert.carried_attention(attention, pending, processed)
+        await _upsert.hold_unknown_stock(ctx.company_id, attention, pending)
+        result.attention = _upsert.carried_attention(attention, pending, processed, failed)
         return result
 
     async def _store_products(
-        self, ctx: ConnectorContext, params: dict
-    ) -> tuple[list[RemoteProduct], list[str], set[str]]:
-        """Every sellable product the store returns for ``params``, a variable product's
-        variations each as their own: the products, the errors reading variations,
-        and the parents whose variations could not be read."""
-        products = await self._paginate(ctx, "/products", params=params or None)
+        self, ctx: ConnectorContext, params: dict, held: Sequence[dict] = (), listed_only: bool = False,
+    ) -> tuple[list[RemoteProduct], list[_upsert.UnreadRecord], set[str], list[_upsert.UnreadRecord]]:
+        """Every sellable product the store returns for ``params`` or that a ``held`` entry names
+        (with ``listed_only`` the named ones only), a variable product's variations each as their own: the products, those whose variations the store did not
+        answer, the products not read in full, and the records that could not be read."""
         out: list[RemoteProduct] = []
-        errors: list[str] = []
+        failed: list[_upsert.UnreadRecord] = []
         incomplete: set[str] = set()
+        unread: list[_upsert.UnreadRecord] = []
 
         def _price(raw: dict):
             price = to_float(raw.get("regular_price"), tolerant=True)
             return price if price is not None else to_float(raw.get("price"), tolerant=True)
 
-        for product in products:
-            pid = str(product.get("id"))
-            name = product.get("name") or ""
-            description = product.get("description") or ""
+        def _product(product: dict) -> dict | RemoteProduct:
             if product.get("type") == "variable":
-                try:
-                    variations = await self._paginate(ctx, f"/products/{pid}/variations")
-                except (httpx.HTTPStatusError, ValueError) as exc:
-                    errors.append(stored_line(exc, self.name, f"Product {pid} variations"))
-                    incomplete.add(pid)
-                    continue
-                for var in variations:
-                    vid = str(var.get("id"))
-                    opts = " / ".join(
-                        str(a.get("option", "")) for a in (var.get("attributes") or [])
-                        if a.get("option")
-                    )
-                    var_img = var.get("image")
-                    out.append(RemoteProduct(
-                        key=f"{pid}:{vid}", product_id=pid, variation_id=vid,
-                        sku=(var.get("sku") or "").strip(),
-                        name=f"{name} - {opts}" if opts else name,
-                        description=var.get("description") or description,
-                        price=_price(var), modified=_modified(var), stock=_counted_stock(var),
-                        extra={
-                            "manage_stock": var.get("manage_stock"),
-                            "stock_quantity": var.get("stock_quantity"),
-                            "virtual": bool(var.get("virtual", product.get("virtual", False))),
-                            "files": {
-                                "images": ([var_img] if var_img and var_img.get("src") else [])
-                                + product.get("images", []),
-                                "meta_data": product.get("meta_data", []),
-                            },
-                        },
-                    ))
-                continue
-            out.append(RemoteProduct(
+                return product
+            pid = str(product["id"])
+            return RemoteProduct(
                 key=pid, product_id=pid, variation_id=None,
-                sku=(product.get("sku") or "").strip(), name=name, description=description,
+                sku=(product.get("sku") or "").strip(), name=product.get("name") or "",
+                description=product.get("description") or "",
                 price=_price(product), modified=_modified(product), stock=_counted_stock(product),
                 extra={
-                    "manage_stock": product.get("manage_stock"),
-                    "stock_quantity": product.get("stock_quantity"),
+                    "manage_stock": product.get("manage_stock"), "read_at": product.get("readAt"),
                     "virtual": bool(product.get("virtual", False)),
-                    "files": product,
+                    "files": self._product_files(product),
                 },
-            ))
-        return out, errors, incomplete
+            )
+
+        def _variation(product: dict, var: dict) -> RemoteProduct:
+            pid, vid = str(product["id"]), str(var["id"])
+            name = product.get("name") or ""
+            opts = " / ".join(
+                str(a.get("option", "")) for a in (var.get("attributes") or [])
+                if a.get("option")
+            )
+            var_img = var.get("image")
+            return RemoteProduct(
+                key=f"{pid}:{vid}", product_id=pid, variation_id=vid,
+                sku=(var.get("sku") or "").strip(),
+                name=f"{name} - {opts}" if opts else name,
+                description=var.get("description") or product.get("description") or "",
+                price=_price(var), modified=_modified(var), stock=_counted_stock(var),
+                extra={
+                    "manage_stock": var.get("manage_stock"), "read_at": var.get("readAt"),
+                    "virtual": bool(var.get("virtual", product.get("virtual", False))),
+                    "files": self._product_files({
+                        "images": ([var_img] if var_img and var_img.get("src") else [])
+                        + product.get("images", []),
+                        "meta_data": product.get("meta_data", []),
+                    }),
+                },
+            )
+
+        rows = await _upsert.with_retries(
+            self, [] if listed_only else await self._paginate(ctx, "/products", params=params or None), held, "id",
+            lambda chunk: self._paginate(ctx, "/products", params={"include": ",".join(chunk)}), unread)
+        for pid, _, product in _upsert.read_records(
+                self, "Product", rows, id_field="id", name_field="name", unread=unread, parse=_product):
+            if isinstance(product, RemoteProduct):
+                out.append(product)
+                continue
+            try:
+                variations = await self._paginate(ctx, f"/products/{pid}/variations")
+            except (httpx.HTTPStatusError, ValueError) as exc:
+                # Refused, or answered without its list, it is this product's to correct.
+                answered = isinstance(exc, ValueError)
+                record = _upsert.UnreadRecord(
+                    pid, f"Product {product.get('name') or pid} variations", self.display_name,
+                    None if answered else stored_refusal(exc, self.name))
+                if answered or is_request_refused(exc):
+                    unread.append(record)
+                else:
+                    failed.append(replace(record, kind=_upsert.UNANSWERED))
+                    incomplete.add(pid)
+                continue
+            missed: list[_upsert.UnreadRecord] = []
+            out += [variation for _, _, variation in _upsert.read_records(
+                self, f"Product {product.get('name') or pid} variation", variations,
+                id_field="id", name_field="id", unread=missed, parse=partial(_variation, product))]
+            if missed:
+                incomplete.add(pid)
+                unread += [replace(record, key=f"{pid}:{record.key}" if record.key else pid) for record in missed]
+        incomplete.update(record.key.partition(":")[0] for record in unread if record.key)
+        return out, failed, incomplete, unread
 
     async def preview_products(self, ctx: ConnectorContext) -> list[RemoteProduct]:
-        products, errors, _ = await self._store_products(ctx, {})
-        if errors:
-            raise ValueError("; ".join(errors))
-        return products
+        products, failed, _, unread = await self._store_products(ctx, {})
+        return [*products, *failed, *unread]
 
     @needs_modules("celerp-docs")
     async def preview_orders(self, ctx: ConnectorContext, orders_from: datetime) -> list[RemoteOrder]:
@@ -477,12 +522,14 @@ class WooCommerceConnector(ConnectorBase):
             "after": _gmt_param(orders_from), "dates_are_gmt": "true",
             "_fields": "id,number,status,date_created_gmt,total,currency",
         })
-        return [RemoteOrder(
-            id=str(o.get("id")), number=str(o.get("number") or o.get("id")),
-            status=str(o.get("status") or ""), created=_gmt(o.get("date_created_gmt")),
+        unread: list[_upsert.UnreadRecord] = []
+        read = _upsert.read_records(self, "Order", orders, id_field="id", name_field="number", unread=unread)
+        return [*(RemoteOrder(
+            id=key, number=str(o.get("number") or key),
+            status=str(o.get("status") or ""), created=gmt_time(o.get("date_created_gmt")),
             total=to_float(o.get("total"), tolerant=True), currency=o.get("currency"),
             posts=str(o.get("status") or "") in WOOCOMMERCE_ISSUED_STATUSES,
-        ) for o in orders]
+        ) for key, _, o in read), *unread]
 
     @needs_modules("celerp-inventory")
     async def _reconcile_missing_product_links(
@@ -577,9 +624,10 @@ class WooCommerceConnector(ConnectorBase):
         from celerp.models.connector_config import ConnectorConfig
         from sqlalchemy import select
         from celerp.connectors.product_links import external_link_for_state
+        from celerp.services.field_fingerprints import outgoing_fields
         from celerp_inventory.services import (
-            aggregate_sellable_quantity_for_anchor,
             resolve_catalog_anchor_for_item,
+            sellable_quantities,
             set_external_link,
             set_external_link_state,
         )
@@ -591,9 +639,7 @@ class WooCommerceConnector(ConnectorBase):
             if not sku:
                 raise ValueError("A SKU is required before this item can sync with WooCommerce")
             link = external_link_for_state(state, "woocommerce")
-            qty = await aggregate_sellable_quantity_for_anchor(
-                session, ctx.company_id, anchor
-            )
+            qty = (await sellable_quantities(session, ctx.company_id)).get(anchor_id)
             config = await session.scalar(
                 select(ConnectorConfig).where(
                     ConnectorConfig.company_id == str(ctx.company_id),
@@ -664,15 +710,16 @@ class WooCommerceConnector(ConnectorBase):
                             direction=direction_label(self, products_direction),
                         )
                     stocked = str(state.get("inventory_type") or "stocked") == "stocked"
-                    q = Decimal(str(qty))
-                    if stocked and q != q.to_integral_value():
+                    # Stock Celerp was never given is not sent as none.
+                    q = Decimal(str(qty)) if stocked and qty is not None else None
+                    if q is not None and q != q.to_integral_value():
                         raise ValueError(f"Fractional stock {q} cannot be published to WooCommerce without losing quantity")
                     payload: dict = {"name": state.get("name") or sku, "sku": sku, "type": "simple",
                                      "status": "publish", "description": state.get("description") or "",
                                      "manage_stock": stocked}
-                    price = state.get("sale_price", state.get("retail_price"))
+                    price = outgoing_fields(state)["sale_price"]
                     if price is not None: payload["regular_price"] = str(price)
-                    if stocked: payload["stock_quantity"] = int(q)
+                    if q is not None: payload["stock_quantity"] = int(q)
                     create = await client.post(f"{base_url}/products", auth=auth, json=payload)
                     _raise_for_status(create)
                     remote = create.json()
@@ -811,41 +858,69 @@ class WooCommerceConnector(ConnectorBase):
         }
         pending: dict[str, dict] = {}
         processed: set[str] = set()
+        errors: list[str] = []
+        failed: set[str] = set()
 
         async def _import(order: dict) -> None:
             order_id = str(order.get("id"))
             processed.add(order_id)
-            entry = carried.get(order_id)
-            signature = _upsert.woocommerce_reconciliation_signature(order)
-            chosen = (entry or {}).get("import_next")
-            if entry and entry.get("reconciled") and entry.get("signature") == signature:
-                pending[order_id] = entry
-                if entry.get("number_held"):
-                    # Never imported: the person found the record holding its number is this order.
-                    return
+            pending.pop(order_id, None)
+            entry = carried.get(order_id) or {}
+            chosen = entry.get("import_next")
+            signature = None
             try:
+                signature = _upsert.woocommerce_reconciliation_signature(order)
+                if entry.get("reconciled") and entry.get("signature") == signature:
+                    pending[order_id] = entry
+                    if entry.get("number_held") or entry.get(_upsert.STOCK_HELD):
+                        # Never imported: the person found the record holding its number is this
+                        # order, or dealt with it by hand.
+                        return
                 result.record(await _upsert.upsert_order_from_woocommerce(
                     ctx.company_id, order, first_sync, take_next_number=chosen == signature))
             except Exception as exc:
+                label = f"Order {order.get('number') or order_id}"
+                if not getattr(exc, "signature", None):
+                    pending.pop(order_id, None)
+                    _upsert.hold_unwritten(exc, self, key=order_id, label=label, pending=pending, errors=errors, failed=failed)
+                    # Listed as it was: the order was not reached, or cannot be compared with
+                    # the state a person decided on.
+                    if entry and (order_id in failed
+                                  or signature is None and (chosen or entry.get("reconciled"))):
+                        pending[order_id] = entry
+                    elif order_id in pending:
+                        await _upsert.hold_order_stock(ctx, self, pending[order_id], order, signature)
+                    return
                 log.warning("woocommerce.sync_orders order %s needs attention: %s", order_id, exc)
-                pending[order_id] = {
-                    "id": order_id,
-                    "label": f"Order {order.get('number') or order_id}",
-                    "reason": refusal_detail(exc),
-                }
                 # A change only a person can reconcile carries the signature
                 # they mark reconciled; other reasons clear once data is fixed.
-                if getattr(exc, "signature", None):
-                    pending[order_id]["signature"] = exc.signature
+                pending[order_id] = {
+                    "id": order_id, "label": label, "reason": refusal_detail(exc), "signature": exc.signature}
                 # A number another record holds names it and the next free number.
                 if getattr(exc, "number_held", None):
                     pending[order_id]["number_held"] = exc.number_held
+                    await _upsert.hold_order_stock(ctx, self, pending[order_id], order, signature)
                     # Import as was chosen for a state the order no longer has: ask again.
                     if chosen and chosen != signature:
                         pending[order_id]["reason"] = catalog_refusal(
                             "connectors.import_as_order_changed", next=exc.number_held["next_number"])
 
-        carried_ids = list(carried)
+        def _all_named(rows: list) -> bool:
+            return all(isinstance(row, dict) and row.get("id") for row in rows)
+
+        def _readable(rows: list) -> list[dict]:
+            unread: list[_upsert.UnreadRecord] = []
+            orders = [order for _, _, order in _upsert.read_records(
+                self, "Order", rows, id_field="id", name_field="number", unread=unread)]
+            _upsert.hold_unread(pending, unread)
+            processed.update(record.key for record in unread if record.key)
+            return orders
+
+        # An order listed without an id is found again only by reading them all.
+        carried_ids = [order_id for order_id in carried if order_id.isdigit()]
+        if len(carried_ids) < len(carried):
+            since = None
+        not_reread: set[str] = set()
         for start in range(0, len(carried_ids), _PER_PAGE):
             chunk = carried_ids[start:start + _PER_PAGE]
             try:
@@ -853,7 +928,15 @@ class WooCommerceConnector(ConnectorBase):
                     ctx, "/orders", params={"include": ",".join(chunk)}
                 )
             except (httpx.HTTPStatusError, ValueError) as exc:
-                result.errors = [stored_line(exc, self.name, "WooCommerce API error")]
+                if is_request_refused(exc):
+                    # Listed still, and read again by the ordinary read once it changes in the store.
+                    not_reread.update(chunk)
+                    pending.update({
+                        order_id: carried[order_id] if carried[order_id].get("reconciled")
+                        else {**carried[order_id], "reason": _upsert.reread_refused(self)}
+                        for order_id in chunk})
+                    continue
+                result.errors = [*errors, stored_line(exc, self.name, "WooCommerce API error")]
                 # Orders already retried keep their new outcome; the rest
                 # stay as carried.
                 result.attention = [
@@ -861,8 +944,14 @@ class WooCommerceConnector(ConnectorBase):
                     if order_id in pending or order_id not in processed
                 ]
                 return result
-            for order in retried:
+            for order in _readable(retried):
                 await _import(order)
+            if not _all_named(retried):
+                # Any of those not answered may be the one without its id: they stay as they are.
+                unnamed = [order_id for order_id in chunk if order_id not in processed]
+                not_reread.update(unnamed)
+                pending.update({order_id: carried[order_id] for order_id in unnamed})
+
         async def _hold_missing(order_ids: list[str]) -> None:
             for order_id in order_ids:
                 processed.add(order_id)
@@ -870,7 +959,8 @@ class WooCommerceConnector(ConnectorBase):
                 if entry is not None:
                     pending[order_id] = entry
 
-        await _hold_missing([order_id for order_id in carried if order_id not in processed])
+        await _hold_missing([order_id for order_id in carried_ids
+                             if order_id not in processed and order_id not in not_reread])
 
         params: dict = {}
         if since:
@@ -883,11 +973,12 @@ class WooCommerceConnector(ConnectorBase):
         try:
             orders = await self._paginate(ctx, "/orders", params=params or None)
         except (httpx.HTTPStatusError, ValueError) as exc:
-            result.errors = [stored_line(exc, self.name, "WooCommerce API error")]
-            result.attention = list(pending.values())
+            result.errors = [*errors, stored_line(exc, self.name, "WooCommerce API error")]
+            result.attention = [*pending.values(), *(
+                entry for order_id, entry in carried.items() if order_id not in pending and order_id not in processed)]
             return result
 
-        for order in orders:
+        for order in _readable(orders):
             if str(order.get("id")) in processed:
                 continue
             await _import(order)
@@ -896,7 +987,7 @@ class WooCommerceConnector(ConnectorBase):
             unchecked = [
                 order_id
                 for order_id in await _upsert.list_imported_woocommerce_order_ids(ctx.company_id)
-                if order_id not in processed
+                if order_id not in processed and order_id not in not_reread
             ]
             for start in range(0, len(unchecked), _PER_PAGE):
                 chunk = unchecked[start:start + _PER_PAGE]
@@ -905,11 +996,15 @@ class WooCommerceConnector(ConnectorBase):
                         ctx, "/orders", params={"include": ",".join(chunk), "_fields": "id"}
                     )
                 except (httpx.HTTPStatusError, ValueError) as exc:
-                    result.errors = [stored_line(exc, self.name, "WooCommerce API error")]
+                    errors.append(stored_line(exc, self.name, "WooCommerce API error"))
                     break
+                if not _all_named(present):
+                    log.warning("woocommerce.sync_orders: an order came without its id, so none is held as gone")
+                    continue
                 present_ids = {str(order.get("id")) for order in present}
                 await _hold_missing([order_id for order_id in chunk if order_id not in present_ids])
 
+        result.errors = errors or None
         result.attention = list(pending.values())
         log.info(
             "woocommerce.sync_orders company=%s created=%d skipped=%d",
@@ -1091,7 +1186,7 @@ class WooCommerceConnector(ConnectorBase):
         async with _http_client(max_retries=max_retries) as client:
             for item in items:
                 product_id = item.get("woocommerce_product_id")
-                if not product_id:
+                if not product_id or item.get("quantity", 0) is None:  # stock Celerp was never given
                     result.skipped += 1
                     continue
                 link = item.get("external_link") or {}
@@ -1137,18 +1232,22 @@ class WooCommerceConnector(ConnectorBase):
 
     @needs_modules("celerp-inventory")
     async def sync_inventory_out(self, ctx: ConnectorContext) -> SyncResult:
-        """Push aggregate Celerp sellable stock to every enabled WooCommerce link."""
+        """Push aggregate Celerp sellable stock to every enabled WooCommerce link. An item whose
+        stock stays here because another one has its SKU is named in the attention list."""
         try:
             items = await _upsert.list_items_with_external_id(
                 ctx.company_id, platform="woocommerce"
             )
+            repeated = await _upsert.repeated_sku_entries(ctx.company_id, "woocommerce", self.display_name)
         except Exception as exc:
             result = SyncResult(
                 entity=SyncEntity.INVENTORY, direction=SyncDirection.OUTBOUND
             )
             result.errors = [stored_line(exc, self.name, "Failed to load inventory")]
             return result
-        return await self._sync_inventory_items_out(ctx, items)
+        result = await self._sync_inventory_items_out(ctx, items)
+        result.attention = repeated
+        return result
 
     @needs_modules("celerp-inventory")
     async def sync_inventory_identity_out(

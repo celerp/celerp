@@ -250,6 +250,21 @@ async def load_set(session) -> list[str]:
     return dependency_closure(union)
 
 
+async def reconcile_load_set(session) -> None:
+    """At a start, before the modules load: put back in config.toml every module a company chose
+    that it lacks, as when Celerp stopped, or could not write the file, after the choice had
+    committed (commit_with_load_set). Only adds: a module waiting for its first company stays."""
+    import asyncio
+    from celerp.config import listed_modules, replace_enabled_modules
+
+    await hold_module_state(session)
+    listed = listed_modules()
+    missing = [name for name in await load_set(session) if name not in listed]
+    if missing:
+        await asyncio.to_thread(replace_enabled_modules, [*listed, *missing])
+    await session.commit()
+
+
 def restart_needed(names) -> bool:
     """Whether a restart is needed to load any of *names*."""
     from celerp.modules.loader import is_running, restart_would_load

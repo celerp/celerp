@@ -69,23 +69,30 @@ def _differences(differences: dict, lang: str) -> str:
     if not differences:
         return "--"
     return "; ".join(
-        t("connectors.preview_difference", lang, field=t(f"connectors.conflict_field_{key}", lang),
+        t("connectors.preview_difference" if both[1] is not None else "connectors.preview_difference_uncompared", lang,
+          field=t("file_tag.product_images" if key == "images" else f"connectors.conflict_field_{key}", lang),
           celerp=_value(key, both[0]), remote=_value(key, both[1]))
         for key, both in differences.items()
     )
 
 
-def _stock(row: dict) -> str:
-    """A match's store stock, and the count the stock push gives it when that differs."""
+def _stock(row: dict, lang: str) -> str:
+    """A match's store stock, and the count the first sync gives it when that differs; both
+    counts for a product that sends nothing until a person turns it on."""
     change = row.get("stock_change")
-    if change:
-        return f"{fmt_qty(change['store'])} \u2192 {fmt_qty(change['celerp'])}"
-    return "--" if row.get("stock") is None else fmt_qty(row["stock"])
+    if not change:
+        return "--" if row.get("stock") is None else fmt_qty(row["stock"])
+    store, ours = fmt_qty(change["store"]), fmt_qty(change["celerp"])
+    if row.get("sends_stock"):
+        return f"{store} \u2192 {ours}"
+    return t("connectors.preview_difference", lang, field=t("connectors.preview_stock", lang),
+             celerp=ours, remote=store)
 
 
 def _section(platform: str, preview: dict, show: str, lang: str) -> FT:
     service = get_connector(platform).display_name
     products_in = preview.get("new_created")
+    sending = sum(bool(r.get("sends_stock")) for r in preview.get(show) or ()) if show in ("matches", "new") else 0
     if show == "matches":
         hint = t("connectors.preview_matches_hint", lang, service=service)
         table = _table(
@@ -95,7 +102,7 @@ def _section(platform: str, preview: dict, show: str, lang: str) -> FT:
              (t("connectors.preview_stock", lang), True),
              (t("connectors.preview_changed", lang, service=service), False)],
             [[_cell(r.get("sku")), _cell(r.get("celerp_name")), _cell(r.get("name")),
-              _differences(r.get("differences") or {}, lang), _stock(r), _when(r.get("modified"))]
+              _differences(r.get("differences") or {}, lang), _stock(r, lang), _when(r.get("modified"))]
              for r in preview["matches"]], lang)
         if preview.get("stock_changes"):
             hint = Span(hint, " ", t("connectors.preview_stock_changes", lang, n=preview["stock_changes"],
@@ -139,6 +146,8 @@ def _section(platform: str, preview: dict, show: str, lang: str) -> FT:
               _cell(fmt_price(r.get("total"), None, r.get("currency"))),
               t("connectors.preview_issued", lang) if r.get("posts") else t("connectors.preview_recorded", lang)]
              for r in preview["orders"]], lang)
+    if sending:
+        hint = Span(hint, " ", t("connectors.preview_stock_sends", lang, n=sending, service=service))
     return Div(P(hint, cls="settings-hint") if hint else Span(), table, cls="first-sync-section")
 
 
@@ -184,6 +193,7 @@ def _preview_body(platform: str, preview: dict, show: str, orders_from: str, lan
         dated,
         P(preview["start_notice"], cls="flash flash--info") if preview.get("start_notice") else Span(),
         P(preview["order_effect"], cls="flash flash--info") if preview.get("order_effect") else Span(),
+        _left_out(platform, preview.get("unread") or [], lang),
         *[P(t("connectors.preview_uncounted", lang, kind=entity_flow_label(key, lang)), cls="settings-hint")
           for key in uncounted],
         *[P(t("connectors.preview_sends_only", lang, kind=entity_flow_label(key, lang)), cls="settings-hint")
@@ -197,6 +207,40 @@ def _preview_body(platform: str, preview: dict, show: str, orders_from: str, lan
         hx_trigger="connectorDirectionsChanged from:body",
         hx_swap="outerHTML",
     )
+
+
+def _preview_loading(platform: str, show: str, orders_from: str, lang: str) -> FT:
+    """The preview's place while the store is read: it fetches the preview by itself."""
+    return Div(
+        P(Span(cls="btn-spinner"), " ",
+          t("connectors.preview_reading", lang, service=get_connector(platform).display_name),
+          cls="settings-hint", aria_busy="true"),
+        id=f"first-sync-preview-{platform}",
+        hx_get=_preview_url(platform, show, orders_from) + "&fragment=1",
+        hx_trigger="load",
+        hx_swap="outerHTML",
+    )
+
+
+def _start_slot(platform: str, form: FT | None = None, **attrs) -> FT:
+    """Where the Start form sits; it comes with the preview it starts."""
+    return Div(form or "", id=f"first-sync-start-{platform}", **attrs)
+
+
+def _left_out(platform: str, unread: list[dict], lang: str) -> FT:
+    """The records the tables leave out, each named with its reason and what to do; apart from
+    them those the platform gave no answer for."""
+    from celerp.connectors.upsert import UNANSWERED
+
+    def group(key: str, rows: list[dict]) -> FT:
+        return Details(
+            Summary(t(key, lang, service=get_connector(platform).display_name, n=len(rows))),
+            Ul(*[Li(Strong(r["label"]), ": ", refusal_text(r["reason"])) for r in rows]),
+            open=len(rows) <= 10, cls="flash flash--warning",
+        ) if rows else Span()
+
+    return Div(group("connectors.preview_unread", [r for r in unread if r["kind"] != UNANSWERED]),
+               group("connectors.preview_unanswered", [r for r in unread if r["kind"] == UNANSWERED]))
 
 
 def _match_choice(platform: str, preview: dict, lang: str) -> FT:
@@ -395,17 +439,20 @@ def setup_first_sync_routes(app) -> None:
             return RedirectResponse(f"/settings/connectors/{platform}", status_code=302)
         show = request.query_params.get("show", "")
         orders_from = request.query_params.get("orders_from", "")
-        try:
-            preview = await get_first_sync_preview(token, platform, orders_from or None)
-        except APIError as exc:
-            preview, start_date = None, orders_from
-            body = Div(Span(refusal_text(exc.detail) or str(exc.detail), cls="flash flash--warning"),
-                       id=f"first-sync-preview-{platform}")
-        else:
-            start_date = str(preview["orders_from"])[:10]
-            body = _preview_body(platform, preview, show, start_date, lang)
         if request.query_params.get("fragment"):
-            return body
+            try:
+                preview = await get_first_sync_preview(token, platform, orders_from or None)
+            except APIError as exc:
+                return (
+                    Div(Span(refusal_text(exc.detail) or str(exc.detail), cls="flash flash--warning"), " ",
+                        A(t("btn.try_again", lang), href=_preview_url(platform, show, orders_from),
+                          cls="btn btn--sm btn--outline"),
+                        id=f"first-sync-preview-{platform}"),
+                    _start_slot(platform, hx_swap_oob="true"),
+                )
+            start_date = str(preview["orders_from"])[:10]
+            return (_preview_body(platform, preview, show, start_date, lang),
+                    _start_slot(platform, _start_form(platform, start_date, lang), hx_swap_oob="true"))
         service = get_connector(platform).display_name
         tab = get_connector(platform).category.value
         return await base_shell(
@@ -418,8 +465,8 @@ def setup_first_sync_routes(app) -> None:
             P(t("connectors.preview_intro", lang, service=service), cls="settings-hint"),
             Div(sc._entity_direction_rows(platform, config.entity_directions, lang, detail=True),
                 cls="settings-card"),
-            Div(body, cls="settings-card"),
-            _start_form(platform, start_date, lang) if preview is not None else Span(),
+            Div(_preview_loading(platform, show, orders_from, lang), cls="settings-card"),
+            _start_slot(platform),
             title=f"{t('connectors.review_first_sync', lang)} - {service}",
             nav_active="settings",
             request=request,

@@ -45,9 +45,9 @@ async def test_accounting_connectors_skip_excluded_invoices_without_affecting_sh
     from celerp.db import SessionLocal
     from celerp_docs import doc_service
 
-    state = {"doc_type": "invoice", "ref_id": "INV-77", "total": 85,
+    state = {"doc_type": "invoice", "ref_id": "INV-77", "status": "final", "total": 85,
              "line_items": [], "accounting_sync_excluded": True}
-    row = SimpleNamespace(entity_id="doc:INV-77", state=state)
+    row = SimpleNamespace(entity_id="doc:INV-77", state=state, settings={}, company_id=uuid.uuid4())
     class Items:
         def scalars(self): return self
         def all(self): return [row]
@@ -89,6 +89,7 @@ def test_document_list_accounting_filter_and_bulk_control():
     assert "doc-bulk-operation" in html
     assert "Excluded" in html
     assert "/docs/bulk-accounting-sync" in html
+    assert "title='Included records are sent to QuickBooks" in html
 
 
 def test_an_unknown_accounting_filter_says_every_record_is_shown():

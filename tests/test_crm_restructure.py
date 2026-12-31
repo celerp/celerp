@@ -152,6 +152,6 @@ async def test_create_customer_type_set(ui_client):
         patch("ui.api_client.create_contact", new=AsyncMock(return_value={"id": "contact:new", "event_id": 1})),
         patch("ui.api_client.get_company", new=AsyncMock(return_value=_COMPANY)),
     ):
-        r = await ui_client.post("/contacts/create?type=customer")
+        r = await ui_client.post("/contacts/create?type=customer", data={"name": "Harbor Supply"})
     # Should redirect to new contact detail or return 204
     assert r.status_code in (200, 204, 302, 303)

@@ -344,7 +344,7 @@ async def test_a_single_variant_products_renamed_item_retitles_it(connector_sess
 
 
 @pytest.mark.usefixtures("inside_execution", "shared")
-@pytest.mark.parametrize("stops", [False, True], ids=["price refused", "Celerp stops at the price"])
+@pytest.mark.parametrize("stops", [False, True], ids=["price-refused", "stopped-at-price"])
 @pytest.mark.asyncio
 async def test_a_title_the_store_took_is_remembered_when_the_price_after_it_fails(connector_session, stops):
     """The store took the new title and the price after it did not go through. The person puts

@@ -14,9 +14,9 @@ from celerp.db import get_lifecycle_session_ctx, get_session
 from celerp.models.ledger import LedgerEntry
 from celerp.projections.engine import ProjectionEngine
 from celerp.services.activity_redaction import (
-    can_read_event, fields_for_role, readable_events, serialize_event, shown_data,
+    PRICE_EVENT, can_read_event, fields_for_role, readable_events, serialize_event, shown_data,
 )
-from celerp.services.ledger_display import actor_choices, display_fields, shown_in_history
+from celerp.services.ledger_display import EVENT_FIELDS, actor_choices, display_fields, shown_in_history, statuses_before
 from celerp.services.auth import get_current_company_id, get_current_role, get_current_user
 from celerp.services.company_lock import lock_company
 from ui.i18n import t
@@ -50,10 +50,16 @@ def _who_matches(key: str):
         return false()
 
 
+_PRICE_TYPE = LedgerEntry.data["price_type"].as_string()
+
+
 def _changes_any(fields: list[str], settings, role):
-    """Entries whose recorded changes, as this role is shown them, include any of ``fields``."""
+    """Entries whose recorded changes, as this role is shown them, include any of ``fields``, and
+    those whose own kind changes one (EVENT_FIELDS, or the price a price change names)."""
     changed = shown_data(settings, role).op("->", return_type=JSONB)("fields_changed")
-    return and_(func.jsonb_typeof(changed) == "object", changed.has_any(array(fields)))
+    return or_(and_(func.jsonb_typeof(changed) == "object", changed.has_any(array(fields))),
+               LedgerEntry.event_type.in_([e for e, f in EVENT_FIELDS.items() if f in fields]),
+               and_(LedgerEntry.event_type == PRICE_EVENT, _PRICE_TYPE.in_(fields)))
 
 
 def _named(values: list[str]) -> list[str]:
@@ -127,12 +133,15 @@ async def list_entries(
         _scope(select(LedgerEntry.id), *filters).where(LedgerEntry.id < rows[-1].id).limit(1))).first() is not None
 
     shown = await display_fields(rows, company_id, session) if resolve and rows else [{} for _ in rows]
+    before_status = await statuses_before(rows, company_id, entity_id, session) if resolve and entity_id else {}
     items = [
         {
             **serialize_event(r, settings, role),
             **({
                 "entity_name": f["name"],
                 "entity_doc_type": f["doc_type"],
+                "location_names": f["location_names"],
+                **({"old_status": before_status[r.id]} if r.id in before_status else {}),
                 **{k: v for k, v in f.items() if k.startswith("actor_")},
             } if resolve else {}),
         }
@@ -159,7 +168,9 @@ async def history_facets(
     changed = shown_data(settings, role).op("->", return_type=JSONB)("fields_changed")
     fields = (await session.execute(_scope(select(func.jsonb_object_keys(changed)).where(
         func.jsonb_typeof(changed) == "object"), *filters, history=True).distinct())).scalars().all()
-    fields = fields_for_role(fields, settings, role)
+    prices = (await session.execute(_scope(select(_PRICE_TYPE).where(
+        LedgerEntry.event_type == PRICE_EVENT, _PRICE_TYPE != ""), *filters, history=True).distinct())).scalars().all()
+    fields = fields_for_role({*fields, *prices, *(EVENT_FIELDS[e] for e in event_types if e in EVENT_FIELDS)}, settings, role)
     backup = LedgerEntry.metadata_["backup_actor"]["name"].as_string()
     makers = (await session.execute(_scope(select(
         LedgerEntry.actor_id, _automatic(), backup), *filters, history=True).distinct())).all()

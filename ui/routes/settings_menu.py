@@ -20,7 +20,7 @@ from ui.components.shell import _sidebar, base_shell, flash, module_nav, page_he
 from ui.config import get_role as _get_role, get_token as _token
 from ui.i18n import get_lang, t
 from ui.nav_overrides import apply_nav_overrides, entry_id, group_id, protected
-from ui.routes.settings_general import _section_breadcrumb
+from ui.routes.settings_general import _general_tabs, _section_breadcrumb
 from celerp.services.nav_overrides import FIELDS, KEY
 from celerp.services.permissions import role_has_permission
 
@@ -208,11 +208,12 @@ def setup_routes(app):
             body = _editor(settings)
         lang = get_lang(request)
         return await base_shell(
-            _section_breadcrumb("settings_menu.title"),
-            page_header(t("settings_menu.title", lang)),
+            _section_breadcrumb(),
+            page_header(t("nav.settings", lang)),
+            _general_tabs("menu", lang=lang, is_owner=True) if settings is not None else None,
             P(t("settings_menu.hint", lang), cls="settings-hint"),
             body,
-            title=page_title("settings_menu.title"),
+            title=page_title("nav.settings"),
             nav_active="settings",
             lang=lang,
             request=request,

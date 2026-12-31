@@ -162,6 +162,23 @@ def check_terms(state: dict) -> None:
         raise ScheduleError("subscriptions.err_trial_first_bill", day=state["trial_end"])
 
 
+def first_day_after(state: dict) -> date | None:
+    """The first day the agreement no longer serves: its (exclusive) term end or the day after
+    the last period an end-of-period cancel keeps, whichever comes first; None while neither is
+    set. A date that cannot be read, or terms that build no schedule, end nothing."""
+    days = []
+    try:
+        days.append(date.fromisoformat(str(state["term_end"])[:10]) if state.get("term_end") else None)
+    except ValueError:
+        pass
+    if (last := state.get("cancel_at_period_end")) is not None:
+        try:
+            days.append(Schedule.from_state(state).start(last + 1))
+        except (ScheduleError, KeyError, TypeError, ValueError, OverflowError):
+            pass
+    return min((d for d in days if d is not None), default=None)
+
+
 def _date(value) -> date:
     try:
         return date.fromisoformat(value)

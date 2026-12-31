@@ -485,6 +485,13 @@ async def _serve(_app: FastAPI, held):
                     await enable_starter_modules(_starter_sess)
             except Exception:
                 logging.getLogger(__name__).exception("Enabling the starter modules failed (non-fatal)")
+            # The list then takes in any module a company chose that it lacks.
+            try:
+                from celerp.modules.registry import reconcile_load_set
+                async with _StarterSession() as _load_set_sess:
+                    await reconcile_load_set(_load_set_sess)
+            except Exception:
+                logging.getLogger(__name__).exception("Reconciling the module list failed (non-fatal)")
             # Fetch the free verdict of every installed celerp- module that has
             # none, in the background while online, so it loads later without
             # the relay.
@@ -516,20 +523,16 @@ async def _serve(_app: FastAPI, held):
             # that is not running has its tables taken off again). Run
             # create_all again so module tables are created (idempotent).
             await create_tables(lifecycle_engine)
-            # The UI process offers only the modules recorded here as running.
-            from celerp.modules.outcome import publish as _publish_outcome
-            async with lifecycle_engine.begin() as conn:
-                await conn.run_sync(_publish_outcome)
-            if _loaded_modules:
-                # A module that fails in the UI process stops here before any
-                # module route answers.
-                from celerp.modules.outcome import await_ui_report
-                await_ui_report()
-            if update_verify:
-                # Verification proves DB/module/runtime startup without external work.
-                await _verify_runtime_dependencies()
-                yield
-                return
+        # The UI process offers only the modules recorded here as running; with none
+        # enabled the record says so.
+        from celerp.modules.outcome import publish as _publish_outcome
+        async with lifecycle_engine.begin() as conn:
+            await conn.run_sync(_publish_outcome)
+        if _loaded_modules:
+            # A module that fails in the UI process stops here before any
+            # module route answers.
+            from celerp.modules.outcome import await_ui_report
+            await_ui_report()
     if update_verify:
         await _verify_runtime_dependencies()
         yield
@@ -601,7 +604,11 @@ async def _serve(_app: FastAPI, held):
     # began closing the company's online payments is settled (a deleted company's
     # payments close for good, a kept one's reopen). Until then they stay closed.
     from celerp.services.payments import reconcile_payments_loop
-    background = [asyncio.create_task(reconcile_payments_loop())]
+    # A connection a restore could not end, because the service or Celerp Connect did not
+    # answer, is ended the same way.
+    from celerp.services.backup_import import disconnect_outstanding_loop
+    background = [asyncio.create_task(reconcile_payments_loop()),
+                  asyncio.create_task(disconnect_outstanding_loop())]
 
     # A partner-packaged install with an unconsumed deployment credential
     # associates with its partner through the explicit relay seam before the

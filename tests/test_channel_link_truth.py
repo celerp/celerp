@@ -140,8 +140,16 @@ EXTERNAL_LINK_CALLERS: dict[tuple[str, str], tuple[str, str]] = {
     ("default_modules/celerp-docs/celerp_docs/doc_service.py", "upsert_order_from_woocommerce"): ("SYNC", _SYNC),
     ("default_modules/celerp-docs/celerp_docs/doc_service.py", "draw_shopify_order_stock"):
         ("SYNC", "moves the link's agreed stock figure by an owned connector's order draw"),
+    ("default_modules/celerp-docs/celerp_docs/doc_service.py", "_left_before_count"):
+        ("SYNC", "decides which goods of an order the linked item's starting count left out, inside the owned connector's order sync"),
     (f"{INVENTORY}/services.py", "external_stock_read_at"):
         ("SYNC", "reads when the link read the store's figures, inside the owned connector's order sync"),
+    (f"{INVENTORY}/services.py", "_stated_links"):
+        ("SYNC", "reads the ledger's record of a link, inside the owned connector's order sync or as a link is made"),
+    (f"{INVENTORY}/services.py", "count_started_at"):
+        ("SYNC", "reads the moment the link records, inside the owned connector's order sync"),
+    (f"{INVENTORY}/services.py", "_count_moment"):
+        ("SYNC", "carries the moment an item's count started from onto the link being made"),
     (f"{INVENTORY}/routes.py", "_plan_merge"): ("ACTIVE", "refuses a merge for a live channel link"),
     (f"{INVENTORY}/routes.py", "query_items"): ("ACTIVE", "Catalog channel state and the source filter"),
     (f"{INVENTORY}/services.py", "build_channel_states"): ("ACTIVE", "Catalog linked/historical state"),
@@ -152,6 +160,7 @@ EXTERNAL_LINK_CALLERS: dict[tuple[str, str], tuple[str, str]] = {
     (f"{INVENTORY}/services.py", "_select_external_anchor"): ("SYNC", _SYNC),
     (f"{INVENTORY}/services.py", "detach_external_link"): ("PURE", "decides whether a link is left to detach"),
     (f"{INVENTORY}/services.py", "list_item_for_external_identity"): ("SYNC", _SYNC),
+    (f"{INVENTORY}/services.py", "items_repeating_sku"): ("SYNC", _SYNC),
     (f"{INVENTORY}/services.py", "resolve_external_product"): ("SYNC", _SYNC),
     (f"{INVENTORY}/services.py", "set_external_link"): ("SYNC", _SYNC),
     (f"{INVENTORY}/services.py", "set_external_link_state"): ("SYNC", _SYNC),

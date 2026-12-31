@@ -127,3 +127,51 @@ async def test_only_a_planned_run_starts_and_a_run_on_hold_is_not_held_again(cli
     assert (await _act(client, auth, order, "resume")).status_code == 200
     state = await _state(session, auth, order)
     assert state["status"] == "in_progress" and "hold_reason" not in state
+
+
+async def test_a_run_on_hold_is_not_completed_or_received(client, session, auth):
+    """Hold stops the run: neither Complete nor receiving its output finishes it until it resumes."""
+    raw, order = await _run(client, auth)
+    assert (await issue(client, auth, order, key="i")).status_code == 200
+    assert (await _act(client, auth, order, "hold")).status_code == 200
+    before = await snapshot(session, auth, raw, order)
+
+    refusal(await complete(client, auth, order, key="c"), 409, "run_on_hold")
+    refusal(await receive(client, auth, order, key="r"), 409, "run_on_hold")
+    out = await _bulk(client, auth, [order], "complete")
+
+    assert out["done"] == [] and out["skipped"][0]["message_key"] == "mfg.run_on_hold"
+    assert await snapshot(session, auth, raw, order) == before
+    assert (await _act(client, auth, order, "resume")).status_code == 200
+    assert (await complete(client, auth, order, key="c2")).status_code == 200
+
+
+async def test_a_run_with_everything_returned_is_planned_again(client, session, auth):
+    raw, order = await _run(client, auth)
+    assert (await issue(client, auth, order, key="i")).status_code == 200
+    assert (await _act(client, auth, order, "return", {"items": [{"item_id": raw, "quantity": 4}]})).status_code == 200
+    assert (await _state(session, auth, order))["status"] == "in_progress"
+
+    assert (await _bulk(client, auth, [order], "return"))["done"] == [order]
+
+    state = await _state(session, auth, order)
+    assert state["status"] == "planned" and not state["is_in_production"]
+    assert (await _act(client, auth, order, "start")).status_code == 200
+
+
+async def test_a_run_on_hold_stays_on_hold_when_its_materials_are_returned(client, session, auth):
+    _, order = await _run(client, auth)
+    assert (await issue(client, auth, order, key="i")).status_code == 200
+    assert (await _act(client, auth, order, "hold", {"reason": "waiting"})).status_code == 200
+    assert (await _bulk(client, auth, [order], "return"))["done"] == [order]
+    assert (await _state(session, auth, order))["status"] == "on_hold"
+
+
+async def test_a_bulk_action_that_moves_nothing_says_so(client, session, auth):
+    _, order = await _run(client, auth)
+    out = await _bulk(client, auth, [order], "return")
+    assert out["done"] == [] and out["skipped"][0]["message_key"] == "mfg.nothing_to_return"
+
+    assert (await _bulk(client, auth, [order], "issue"))["done"] == [order]
+    out = await _bulk(client, auth, [order], "issue")
+    assert out["done"] == [] and out["skipped"][0]["message_key"] == "mfg.nothing_to_issue"

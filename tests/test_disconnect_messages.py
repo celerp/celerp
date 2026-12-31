@@ -19,7 +19,7 @@ _WEB_ACCESS = {lang: json.loads((_LOCALES / f"{lang}.json").read_text(encoding="
 
 # Every message that sends the user to Web Access names it, in English and Thai.
 _NAMES_WEB_ACCESS = [
-    "error.connect_account_first", "error.relay_sign_in_failed", "error.billing_portal_failed",
+    "error.connect_account_first", "error.relay_sign_in_failed", "error.no_subscription",
     "error.connector_not_here", "error.relay_signed_out", "error.connector_multi_company",
     "error.connector_company_invalid", "error.connector_other_company", "error.connector_legacy_conflict",
     "error.connector_not_connected", "error.connector_sync_error",

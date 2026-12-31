@@ -432,8 +432,9 @@ async def _doc_payment(db: AsyncSession, company_id: uuid.UUID, je_id: str, stat
     doc = await db.get(Projection, {"company_id": company_id, "entity_id": doc_id}) if doc_id else None
     if doc is None or doc.entity_type != "doc":
         return None
-    return next(((doc_id, p["index"]) for p in (doc.state or {}).get("payments") or []
-                 if p.get("index") is not None and payment_entry_id(doc_id, p["index"]) == je_id), None)
+    from celerp.services.auto_je import payment_entry_ids
+    return next(((doc_id, index) for index, entry_id in (await payment_entry_ids(db, company_id, doc) or {}).items()
+                 if entry_id == je_id), None)
 
 
 async def unmatch_line(db: AsyncSession, *, company_id: uuid.UUID, actor_id, role: str,

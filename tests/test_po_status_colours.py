@@ -51,7 +51,7 @@ def test_po_status_card_and_badges_share_one_colour(status):
     cards = re.findall(r'status-card--(?!active)([a-z-]+)', to_xml(_doc_status_cards({}, "purchase_order")))
     colour = cards[_DOC_CARDS["purchase_order"][0].index(status)]
     card = _rule_family(f".status-card--{colour}", ("border-left",))
-    badge_html = to_xml(doc_status_badge("purchase_order", status))
+    badge_html = to_xml(doc_status_badge({"doc_type": "purchase_order", "status": status}))
     assert card is not None, status
     assert _badge_family(badge_html) == card, (status, badge_html)
     header = to_xml(_doc_detail({"entity_id": "doc:PO-1", "doc_type": "purchase_order", "status": status,

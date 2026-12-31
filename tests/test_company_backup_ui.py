@@ -415,6 +415,7 @@ async def test_restore_page_names_missing_module(ui, real_engine, real_client):
     meta = json.loads(parts["manifest.json"])
     meta["modules"]["enabled"] = list(meta["modules"]["enabled"]) + ["celerp-example-widgets"]
     meta["modules"].setdefault("versions", {})["celerp-example-widgets"] = "1.0.0"
+    meta["company"]["settings"]["example_widgets"] = {"rate": 5}
     parts["manifest.json"] = json.dumps(meta).encode()
     data = rezip(parts)
     ui.cookies.set("celerp_token", tok)
@@ -1443,6 +1444,11 @@ async def test_replacing_names_one_changed_record_and_times_a_same_day_copy():
     page = _html.unescape(to_xml(Div(*_replace_section(SETTINGS, {}, replace))))
     assert "1 record in Demo Trading Co changed after this copy was made." in page
     assert "1 records" not in page
+    assert "can't be replaced yet" not in page
+    connected = _html.unescape(to_xml(Div(*_replace_section(SETTINGS, {}, {**replace, "connected": ["Shopify"]}))))
+    warning = ("Demo Trading Co is connected to Shopify, so it can't be replaced yet. "
+               "In Demo Trading Co, open Remote Access and disconnect Shopify first.")
+    assert 0 < connected.index(warning) < connected.index("<form")
     assert "2026-10-17 15:40 UTC" in page and "2026-10-17 09:05 UTC" in page
 
 

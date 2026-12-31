@@ -27,7 +27,7 @@ from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
 from celerp.services.account_roles import current_settings
 from celerp.services.attachments import (
-    attach_file, local_attachment_url_path, remove_attachment, storing, upload_body, uploaded_form,
+    LOCAL_URL_PREFIX, attach_file, local_attachment_url_path, remove_attachment, storing, upload_body, uploaded_form,
 )
 from celerp.services.auth import AuthContext, get_auth_context, get_current_company_id, get_current_user
 from celerp.connectors.shopify_compliance import EXPORT_PAGE as SHOPIFY_EXPORT_PAGE
@@ -179,12 +179,13 @@ async def list_contacts(
     offset: int = 0,
     contact_type: str | None = None,
     include_deleted: bool = False,
+    exclude_self: bool = Query(default=False, description="Leave out the company's own record."),
     company_id: str = Depends(get_current_company_id),
     session: AsyncSession = Depends(get_session),
 ) -> dict:
     # Deterministic order (name, then unique id) so OFFSET pagination is stable - otherwise the
     # DB's arbitrary row order lets a contact be skipped between pages.
-    filters = {"include_deleted": include_deleted, "contact_type": contact_type}
+    filters = {"include_deleted": include_deleted, "contact_type": contact_type, "exclude_self": exclude_self}
     items = await search_contacts(session, company_id, q, limit=limit, offset=offset, **filters)
     return {"items": items, "total": await count_contacts(session, company_id, q, **filters)}
 
@@ -417,7 +418,7 @@ async def download_contact_file(
     # Legacy records (pre-fix) have no url stored; reconstruct from file_id + filename.
     if not url:
         ext = Path(match.get("filename", "")).suffix
-        url = f"/static/attachments/{company_id}/{file_id}{ext}"
+        url = f"{LOCAL_URL_PREFIX}{company_id}/{file_id}{ext}"
     dest = local_attachment_url_path(str(company_id), url)
     if dest is None:
         raise HTTPException(status_code=404, detail=t("contacts.err_file_missing"))

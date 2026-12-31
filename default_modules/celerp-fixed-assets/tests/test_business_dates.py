@@ -16,7 +16,7 @@ from datetime import date, datetime
 import pytest
 
 from fa_fixtures import FA
-from test_runs import _contributed, _managed_from, _notices, _run
+from test_runs import _contributed, _lock, _managed_from, _notices, _run
 from test_tax_books import _setup
 from test_year_end import _accept_all
 
@@ -130,3 +130,30 @@ async def test_f04_tax_year_closes_once_it_has_ended_in_the_company(fa, zz, monk
     _clock(monkeypatch, "2026-07-01T08:00:00+00:00", "2026-07-01")
     closed = await fa.ok(await fa.post("/tax-years/zz_asset/2026/close", {}))
     assert closed["status"] == "closed"
+
+
+async def test_first_month_not_ended_names_the_day_it_opens_and_offers_no_refused_month(fa, monkeypatch):
+    await _managed_from(fa, "2026-12-01")
+    await _contributed(fa, on="2026-12-05")
+    _clock(monkeypatch, "2026-12-23T12:00:00+00:00", "2026-12-23")
+    assert (await fa.ok(await fa.get("/runs")))["next"] == {"month": "2026-12", "opens": "2027-01-01"}
+    early = await fa.post("/runs", {"month": "2026-12", "preview": True, "op_key": "dec"})
+    assert early.status_code == 422 and early.json()["detail"] == {
+        "message": "No month can be run yet. The next one is 2026-12, which can be run from 1 Jan 2027.",
+        "message_key": "fixed_assets.err_no_month_to_run", "params": {"month": "2026-12", "opens": "2027-01-01"}}, early.text
+
+    _clock(monkeypatch, "2027-01-04T12:00:00+00:00", "2027-01-04")
+    assert (await fa.ok(await fa.get("/runs")))["next"] == {"month": "2026-12", "opens": None}
+    # A month before the first one is refused with the month that works.
+    before = (await fa.post("/runs", {"month": "2026-11", "preview": True, "op_key": "nov"})).json()["detail"]
+    assert before["message_key"] == "fixed_assets.err_run_before_first_period"
+    assert before["params"]["fill"]["value"] == "2026-12"
+    await _run(fa, "2026-12")
+    assert (await fa.ok(await fa.get("/runs")))["next"] == {"month": "2027-01", "opens": "2027-02-01"}
+
+
+async def test_next_run_skips_locked_months(fa, monkeypatch):
+    await _managed_from(fa)
+    _clock(monkeypatch, "2026-06-10T12:00:00+00:00", "2026-06-10")
+    await _lock(fa, "2026-05-31")
+    assert (await fa.ok(await fa.get("/runs")))["next"] == {"month": "2026-06", "opens": "2026-07-01"}

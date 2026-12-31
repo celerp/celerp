@@ -16,6 +16,7 @@ from ui.api_client import APIError
 from ui.components.shell import base_shell, page_header, page_title
 from ui.config import get_token as _token
 from ui.i18n import t
+from ui.routes.import_progress import background_import
 from ui.routes.csv_import import (
     CsvImportSpec,
     serve_import_template,
@@ -26,11 +27,12 @@ from ui.routes.csv_import import (
     apply_column_mapping,
     apply_fixes_to_rows,
     column_mapping_form,
-    error_report_response,
+    serve_import_errors,
     import_result_errors,
     import_result_panel,
     rows_have_errors,
     stage_tabular_upload,
+    running_import_note,
     upload_form,
     validate_cell,
     validate_column_mapping,
@@ -66,6 +68,17 @@ def _chart_upload_form(error: str | None = None) -> FT:
         has_mapping=True,
         hint=t("accounting_import.chart_hint"),
         error=error,
+    )
+
+
+async def _chart_expired_page(request: Request) -> FT:
+    """The upload page again, for a file that is no longer there."""
+    return await base_shell(
+        page_header(t("accounting_import.header_chart")),
+        _chart_upload_form(error=t("import.csv_expired")),
+        title=page_title("accounting_import.title_chart"),
+        nav_active="accounting",
+        request=request,
     )
 
 
@@ -186,6 +199,7 @@ def setup_routes(app):
             return RedirectResponse("/login", status_code=302)
         return await base_shell(
             page_header(t("accounting_import.header_chart")),
+            await running_import_note(request, "/accounting/import/chart"),
             _chart_upload_form(),
             title=page_title("accounting_import.title_chart"),
             nav_active="accounting",
@@ -241,18 +255,12 @@ def setup_routes(app):
         form = await request.form()
         csv_text = await resolve_import_csv(token, form)
         if not csv_text:
-            return await base_shell(
-                page_header(t("accounting_import.header_chart")),
-                _chart_upload_form(error=t("import.csv_expired")),
-                title=page_title("accounting_import.title_chart"),
-                nav_active="accounting",
-                request=request,
-            )
+            return await _chart_expired_page(request)
 
         original_cols = list(csv.DictReader(io.StringIO(csv_text)).fieldnames or [])
         mapping_errors = validate_column_mapping(form, original_cols, core_fields=set(_CHART_SPEC.cols), required_targets=_CHART_SPEC.required)
         if mapping_errors:
-            csv_ref = await stash_import_csv(token, csv_text)
+            csv_ref = await stash_import_csv(token, csv_text, form=form)
             rows = list(csv.DictReader(io.StringIO(csv_text)))
             return await base_shell(
                 page_header(t("accounting_import.header_chart")),
@@ -273,7 +281,7 @@ def setup_routes(app):
             )
 
         remapped_csv, remapped_cols = apply_column_mapping(form, csv_text)
-        csv_ref = await stash_import_csv(token, remapped_csv)
+        csv_ref = await stash_import_csv(token, remapped_csv, form=form)
         rows = list(csv.DictReader(io.StringIO(remapped_csv)))
         cols = remapped_cols or (list(rows[0].keys()) if rows else _CHART_SPEC.cols)
 
@@ -297,19 +305,15 @@ def setup_routes(app):
         rows = list(csv.DictReader(io.StringIO(csv_data)))
         cols = list(rows[0].keys()) if rows else _CHART_SPEC.cols
         rows = apply_fixes_to_rows(form, rows, cols)
-        csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols))
+        csv_ref = await stash_import_csv(token, _rows_to_csv(rows, cols), form=form)
         return await _chart_review(token, csv_ref, rows, cols)
 
-    @app.post("/accounting/import/chart/errors")
-    async def import_chart_errors(request: Request):
-        token = _token(request)
-        if not token:
-            return RedirectResponse("/login", status_code=302)
-        form = await request.form()
-        rows = list(csv.DictReader(io.StringIO(await resolve_import_csv(token, form))))
-        return error_report_response(rows, _CHART_SPEC.cols, _chart_validate, "chart_errors.csv")
+    serve_import_errors(app, "/accounting/import/chart", _CHART_SPEC.cols, _chart_validate,
+                        "chart_errors.csv", _chart_expired_page)
 
     @app.post("/accounting/import/chart/confirm")
+    @background_import(home="/accounting", base="/accounting/import/chart", title_key="accounting_import.header_chart",
+                       nav_active="accounting")
     async def import_chart_confirm(request: Request):
         token = _token(request)
         if not token:
@@ -318,7 +322,7 @@ def setup_routes(app):
         form = await request.form()
         csv_data = await resolve_import_csv(token, form)
         if not csv_data:
-            return RedirectResponse("/accounting/import/chart", status_code=302)
+            return _chart_upload_form(error=t("import.csv_expired"))
 
         rows = list(csv.DictReader(io.StringIO(csv_data)))
         try:
@@ -326,11 +330,13 @@ def setup_routes(app):
         except APIError as e:
             return _chart_api_error_panel(e)
 
-        await discard_import_csv(token, form, result)
+        read = discard_import_csv(form, result)
         return import_result_panel(
+            read=read,
             created=int(result.get("created", 0) or 0),
             skipped=int(result.get("skipped", 0) or 0),
             errors=import_result_errors(result),
+            uncertain=result.get("uncertain", ""),
             extra=_kept_codes_note([str(c) for c in result.get("skipped_codes") or []]),
             entity_label=t("accounting_import.entity_accounts"),
             back_href="/settings/accounting?tab=chart",

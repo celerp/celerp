@@ -61,6 +61,9 @@ class _Stubs:
         self.restart_system = AsyncMock(return_value={})
         # The first person to set up Celerp is its installation owner.
         self.installation_owner = AsyncMock(return_value=True)
+        self.localization_preview = AsyncMock(return_value={"fingerprint": "f1", "diff": {}})
+        self.localization_confirm = AsyncMock(return_value={"operation_id": "op1"})
+        self.localization_undo = AsyncMock(return_value={"kept": []})
         self.get_company = AsyncMock(return_value=company or {"id": "c1", "settings": {}})
         self.migration_sources = AsyncMock(return_value=_SOURCES if sources is None else sources)
         if isinstance(sources, Exception):
@@ -79,6 +82,9 @@ class _Stubs:
             ("ui.api_client.set_business_type", self.set_business_type),
             ("ui.api_client.restart_system", self.restart_system),
             ("ui.api_client.installation_owner", self.installation_owner),
+            ("ui.api_client.localization_preview", self.localization_preview),
+            ("ui.api_client.localization_confirm", self.localization_confirm),
+            ("ui.api_client.localization_undo", self.localization_undo),
             ("ui.api_client.get_company", self.get_company),
             ("ui.api_client.migration_sources", self.migration_sources),
         ):
@@ -239,7 +245,7 @@ async def test_setup_apply_failure_lands_on_retry_page(ui_client):
     assert page.status_code == 200
     html = page.text
     assert "could not be finished" in html
-    form = re.search(r'<form[^>]*action="/setup/company"[^>]*>.*?</form>', html, re.S).group(0)
+    form = re.search(r'<form[^>]*action="/setup/company\?failed=1"[^>]*>.*?</form>', html, re.S).group(0)
     assert _visible_input_names(form) == {"vertical", "currency", "country"}
 
 
@@ -265,6 +271,68 @@ async def test_retry_page_with_type_already_set_redirects_and_applies_nothing(ui
     assert posted.status_code == 302 and posted.headers["location"] == "/dashboard"
     s.set_business_type.assert_not_awaited()
     s.patch_company.assert_not_awaited()
+
+
+_CUT_OFF = {"id": "c1", "currency": "INR", "settings": {
+    "vertical": "blank", "country": "IN", "enabled_modules": ["celerp-inventory", "celerp-docs"],
+    "localization": {"country": "IN", "operation_id": "op-in"}}}
+
+
+def _listed(names):
+    return patch("ui.routes.setup.listed_modules", return_value=names)
+
+
+@pytest.mark.asyncio
+async def test_retry_page_stays_open_until_every_chosen_module_is_on_the_list(ui_client):
+    """A business type is stored, but its modules never reached the list the next start loads."""
+    ui_client.cookies.update(_authed())
+    with _Stubs(company=_CUT_OFF, business_type_result={"restart_required": True}) as s:
+        with _listed(["celerp-inventory"]):
+            page = await ui_client.get("/setup/company?failed=1")
+            posted = await ui_client.post("/setup/company", data={"vertical": "blank", "currency": "INR",
+                                                                  "country": "IN"})
+        with _listed(["celerp-docs", "celerp-inventory", "celerp-labels"]):
+            finished = await ui_client.get("/setup/company?failed=1")
+    assert page.status_code == 200 and "could not be finished" in page.text
+    s.set_business_type.assert_awaited_once()
+    assert posted.headers["location"] == "/setup/activating"
+    assert finished.headers["location"] == "/dashboard"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chosen", ["", "TH", "IN"])
+async def test_retry_shows_the_stored_choices_and_honours_a_changed_country(ui_client, chosen):
+    """Setup stopped after India was stored and its taxes applied. The page shows India, and
+    another choice takes India and its taxes off again."""
+    ui_client.cookies.update(_authed())
+    company = {**_CUT_OFF, "settings": {k: v for k, v in _CUT_OFF["settings"].items() if k != "vertical"}}
+    with _Stubs(company=company) as s:
+        page = await ui_client.get("/setup/company")
+        r = await ui_client.post("/setup/company", data={"vertical": "blank", "currency": "INR", "country": chosen})
+    assert r.headers["location"] == "/dashboard"
+    assert 'name="country" data-name="country" value="IN"' in page.text
+    assert 'name="currency" data-name="currency" value="INR"' in page.text
+    assert [c.args[1]["settings"]["country"] for c in s.patch_company.await_args_list
+            if "settings" in c.args[1]] == [chosen]
+    if chosen == "IN":
+        s.localization_undo.assert_not_awaited()
+    else:
+        assert [c.args[1] for c in s.localization_undo.await_args_list] == ["op-in"]
+    assert s.localization_confirm.await_count == bool(chosen)
+
+
+@pytest.mark.asyncio
+async def test_another_country_is_chosen_for_a_company_whose_tax_list_came_with_an_upgrade(ui_client):
+    """The upgrade recorded the country of the taxes the company had, and no setup to undo:
+    setup finishes with the new country, and nothing is undone."""
+    ui_client.cookies.update(_authed())
+    settings = {k: v for k, v in _CUT_OFF["settings"].items() if k != "vertical"}
+    company = {**_CUT_OFF, "settings": {**settings, "localization": {"country": "in"}}}
+    with _Stubs(company=company) as s:
+        r = await ui_client.post("/setup/company", data={"vertical": "blank", "currency": "THB", "country": "TH"})
+    assert r.headers["location"] == "/dashboard"
+    s.localization_undo.assert_not_awaited()
+    s.localization_confirm.assert_awaited_once()
 
 
 # ── A2: additional options ───────────────────────────────────────────────────

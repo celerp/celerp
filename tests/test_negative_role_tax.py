@@ -417,7 +417,9 @@ async def test_a_contact_whose_prices_take_the_tax_below_zero_is_refused_when_cr
     auth = await company(session, "USD")
     ids = await _codes(client, auth, "sales")
     buyer = await contact(client, auth, "Buyer", "customer")
-    body = {**_body("invoice", await _priced_lines(client, auth, ids, net), "USD"), "contact_id": buyer}
+    lines = await _priced_lines(client, auth, ids, net)
+    del lines[0]["unit_price"]  # a price typed on the line would be kept
+    body = {**_body("invoice", lines, "USD"), "contact_id": buyer}
     r = await client.post("/docs", headers=auth["headers"], json=body)
     if net == "below":
         _refused(r)
@@ -966,3 +968,50 @@ async def test_a_return_names_an_issued_document_whose_tax_never_reached_the_boo
     ok(await post(client, auth, f"/docs/{doc_id}/void"))
     view = ok(await post(client, auth, f"{path}/prepare"))
     assert view["unposted"] == [] and ref not in str(view["refusal"]), view
+
+
+@pytest.mark.parametrize("known", ["before issue", "after issue"])
+async def test_a_return_names_a_synced_invoice_issued_before_its_tax_was_known(client, session, zz_modules, known):
+    """A synced invoice states its tax on the document alone: 100 of goods, 20 tax, 120 in all, no
+    code and no rate. Issued by a version that did not read the tax, its entry booked 120 of sales,
+    and a later sync states the 20: the return names it and cannot be filed, and the way out it
+    gives works to the end. Issued with the tax known, the 20 is in the books to classify."""
+    from celerp_docs.doc_service import _emit_doc
+
+    auth = await zz_company(client, session, "zzES", "USD")
+    saved = await codes(client, auth, [code("IVA 20", 20, "sales", report_tags=GRID_TAGS["sales"])])
+    ref = f"X-{uuid.uuid4().hex[:6]}"
+    doc_id = f"doc:xero:invoice:{ref}"
+    goods = {"name": "Service", "quantity": 1, "unit_price": 100.0, "line_total": 100.0}
+
+    async def sync(**stated) -> None:
+        await _emit_doc(session, str(auth["company_id"]), {
+            "doc_type": "invoice", "status": "open", "ref_id": ref, "issue_date": day(), "currency": "USD",
+            "line_items": [dict(goods)], "total": 120.0, "amount_outstanding": 120.0, "xero_invoice_id": ref, **stated},
+            f"xero:invoice:{ref}", external_identity=("xero_invoice_id", ref), origin="accounting_system", platform="xero")
+
+    await sync(**({"tax": 20.0} if known == "before issue" else {}))
+    ok(await post(client, auth, f"/docs/{doc_id}/finalize"))
+    if known == "after issue":
+        await sync(tax=20.0)
+    session.expire_all()
+    path = f"/tax-returns/{GRID_RETURN}/{period('zzES')}"
+    view = ok(await post(client, auth, f"{path}/prepare"))
+    if known == "before issue":
+        assert view["unposted"] == [] and [row["tax"] for row in view["unclassified"]] == [20.0], view
+        return
+    assert (await get(client, auth, doc_id))["tax"] == 20 and not (await roles(session, auth)).get("tax_output")
+    assert view["unposted"] == [ref] and not view["fileable"], view
+    assert view["refusal"]["message_key"] == "tax_return.err_unposted" and "new number" in view["refusal"]["message"], view
+
+    ok(await post(client, auth, f"/docs/{doc_id}/void"))
+    again = {"doc_type": "invoice", "ref_id": ref, "issue_date": day(), "currency": "USD",
+             "line_items": [{**goods, "taxes": [{"code_id": saved["IVA 20"]["id"]}]}]}
+    taken = await post(client, auth, "/docs", again)
+    assert taken.status_code == 409 and taken.json()["detail"]["message_key"] == "documents.err_doc_number_taken", taken.text
+    made = ok(await post(client, auth, "/docs", {**again, "ref_id": f"{ref}-2"}))
+    ok(await post(client, auth, f"/docs/{made['id']}/finalize"))
+    view = ok(await post(client, auth, f"{path}/prepare"))
+    assert view["unposted"] == view["unclassified"] == view["unboxed"] == [], view
+    assert view["unreconciled"] is None, view
+    assert [row["tax"] for row in await _box_lines(client, auth, path, view)] == [20.0], view

@@ -10,6 +10,8 @@
 
 from __future__ import annotations
 
+from datetime import date, timedelta
+
 import pytest
 from httpx import AsyncClient
 from test_helpers import merge_items
@@ -205,16 +207,17 @@ async def test_fefo_sort_lists_soonest_expiry_first(client: AsyncClient):
     r = await client.post("/companies/me/apply-preset", params={"vertical": "food_beverage"}, headers=_auth(token))
     assert r.status_code == 200
 
-    # Create three lots with different expiry dates (out of order)
-    await _create_item(client, token, "LOT-C", "Rice Lot C", attrs={"expiry_date": "2026-12-01"})
-    await _create_item(client, token, "LOT-A", "Rice Lot A", attrs={"expiry_date": "2026-03-01"})
-    await _create_item(client, token, "LOT-B", "Rice Lot B", attrs={"expiry_date": "2026-06-15"})
+    # Create three lots with different expiry dates (out of order), all still ahead: a lot
+    # past its date is listed under Expired, not in the default list.
+    soon = date.today()
+    for sku, name, days in (("LOT-C", "Rice Lot C", 300), ("LOT-A", "Rice Lot A", 60), ("LOT-B", "Rice Lot B", 150)):
+        await _create_item(client, token, sku, name, attrs={"expiry_date": (soon + timedelta(days=days)).isoformat()})
 
     r = await client.get("/items", headers=_auth(token))
     assert r.status_code == 200
     items = r.json()["items"]
     expiry_skus = [i["sku"] for i in items if i.get("sku", "").startswith("LOT-")]
-    # LOT-A (Mar) must come before LOT-B (Jun) which must come before LOT-C (Dec)
+    # LOT-A (soonest) must come before LOT-B, which must come before LOT-C (latest)
     assert expiry_skus.index("LOT-A") < expiry_skus.index("LOT-B")
     assert expiry_skus.index("LOT-B") < expiry_skus.index("LOT-C")
 

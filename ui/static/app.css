@@ -400,6 +400,9 @@ span.flash { display: inline-block; }
 /* ─── Data table ──────────────────────────────────────────────────────── */
 /* Scroll wrapper enables horizontal scroll when many columns are visible.
    The inner table keeps overflow:visible so autocomplete dropdowns can escape. */
+/* The manual entry's one message, a refusal or the gap still open: its place is kept, so
+   the buttons under it stay put while amounts are typed. */
+.je-message { min-height: 20px; margin: 12px 0; }
 .table-scroll-wrap { overflow-x: auto; width: 100%; }
 /* A table's box scrolled short of either end shades that edge, so columns out of view on a
    narrow screen are not mistaken for none. The shade is an overlay drawn above the table (an
@@ -734,7 +737,8 @@ input[type="number"] { text-align: right; }
 .section-title { font-size: 14px; font-weight: 600; margin-bottom: 12px; color: var(--c-text2); }
 /* A heading after a table, a line of text, a list or a form keeps the gap a card leaves. */
 :is(.table-scroll-wrap, .data-table, p, ul, form) + :is(.section-title, .form-subtitle) { margin-top: 20px; }
-.quick-links-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; }
+/* At most three links a row, as the KPI grid: six split 3 + 3. */
+.quick-links-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(max(200px, calc((100% - 20px) / 3)), 1fr)); gap: 10px; }
 .quick-link-card {
   background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: var(--radius);
   padding: 14px 16px; text-decoration: none; color: var(--c-text);
@@ -937,10 +941,10 @@ input[type="number"] { text-align: right; }
 .doc-lines th.col-checkbox,    .doc-lines td.col-checkbox    { width: 36px;  padding: 0 4px; text-align: center; }
 .doc-lines th.col-item-status, .doc-lines td.col-item-status { width: 160px; }
 .doc-lines th.col-shipped-label, .doc-lines td.col-shipped-label { width: 120px; }
-.doc-lines th.col-sku,         .doc-lines td.col-sku         { width: 96px;  }
-.doc-lines th.col-desc,        .doc-lines td.col-desc        { width: 257px; }
-.doc-lines th.col-cat,         .doc-lines td.col-cat         { width: 60px;  }
-.doc-lines th.col-type,        .doc-lines td.col-type        { width: 55px;  }
+.doc-lines th.col-sku,         .doc-lines td.col-sku         { width: 144px; }
+.doc-lines th.col-desc,        .doc-lines td.col-desc        { width: 196px; }
+.doc-lines th.col-cat,         .doc-lines td.col-cat         { width: 104px; }
+.doc-lines th.col-type,        .doc-lines td.col-type        { width: 74px;  }
 .doc-lines th.col-qty,         .doc-lines td.col-qty         { width: 80px;  text-align: right; }
 .doc-lines th.col-pcs,         .doc-lines td.col-pcs         { width: 45px;  text-align: right; }
 .doc-lines th.col-weight,      .doc-lines td.col-weight      { width: 45px;  text-align: right; }
@@ -1035,7 +1039,7 @@ input[type="number"] { text-align: right; }
 /* Wide enough for a tax's whole name in its select ("Sin impuestos", "GST 18%"). */
 .doc-lines th.col-tax,         .doc-lines td.col-tax         { width: 110px; text-align: right; }
 /* An account reads "code name": wide enough for the usual name, and a long one wraps rather than clips. */
-.doc-lines th.col-account,     .doc-lines td.col-account     { width: 160px; }
+.doc-lines th.col-account,     .doc-lines td.col-account     { width: 122px; }
 .doc-lines td.col-account { white-space: normal; overflow-wrap: anywhere; }
 .doc-lines td.col-account select { width: 100%; }
 .doc-lines th.col-fund,        .doc-lines td.col-fund        { width: 180px; }
@@ -1384,7 +1388,7 @@ input[type="number"] { text-align: right; }
 
 /* Help: the "Help" top bar panel and the /help viewer */
 .topbar-help { position: relative; }
-.topbar-help__btn { font-size: 12px; padding: 0.2rem 0.6rem; color: var(--c-text2); background: var(--c-bg3); border: 1px solid var(--c-border); border-radius: var(--radius); cursor: pointer; }
+.topbar-help__btn { display: inline-block; line-height: normal; font-size: 12px; padding: 0.2rem 0.6rem; color: var(--c-text2); background: var(--c-bg3); border: 1px solid var(--c-border); border-radius: var(--radius); cursor: pointer; }
 .topbar-help__btn:hover, .topbar-help__btn:focus { color: var(--c-text); border-color: var(--c-accent); outline: none; }
 .help-panel__title { font-weight: 600; margin-bottom: 6px; }
 .help-panel__none { color: var(--c-text2); margin: 0 0 8px; }
@@ -1526,7 +1530,9 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .import-preview-table td.import-problem { min-width: 16rem; max-width: 24rem; white-space: normal; overflow: visible; }
 .import-preview-table td:has(> input.cell-edit) { min-width: 9rem; max-width: none; overflow: visible; }
 
-/* Error progress bar */
+/* Read by screen readers only */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* Progress bar of the error review and of a running import */
 .import-progress { height: 6px; border-radius: 3px; background: var(--c-border); overflow: hidden; margin-bottom: 12px; }
 .import-progress-fill { height: 100%; background: var(--c-green, #22c55e); border-radius: 3px; transition: width 0.3s; }
 
@@ -1608,10 +1614,16 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .cell-input--xxs { max-width: 60px; font-size: 12px; }
 
 /* ─── Status cards ────────────────────────────────────────────────────── */
-/* Drawn by ui.components.table.status_cards on every page: the cards share the full width. */
+/* Drawn by ui.components.table.status_cards on every page, which sets --cards to their number.
+   The cards share the full width in one row. When one row is too narrow for them all, each
+   takes at least the width that splits them over two even rows, so none is left alone. */
 .status-cards {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-  gap: var(--spacing-sm); margin-bottom: var(--spacing-md);
+  --gap: var(--spacing-sm); --card-min: 130px;
+  --two-rows: calc((100% + var(--gap)) / ((var(--cards) + 1.5) / 2) - var(--gap));
+  --one-row-short: calc(var(--cards) * (var(--card-min) + var(--gap)) - var(--gap) - 100%);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(max(var(--card-min), min(var(--two-rows), var(--one-row-short) * 999)), 1fr));
+  gap: var(--gap); margin-bottom: var(--spacing-md);
 }
 .status-card {
   background: var(--c-bg2); border: 1px solid var(--c-border); border-radius: var(--radius);
@@ -1662,7 +1674,7 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .list-filters .search-input { height: var(--control-h); }
 .list-filters .page-search-wrap { width: fit-content; max-width: 100%; }
 @media (max-width: 768px) {
-  .list-filters:has(.filter-field--wide) { margin-inline: -15px; }
+  .list-filters { padding-inline: var(--spacing-sm); }
   .list-filters .search-input,
   .list-filters .page-search-wrap { width: 100%; }
   .list-filters .filter-field--wide { flex-basis: 100%; }
@@ -1672,13 +1684,15 @@ option.unit-unknown-option { color: var(--c-red, #ef4444); font-style: italic; }
 .filter-actions .btn { height: var(--control-h); }
 .filter-actions [hidden] { display: none; }
 
+/* ─── Summary figure that needs attention ─────────────────────────────── */
+.doc-summary-alert { color: var(--c-red); }
+
 /* ─── List page layout (GEN-012) ──────────────────────────────────────────
    Header with a summary line, then the status cards, the filter panel and the table. */
 .list-page .page-heading { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .list-page .page-title { font-size: 22px; }
 .list-page .page-subtitle { font-size: 13px; color: var(--c-text2); }
 .list-page .doc-summary-item + .doc-summary-item::before { content: "\00b7"; margin: 0 8px; }
-.list-page .doc-summary-alert { color: var(--c-red); }
 
 /* ─── Empty state CTA ─────────────────────────────────────────────────── */
 .empty-state-cta {
@@ -2121,7 +2135,7 @@ form:has(> #fa-preview:not(:empty)) ~ .empty-state-cta { display: none; }
 .doc-actions-right details { display: inline-flex; align-items: center; }
 /* Header actions behind a confirm (Close, Revert to Draft, Void) line up with plain buttons. */
 .doc-actions .void-section { margin-top: 0; }
-.doc-inventory-action { display: flex; justify-content: flex-end; margin-bottom: 8px; }
+.doc-inventory-action { display: flex; margin-bottom: 8px; }
 
 /* Metadata bar: one row of equal columns at top, however many cells it has */
 .doc-meta-bar { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0; border: 1px solid var(--c-border); border-radius: 6px; overflow: hidden; margin-bottom: 16px; }
@@ -2566,6 +2580,7 @@ th.cell--right { text-align: right !important; }
 .payment-form-section { margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid var(--c-border); }
 .payment-form-section .form-row { display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: end; }
 .payment-form-section .form-group { flex: 1; min-width: 140px; max-width: 220px; }
+.payment-form-section .form-group:has(.combobox-wrap) { flex: 2; min-width: 240px; max-width: none; }
 .payment-form-section .form-card { padding: 0; border: none; background: none; }
 /* A subheading sits a step below the section title it belongs to. */
 .form-subtitle { font-size: 13px; font-weight: 600; margin-bottom: 0.5rem; }
@@ -2821,7 +2836,7 @@ th.cell--right { text-align: right !important; }
 .user-menu__item--logout:hover { background: color-mix(in srgb, var(--c-red) 10%, transparent); }
 
 /* ── Relay dot ─────────────────────────────────────────────────────────── */
-.relay-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.relay-dot { background: var(--c-border); display: inline-block; width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
 .relay-dot--on  { background: #22c55e; box-shadow: 0 0 4px #22c55e88; }
 .relay-dot--off { background: #ef4444; box-shadow: 0 0 4px #ef444488; }
 .relay-dot-link { display: flex; align-items: center; line-height: 1; text-decoration: none; }
@@ -3190,6 +3205,19 @@ a.notif-item__link:hover .notif-item__title { color: var(--c-accent); }
   padding: 0.75rem 1rem;
   font-size: 0.82rem;
 }
+/* The card above a first setup form instead of in the notifications panel. */
+.update-notice {
+  margin-bottom: 16px;
+  padding: 12px 16px;
+  background: var(--c-bg2);
+  border: 1px solid var(--c-blue-border);
+  border-radius: var(--radius);
+}
+.update-notice .update-status-card { border-top: 0; padding: 0; }
+/* The state says enough there: no download bar and no updater log. */
+.update-notice .update-card__progress-bar,
+.update-notice .update-card__log { display: none !important; }
+.update-notice__hint { font-size: 0.82rem; color: var(--c-text2); margin: 0.5rem 0 0; }
 .update-card__info {
   display: flex;
   flex-direction: column;
@@ -3679,6 +3707,9 @@ a.notif-item__link:hover .notif-item__title { color: var(--c-accent); }
 
 /* --- Toast notifications --- */
 /* A toast stays inside the screen on any width; a long account name or code wraps. */
+/* The computer's load, memory and disk warnings lie over the page, so nothing on it moves. */
+#sys-health-banner { position: fixed; bottom: 1.5rem; left: calc(var(--c-sidebar) + 1.5rem); z-index: 900; max-width: min(480px, calc(100vw - 3rem)); gap: 1rem; border-radius: var(--radius); box-shadow: 0 4px 16px rgba(0,0,0,0.15); }
+@media (max-width: 768px) { #sys-health-banner { left: 1.5rem; } }
 .toast-container { position: fixed; bottom: 1.5rem; right: 1.5rem; z-index: 9999; display: flex; flex-direction: column; align-items: flex-end; gap: 0.5rem; pointer-events: none; max-width: calc(100vw - 3rem); }
 .toast { pointer-events: all; display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.5rem 0.75rem; padding: 0.75rem 1rem; border-radius: var(--radius); box-shadow: 0 4px 16px rgba(0,0,0,0.15); font-size: 0.875rem; max-width: min(360px, 100%); opacity: 0; transform: translateY(8px); transition: opacity 0.2s ease, transform 0.2s ease; }
 .toast--visible { opacity: 1; transform: translateY(0); }

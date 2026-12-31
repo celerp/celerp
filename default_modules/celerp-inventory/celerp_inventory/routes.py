@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import logging
@@ -16,14 +17,16 @@ from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from celerp.db import get_session
+from celerp.agent_markers import agent_excluded
+from celerp.db import among, get_session
 from celerp.events.engine import HeldLotCarve, emit_event, find_event_by_idempotency
 from celerp.events.schemas import reject_comma_sku
 from celerp.importers.tabular import HEADER_SEARCH_LINES, MAX_CELLS, MAX_ROWS
@@ -49,6 +52,7 @@ from .services import (
     BatchImportRequest,
     BatchImportResult,
     adjust_item_quantity,
+    receiving_document,
     ImportPlan,
     ImportRejected,
     allocate_internal_codes,
@@ -57,6 +61,8 @@ from .services import (
     commit_import_batch,
     company_category_keys,
     import_items,
+    import_progress,
+    import_stops,
     lot_fields,
     import_preview_hash,
     amounts_to_write,
@@ -72,7 +78,7 @@ from .services import (
 from celerp.accounting_roles import (
     INCOME_ACCOUNT_FIELD, LOT_ACCOUNT_FIELD, ON_BOOKS_FIELD, RECOGNIZE_FIELD, Refused, catalog_refusal, refusal)
 from celerp.services.journal_accounts import require_income_account
-from celerp.services.company_lock import lock_company, lock_projections
+from celerp.services.company_lock import end_before_waiting, lock_company, lock_projections
 from celerp.services.item_erasure import depended_on, erase_items, holding_files, referrers, release_from_imports
 from celerp.services.lot_origin import (
     DELETED, RECORDED, RETIRED, book_resulting_value, booked_value, ever_became_stock, in_stock, is_authoring_event, is_draft, is_stock_type,
@@ -114,10 +120,10 @@ from ui.i18n import category_label, field_label, item_status_label, price_list_l
 from celerp.services.units import validate_quantity, build_unit_map, get_company_units, read_company_units, is_weight_unit, is_pieces_unit, item_net_weight, net_weight_refusal, shown_net_weight, settings_units, LANDED_COST_KINDS
 from celerp.services.vertical_presets import category_item_defaults
 from celerp.services.line_measures import check_sell_qty_fits_unit, sell_qty_misfit, splitting_allowed, validate_default_sell_qty
-from celerp.services.money import money_text, money_total, round_basis, round_money, round_rate, to_decimal, to_float, to_stored_float
+from celerp.services.money import money_net, money_text, money_total, round_basis, round_money, round_rate, to_decimal, to_float, to_stored_float
 from celerp.schemas.numbers import FiniteFloat, WholeCount
 from celerp_inventory.projections import (_is_image_mime, apply_item_event, is_core_item_key, is_item_available,
-                                          thumbnail_file_id)
+                                          thumbnail_file_id, writable_off)
 
 router = APIRouter(dependencies=[Depends(get_current_user)])
 
@@ -427,8 +433,18 @@ class TransformBody(BaseModel):
 
 
 class AdjustBody(BaseModel):
-    new_qty: FiniteFloat
+    """The quantity on hand after the change, or the quantity sent back to the supplier, which is
+    taken off what is on hand when the change is written."""
+    new_qty: FiniteFloat | None = None
+    returned_qty: FiniteFloat | None = Field(default=None, gt=0)
+    reason: str | None = None
     idempotency_key: str | None = None
+
+    @model_validator(mode="after")
+    def _one_quantity(self):
+        if (self.new_qty is None) == (self.returned_qty is None):
+            raise ValueError("Give new_qty or returned_qty, one of the two.")
+        return self
 
 
 class PriceBody(BaseModel):
@@ -642,12 +658,17 @@ async def _orphaned_hold(session: AsyncSession, company_id, state: dict) -> bool
         li.get("line_id") for li in owner_state.get("line_items") or [] if isinstance(li, dict)}
 
 
+def document_held(state: dict) -> bool:
+    """Whether a document holds a lot's goods: reserved or out on memo, or any status a
+    document stamped. Only that document settles them (released, returned, converted or
+    closed there)."""
+    return bool(state.get("status_doc_id")) or str(state.get("status") or "").lower() in _DOCUMENT_HELD_STATUSES
+
+
 def _reject_document_held(state: dict, status: str) -> None:
-    """Goods a document holds (reserved or out on memo, or any status a document
-    stamped) are settled by that document: released, returned, converted or closed
-    there. A status edit, Archive or Expire would take them from it behind its back,
-    so they wait until the document lets go."""
-    if not state.get("status_doc_id") and str(state.get("status") or "").lower() not in _DOCUMENT_HELD_STATUSES:
+    """A status edit, Archive or Expire would take goods a document holds (document_held)
+    from it behind its back, so they wait until the document lets go."""
+    if not document_held(state):
         return
     holder = state.get("status_doc_number") or state.get("status_doc_id") or "that holds it"
     raise HTTPException(status_code=409, detail=refusal(
@@ -1236,12 +1257,30 @@ def _in_categories(result: list[dict], category: str | None) -> list[dict]:
     return [r for r in result if str(r.get("category") or "") in cats] if cats else result
 
 
+def _in_status(result: list[dict], status: str | None) -> list[dict]:
+    """The rows a ``?status=`` value lists. None leaves out the hidden statuses; "all" lists every
+    status but deleted; "archived" takes in merged and expired; a comma-separated value matches any
+    (column-filter multi-select)."""
+    from .search import without_deleted
+
+    if status == "all":
+        return without_deleted(result)
+    if not status:
+        return [r for r in result if str(r.get("status") or "").lower() not in HIDDEN_STATUSES]
+    wanted = _ARCHIVED_GROUP if status == "archived" else {s.strip().lower() for s in status.split(",") if s.strip()}
+    return [r for r in result if str(r.get("status") or "").lower() in wanted]
+
+
 async def query_items(
     session: AsyncSession, company_id, role: str, f: ItemListFilters, attr_filters: list[tuple[str, set[str]]],
+    *, every_status: bool = False,
 ) -> dict:
     """The filtered, ordered item set for ``f`` with its facets and totals, before pagination.
+    ``every_status`` leaves the status filter to the caller (_in_status).
     Shared by list_items (which pages ``items``) and the CSV export (which never does)."""
     from celerp.services.reorder import is_below_reorder
+    from celerp.services.business_time import company_today
+    from celerp.services.expiry import lot_expiry
     from celerp.models.company import Company
     from .search import (
         apply_item_order,
@@ -1250,7 +1289,6 @@ async def query_items(
         load_item_rows,
         parse_item_query,
         strip_field_visibility,
-        without_deleted,
     )
     # Load + flatten is the shared front of the search pipeline (single-sourced in
     # celerp_inventory.search). The projection set is read once here and reused:
@@ -1266,20 +1304,20 @@ async def query_items(
     holding_scoped = bool(f.on_memo_to or f.consigned_from)
     rows = await load_item_rows(session, company_id)
     result = await flatten_item_rows(session, company_id, rows)
+    # A lot past its date (lot_expiry) is listed, filtered and counted as Expired exactly when the
+    # Expired tab's write-off takes it (writable_off) and no document holds it (document_held).
+    # Any other lot stays listed under its own status (archived, or the document's), since that
+    # status, not the write-off, settles it.
+    today = await company_today(session, company_id)
+    states = {r.entity_id: r.state for r in rows}
+    for r in result:
+        state = states.get(r.get("id"))
+        standing = lot_expiry(state, today)
+        if standing is not None and standing.expired and writable_off(state) and not document_held(state):
+            r["status"] = "expired"
 
-    # Status filtering: default excludes hidden statuses; "all" shows every status but deleted; "archived" expands
-    # to include merged/expired; a comma-separated value matches any (column-filter multi-select).
-    status_set = {s.strip().lower() for s in f.status.split(",") if s.strip()} if (f.status and "," in f.status) else None
-    if f.status == "all":
-        result = without_deleted(result)
-    elif status_set:
-        result = [r for r in result if str(r.get("status") or "").lower() in status_set]
-    elif f.status == "archived":
-        result = [r for r in result if str(r.get("status") or "").lower() in _ARCHIVED_GROUP]
-    elif f.status:
-        result = [r for r in result if str(r.get("status") or "").lower() == f.status.lower()]
-    else:
-        result = [r for r in result if str(r.get("status") or "").lower() not in HIDDEN_STATUSES]
+    if not every_status:
+        result = _in_status(result, f.status)
 
     # Contact-scoped holdings: memo out to a customer, or consignment in from a supplier.
     # Membership is derived from that contact's docs (celerp.services.holdings), and is
@@ -1316,15 +1354,14 @@ async def query_items(
     # the document that sold it (status_doc_id). A realized sale price is not a cost, so
     # (like the memo value below) it is not gated by view_inventory_costs. Computed here
     # over the loaded rows; attached to the result dicts after visibility rebuild.
-    sold_scoped = can_see_docs and "sold" in (status_set or {str(f.status).lower()} if f.status else set())
+    sold_view = "sold" in {s.strip().lower() for s in (f.status or "").split(",")}
+    sold_states = {r.entity_id: r.state for r in rows
+                   if sold_view and str((r.state or {}).get("status") or "").lower() == "sold"}
+    sold_scoped = can_see_docs and sold_view
     sold_price: dict[str, float | None] = {}
     if sold_scoped:
         from celerp.services.holdings import sold_prices
-        sold_rows = [r for r in rows if str((r.state or {}).get("status") or "").lower() == "sold"]
-        sold_doc_ids = {
-            str((r.state or {}).get("status_doc_id"))
-            for r in sold_rows if (r.state or {}).get("status_doc_id")
-        }
+        sold_doc_ids = {str(state["status_doc_id"]) for state in sold_states.values() if state.get("status_doc_id")}
         if sold_doc_ids:
             sold_docs = (
                 await session.execute(
@@ -1336,7 +1373,7 @@ async def query_items(
                 )
             ).scalars().all()
             sold_price = sold_prices(
-                [(r.entity_id, r.state) for r in sold_rows],
+                sold_states.items(),
                 [(d.entity_id, d.state) for d in sold_docs],
                 base_currency,
             )
@@ -1375,6 +1412,25 @@ async def query_items(
     # mirroring the detail endpoint, so a category-scoped restriction is honored and a
     # null/unresolved category falls back to the base item schema.
     result, item_field_sets = await strip_field_visibility(session, company_id, role, result)
+
+    # A sold row stands for the units still sold, in every role's view and before any search
+    # reads it: what a customer returned is off its quantity, and its cost is what the sale
+    # booked less what the returns booked back. Only a field the role may see is changed.
+    sold_ids = sorted(r["id"] for r in result if r["id"] in sold_states)
+    if sold_ids:
+        from celerp.services.fulfill import returned_from, sale_relieved
+        came_back = {lot: back for lot, back in (await returned_from(session, company_id, sold_ids)).items() if back[0]}
+        relieved = await sale_relieved(
+            session, company_id, {lot: sold_states[lot] for lot in came_back}, base_currency,
+        ) if came_back and can_see_costs else {}
+        for r in result:
+            if r["id"] not in came_back:
+                continue
+            units, booked = came_back[r["id"]]
+            if r.get("quantity") is not None:
+                r["quantity"] = to_float(to_decimal(r["quantity"]) - units)
+            if r["id"] in relieved and (r.get("cost_total") is not None or r.get("cost_price") is not None):
+                r["cost_total"] = to_stored_float(money_net(relieved[r["id"]], booked))
 
     # category / inventory_type / location_id are schema fields a role may be denied, so
     # they filter over the visibility-stripped dicts: a denied role sees the key absent
@@ -1580,6 +1636,9 @@ async def get_valuation(
     Takes the item list's filters and counts exactly the rows the list returns for them
     (query_items): total_scoped_count and count_by_status over those rows, and
     category_counts (the category tab bar) over the same rows before ?category=.
+    card_counts (the status cards) leaves out the status filter itself, so every card keeps
+    its count while one is open: per status, the rows ?status= lists for it, and under ""
+    the rows listed with no status chosen.
     The value totals and active_item_count cover the owned, stocked, non-draft rows
     among them.
     """
@@ -1587,7 +1646,8 @@ async def get_valuation(
     # describe the rows the list shows for the same filters. The category tabs leave
     # out the category filter itself, so every tab keeps its count while one is open.
     unscoped = replace(filters, category=None, sort=None, dir="desc")
-    listed = (await query_items(session, company_id, role, unscoped, attr_filters))["items"]
+    every = (await query_items(session, company_id, role, unscoped, attr_filters, every_status=True))["items"]
+    listed = _in_status(every, filters.status)
     category_counts: dict[str, int] = {}
     for r in listed:
         row_cat = str(r.get("category") or "")
@@ -1598,6 +1658,8 @@ async def get_valuation(
     for r in shown:
         row_status = str(r.get("status") or "").lower()
         count_by_status[row_status] = count_by_status.get(row_status, 0) + 1
+    in_category = _in_categories(every, filters.category)
+    card_counts = {s: len(_in_status(in_category, s)) for s in {"", *(str(r.get("status") or "").lower() for r in in_category)}}
 
     # Money: of the rows shown, only owned stocked goods past draft carry stock value.
     shown_ids = {r.get("id") for r in shown}
@@ -1655,6 +1717,7 @@ async def get_valuation(
         # not (some items may have no category and won't appear in category_counts)
         "total_scoped_count": len(shown),
         "count_by_status": count_by_status,
+        "card_counts": card_counts,
     }
     if show_cost:
         result["cost_total"] = money_text(price_totals.get("Cost", Decimal(0)), currency)
@@ -1883,10 +1946,14 @@ async def _write_import(session, company_id, user_id, role: str, settings: dict,
 
 class ImportDecisions(BaseModel):
     """The user's row decisions: 1-based rows to leave out, rows that read as a
-    total to import as items anyway, and SKUs whose rows are separate lots."""
+    total to import as items anyway, SKUs whose rows are separate lots, the unit for
+    each unit the rows leave blank ("") or the company has not set up, and whether new
+    items with a blank quantity start at zero."""
     exclude: list[int] = Field(default_factory=list, max_length=MAX_ROWS)
     import_summary: list[int] = Field(default_factory=list, max_length=MAX_ROWS)
     separate_lots: list[str] = Field(default_factory=list, max_length=MAX_ROWS)
+    sell_by: dict[str, str] = Field(default_factory=dict, max_length=MAX_ROWS)
+    zero_quantity: bool = False
 
 
 class InventoryImportRows(BaseModel):
@@ -1924,8 +1991,32 @@ class InventoryImportRowsPreview(BaseModel):
     summary_rows: list[int]
     duplicate_groups: list[dict]
     cost_changes: list[dict]
+    unit_choices: list[dict]
+    blank_quantity_rows: list[int]
+    notes: list[dict]
     decisions: dict
     preview_hash: str
+
+
+def _rows_body(model: type[BaseModel]):
+    """The request body of an item rows import as *model*, read only after the route's permission
+    checks: it may pass the one body limit (celerp.middleware.body_limit), and FastAPI reads a
+    body parameter before any dependency runs."""
+    async def read(request: Request, session: AsyncSession = Depends(get_session)):
+        await end_before_waiting(session, "the rows of an import are read")
+        try:
+            return model.model_validate_json(await request.body())
+        except ValidationError as exc:
+            raise RequestValidationError(
+                [{**e, "loc": ("body", *e["loc"])} for e in exc.errors(include_url=False)]) from None
+    return Depends(read)
+
+
+def _rows_body_doc(model: type[BaseModel]) -> dict:
+    """The OpenAPI request body of a route that reads *model* with _rows_body."""
+    schema = model.model_json_schema()
+    schema["properties"]["decisions"] = schema.pop("$defs")["ImportDecisions"]
+    return {"requestBody": {"required": True, "content": {"application/json": {"schema": schema}}}}
 
 
 async def _rows_plan(session, company_id, role: str, settings: dict, body) -> ImportPlan:
@@ -1938,11 +2029,11 @@ async def _rows_plan(session, company_id, role: str, settings: dict, body) -> Im
 @router.post(
     "/import/rows/preview", response_model=InventoryImportRowsPreview,
     dependencies=[require_permission("import_export_data")],
-    openapi_extra={"x-celerp-agent": True, "x-celerp-agent-key": "idempotency_key", "x-celerp-agent-confirm": False, "x-celerp-agent-result-permissions": ["edit_inventory_amounts", "manage_company_settings", "set_inventory_prices", "view_inventory_costs"]},
+    openapi_extra={**_rows_body_doc(InventoryImportRowsPreviewRequest), "x-celerp-agent": True, "x-celerp-agent-key": "idempotency_key", "x-celerp-agent-confirm": False, "x-celerp-agent-result-permissions": ["edit_inventory_amounts", "manage_company_settings", "set_inventory_prices", "view_inventory_costs"]},
     summary="Check mapped item import rows before anything is saved, showing which are new, which update items and which have errors.",
 )
 async def import_rows_preview(
-    body: InventoryImportRowsPreviewRequest,
+    body: InventoryImportRowsPreviewRequest = _rows_body(InventoryImportRowsPreviewRequest),
     company_id=Depends(get_current_company_id),
     role: str = Depends(get_current_role),
     settings: dict = Depends(get_current_company_settings),
@@ -1958,19 +2049,44 @@ async def import_rows_preview(
         errors=plan.errors,
         locations_to_create=plan.locations_to_create,
         counts=plan.counts, summary_rows=plan.summary_rows, duplicate_groups=plan.duplicate_groups,
-        cost_changes=plan.cost_changes, decisions=plan.decisions,
+        cost_changes=plan.cost_changes, unit_choices=plan.unit_choices,
+        blank_quantity_rows=plan.blank_quantity_rows, notes=plan.notes, decisions=plan.decisions,
         preview_hash=_rows_preview_hash(body.rows, body.upsert, plan),
     )
+
+
+@router.get(
+    "/import/rows/progress", dependencies=[require_permission("import_export_data")],
+    openapi_extra=agent_excluded("internal"),
+    summary="Show how far a running item import is; its rows are saved together at its end.",
+)
+async def import_rows_progress(idempotency_key: str, company_id=Depends(get_current_company_id)) -> dict[str, str | int]:
+    """Empty while the rows are being checked and once the import has ended."""
+    at = import_progress.get((str(company_id), idempotency_key))
+    return dict(zip(("phase", "done", "total"), at)) if at else {}
+
+
+@router.post(
+    "/import/rows/stop", openapi_extra=agent_excluded("internal"),
+    dependencies=[require_permission("import_export_data"), require_permission("edit_inventory")],
+    summary="Stop a running item import before its rows are saved.",
+)
+async def stop_import_rows(idempotency_key: str, company_id=Depends(get_current_company_id)) -> dict[str, bool]:
+    """False while the rows are being checked and once the import has ended."""
+    key = (str(company_id), idempotency_key)
+    if key in import_progress:
+        import_stops.add(key)
+    return {"stopping": key in import_stops}
 
 
 @router.post(
     "/import/rows", response_model=BatchImportResult,
     dependencies=[require_permission("import_export_data"), require_permission("edit_inventory")],
-    openapi_extra={"x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key", "x-celerp-agent-result-permissions": ["edit_inventory_amounts", "manage_company_settings", "set_inventory_prices", "view_inventory_costs"]},
+    openapi_extra={**_rows_body_doc(InventoryImportRows), "x-celerp-agent": True, "x-celerp-agent-idempotent": True, "x-celerp-agent-key": "idempotency_key", "x-celerp-agent-result-permissions": ["edit_inventory_amounts", "manage_company_settings", "set_inventory_prices", "view_inventory_costs"]},
     summary="Import mapped item rows that were already checked.",
 )
 async def import_rows(
-    body: InventoryImportRows,
+    body: InventoryImportRows = _rows_body(InventoryImportRows),
     company_id=Depends(get_current_company_id),
     role: str = Depends(get_current_role),
     settings: dict = Depends(get_current_company_settings),
@@ -2027,6 +2143,9 @@ class InventoryImportPreview(BaseModel):
     locations_to_create: list[str] = Field(default_factory=list)
     counts: dict[str, int] = Field(default_factory=dict)
     decisions: dict = Field(default_factory=dict)
+    unit_choices: list[dict] = Field(default_factory=list)
+    blank_quantity_rows: list[int] = Field(default_factory=list)
+    notes: list[dict] = Field(default_factory=list)
     preview_hash: str
 
 
@@ -2080,8 +2199,8 @@ async def _build_item_preview(
     price_lists, _default_list, _currency = await get_price_config(session, company_id)
     spec = build_item_import_spec(price_lists)
     try:
-        cols, rows, header_row = read_table_at_header(
-            data, filename, sheet=sheet, header_row=header_row, known=known_headers(spec.cols),
+        cols, rows, header_row = await asyncio.to_thread(
+            read_table_at_header, data, filename, sheet=sheet, header_row=header_row, known=known_headers(spec.cols),
         )
     except TabularError as exc:
         detail: dict = {"code": "unreadable_file", **exc.detail}
@@ -2138,6 +2257,8 @@ async def _build_item_preview(
             sample=mapped_rows[:5], errors=errors,
             locations_to_create=plan.locations_to_create if plan else [],
             counts=plan.counts if plan else {}, decisions=plan.decisions if plan else {},
+            unit_choices=plan.unit_choices if plan else [],
+            blank_quantity_rows=plan.blank_quantity_rows if plan else [], notes=plan.notes if plan else [],
             preview_hash=preview_hash,
         ),
         "errors": errors,
@@ -2277,6 +2398,8 @@ async def get_item(entity_id: str, company_id=Depends(get_current_company_id), r
         can_author_drafts=role_has_permission(settings, role, "edit_inventory"),
     )
     result = filtered[0]
+    if source_doc := await receiving_document(session, company_id, entity_id):
+        result["source_doc"] = source_doc
     result["_version"] = row.version  # sent back by a cost editor as the version it opened on
     if (str(row.state.get("status") or "").lower() == "sold" and row.state.get("status_doc_id")
             and role_has_permission(settings, role, "view_documents")):
@@ -3264,10 +3387,12 @@ async def split_preview(
         "weight_decimals": weight_decimals,
         "has_weight": parent_weight is not None,
         "has_pieces": parent_pieces is not None,
-        "cannot_split": (decimals == 0 and parent_qty <= 1),
+        "cannot_split": not splitting_allowed(parent.state) or (decimals == 0 and parent_qty <= 1),
         "weight_unit_names": weight_unit_names,
     }
 
+    if not splitting_allowed(parent.state):
+        result["reason"] = t("inventory.err_allow_splitting_set_no_item_change")
     if parent_weight is not None:
         result["parent_weight"] = parent_weight
     if parent_pieces is not None:
@@ -3310,7 +3435,8 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
                     or (replay.metadata_ or {}).get("split_request") != request_digest):
                 raise HTTPException(status_code=409, detail=_split_key_reused())
             return {"event_id": replay.id, "children": [
-                {"id": eid, "sku": sku} for eid, sku in zip(replay.data["child_ids"], replay.data["child_skus"])]}
+                {"id": eid, "sku": sku} for eid, sku in zip(replay.data["child_ids"], replay.data["child_skus"])],
+                "notices": (replay.metadata_ or {}).get("notices") or []}
     # Every record the split writes is keyed from the request key, so the key covers the whole split.
     split_key = payload.idempotency_key or str(uuid.uuid4())
     if parent is None or not is_item_available(parent.state):
@@ -3360,12 +3486,17 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
     weight_unit_cfg = unit_map.get(parent_weight_unit) or {}
     weight_decimals = weight_unit_cfg.get("decimals", 2)
 
+    def _child_weight(c) -> float | None:
+        return c.weight if c.weight is not None else c.quantity if parent_is_weight_unit else None
+
     children = payload.children
     if len(children) < 1:
         raise HTTPException(status_code=422, detail=t("inventory.err_split_no_children"))
 
     # Validate each child quantity and weight
     for child in children:
+        if child.quantity <= 0:
+            raise HTTPException(status_code=422, detail=t("inv.split_quantity_must_be_greater_than_0"))
         validate_quantity(child.quantity, decimals)
         if child.weight is not None and child.weight < 0:
             raise HTTPException(status_code=422, detail=t("inventory.err_split_weight_negative"))
@@ -3375,6 +3506,9 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
                                             unit_map, _field_name)
         if weight_refusal:
             raise HTTPException(status_code=422, detail=weight_refusal)
+        # Goods weigh something: the split form's untouched 0 says the child was not weighed.
+        if child.weight == 0:
+            child.weight = None
 
     # Validate total <= parent qty (100% consumption allowed - parent will be archived)
     total_child_qty = sum(c.quantity for c in children)
@@ -3383,6 +3517,24 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
             status_code=422,
             detail=t("inventory.err_split_qty_over", total=f"{total_child_qty:g}", available=f"{parent_qty:g}"),
         )
+    total_child_weight = sum(w for c in children if (w := _child_weight(c)) is not None)
+    if parent_weight is not None and round(total_child_weight, 10) > round(parent_weight, 10):
+        raise HTTPException(
+            status_code=422,
+            detail=t("inventory.err_split_weight_over", total=f"{total_child_weight:g}",
+                     available=f"{parent_weight:g}", unit=parent_weight_unit),
+        )
+    # What the mother weighs once every child is weighed. With one unweighed it is unknown until
+    # she is weighed, and a mother weight that leaves that child none is a sum, not a
+    # measurement.
+    derived_mother_weight: float | None = None
+    mother_weight = payload.mother_weight
+    if parent_weight is not None:
+        rest = round(parent_weight - total_child_weight, weight_decimals)
+        if all(_child_weight(c) is not None for c in children):
+            derived_mother_weight = rest
+        elif mother_weight is not None and round(mother_weight, weight_decimals) == rest:
+            mother_weight = None
     # Normalise: top-level pieces field → attributes so all downstream reads are uniform
     # A child's count is stored as the whole count conservation reads (_to_int_pieces).
     for child in children:
@@ -3390,6 +3542,8 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
             child.attributes = {**child.attributes, "pieces": child.pieces}
         if child.attributes.get("pieces") is not None:
             child.attributes = {**child.attributes, "pieces": _to_int_pieces(child.attributes["pieces"])}
+            if child.attributes["pieces"] < 0:
+                raise HTTPException(status_code=422, detail=catalog_refusal("inventory.split_pieces_not_whole"))
 
     # Pieces conservation: if parent has pieces, validate and compute mother
     _pieces_float = _read_pieces(parent.state)
@@ -3448,10 +3602,13 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
         remaining = {"quantity": round(parent_qty - sum(x.quantity for x in children[:len(carves)]), 10),
                      "cost_base": carve.rest_goods, "landed_costs": carve.rest_landed, **unknown}
 
-    def _child_weight(c) -> float | None:
-        if c.weight is not None:
-            return c.weight
-        return c.quantity if parent_is_weight_unit else None
+    def _child_pieces(c) -> int | None:
+        counted = c.quantity if parent_is_pieces_unit else c.attributes.get("pieces")
+        return None if counted is None else _to_int_pieces(counted)
+
+    def _less(quantity, taken, places: int = 10):
+        """What is left of a measure: unknown once a part's is."""
+        return None if quantity is None or taken is None else round(quantity - taken, places)
 
     # Per-child history descriptors with sequential mother deltas (one row per child).
     children_detail: list[dict] = []
@@ -3505,7 +3662,7 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
         )
 
         # Origin marker on the child: "Split from <mother>" — the child's first history entry.
-        ch_pieces = _to_int_pieces(child.attributes.get("pieces", 0)) if parent_pieces is not None else None
+        ch_pieces = _child_pieces(child) if parent_pieces is not None else None
         ch_weight = _child_weight(child) if parent_weight is not None else None
         origin = await emit_event(
             session,
@@ -3538,11 +3695,11 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
         running_qty = detail["qty_after"]
         if parent_pieces is not None:
             detail["pieces_before"] = running_pieces
-            running_pieces = (running_pieces or 0) - (ch_pieces or 0)
+            running_pieces = _less(running_pieces, ch_pieces)
             detail["pieces_after"] = running_pieces
         if parent_weight is not None:
             detail["weight_before"] = running_weight
-            running_weight = round((running_weight or 0) - (ch_weight or 0), weight_decimals)
+            running_weight = _less(running_weight, ch_weight, weight_decimals)
             detail["weight_after"] = running_weight
         if carves[i].rest_goods is not None:
             detail["cost_before"] = round_basis(
@@ -3582,24 +3739,20 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
                 metadata_={"reason": "from_split"},
             )
 
-    total_child_weight = sum(w for c in payload.children if (w := _child_weight(c)) is not None)
     derived_parent_qty = round(parent_qty - total_child_qty, 10)
-    derived_mother_weight = (
-        round(parent_weight - total_child_weight, weight_decimals) if parent_weight is not None else None
-    )
     # A hand-set mother amount (a re-weigh) that diverges from the server-derived
-    # remainder is a gated amount edit (edit_inventory_amounts). The derived pass-through
-    # (the bulk preview posts the derived value) and the split itself stay on
+    # remainder is a gated amount edit (edit_inventory_amounts). An amount equal to
+    # the remainder and the split itself stay on
     # edit_inventory, so an operator can always split without the amount permission.
     if mother_qty is not None:
         if mother_qty < 0:
             raise HTTPException(status_code=422, detail=t("inventory.err_remaining_qty_negative"))
         if round(mother_qty, 10) != derived_parent_qty and not role_has_permission(settings, role, "edit_inventory_amounts"):
             raise missing_permission("edit_inventory_amounts")
-    if payload.mother_weight is not None and not parent_is_weight_unit:
-        if payload.mother_weight < 0:
+    if mother_weight is not None and not parent_is_weight_unit:
+        if mother_weight < 0:
             raise HTTPException(status_code=422, detail=t("inventory.err_remaining_weight_negative"))
-        if (derived_mother_weight is None or round(payload.mother_weight, weight_decimals) != derived_mother_weight) and not role_has_permission(settings, role, "edit_inventory_amounts"):
+        if (derived_mother_weight is None or round(mother_weight, weight_decimals) != derived_mother_weight) and not role_has_permission(settings, role, "edit_inventory_amounts"):
             raise missing_permission("edit_inventory_amounts")
     # Clamp sub-epsilon residuals from float subtraction to an exact zero (a submitted
     # negative override was rejected above, never silently zeroed).
@@ -3635,11 +3788,10 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
         if parent_is_pieces_unit:
             # Pieces track quantity for a piece-unit item.
             computed_mother_pieces = _to_int_pieces(new_parent_qty)
-        elif any(c.attributes.get("pieces") is not None for c in children):
-            total_child_pieces = sum(_to_int_pieces(c.attributes.get("pieces", 0)) for c in children)
+        elif all(_child_pieces(c) is not None for c in children):
             computed_mother_pieces = parent_pieces - total_child_pieces
         else:
-            # No per-pile counts were given, so how the pieces divide is unknown.
+            # A pile was not counted, so how the pieces divide is unknown.
             # Clear the mother's count rather than keeping the full total, which
             # would duplicate it against children that carry none (issue #223).
             clear_mother_pieces = True
@@ -3647,15 +3799,19 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
     computed_mother_weight: float | None = None
     if parent_is_weight_unit:
         pass   # the quantity events above carry her weight (engine._seal_net_weight)
-    elif payload.mother_weight is not None:
+    elif mother_weight is not None:
         # User explicitly re-weighed the mother parcel — use that value directly.
-        computed_mother_weight = round(payload.mother_weight, weight_decimals)
-    elif parent_weight is not None:
+        computed_mother_weight = round(mother_weight, weight_decimals)
+    else:
         computed_mother_weight = derived_mother_weight
+    # A child was not weighed, so neither side's weight is known: the lot shows none until it is.
+    clear_mother_weight = parent_weight is not None and computed_mother_weight is None and not parent_is_weight_unit
+    notices = [catalog_refusal("inventory.split_rest_unweighed", sku=parent_sku or "")] if (
+        clear_mother_weight and new_parent_qty > 0) else []
 
-    if computed_mother_weight is not None or computed_mother_pieces is not None or clear_mother_pieces:
+    if clear_mother_weight or computed_mother_weight is not None or computed_mother_pieces is not None or clear_mother_pieces:
         fields_changed: dict[str, dict] = {}
-        if computed_mother_weight is not None:
+        if clear_mother_weight or computed_mother_weight is not None:
             fields_changed["weight"] = {"old": parent.state.get("weight"), "new": computed_mother_weight}
         if computed_mother_pieces is not None or clear_mother_pieces:
             new_attrs = dict(parent_attrs)
@@ -3699,8 +3855,8 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
     # every child carries a weight; otherwise None (honest degradation, no false anomaly).
     if new_parent_qty == 0:
         measured_remaining: float | None = 0.0
-    elif payload.mother_weight is not None:
-        measured_remaining = round(payload.mother_weight, weight_decimals)
+    elif mother_weight is not None:
+        measured_remaining = round(mother_weight, weight_decimals)
     else:
         measured_remaining = None
     if parent_weight is not None and measured_remaining is not None and all(c.weight is not None for c in payload.children):
@@ -3728,13 +3884,14 @@ async def split_item(entity_id: str, payload: SplitBody, company_id=Depends(get_
         location_id=None,
         source="api",
         idempotency_key=split_key,
-        metadata_={"split_request": request_digest},
+        metadata_={"split_request": request_digest, **({"notices": notices} if notices else {})},
     )
 
     await session.commit()
     return {
         "event_id": entry.id,
         "children": [{"id": eid, "sku": sku} for eid, sku in zip(child_eids, child_skus)],
+        "notices": notices,
     }
 
 
@@ -3743,7 +3900,8 @@ async def split_off_child(session: AsyncSession, *, company_id, user_id, parent_
                           child_pieces: int | None = None,
                           child_cost_base: float | None = None,
                           landed_of: str | None = None,
-                          landed_part: dict[str, float] | None = None) -> tuple[str, str]:
+                          landed_part: dict[str, float] | None = None,
+                          reason: str | None = None) -> tuple[str, str]:
     """Split one child of ``child_qty`` off ``parent_proj`` -> ``(child_eid, child_sku)``.
 
     The child keeps the parent SKU (same product; a distinct lot by barcode / entity_id)
@@ -3752,6 +3910,8 @@ async def split_off_child(session: AsyncSession, *, company_id, user_id, parent_
     each landed pool by quantity (only bill ``landed_of``'s for goods going back to its
     supplier, and a pool named in ``landed_part`` by the amount named), the two sides always
     adding back to the whole.
+
+    ``reason`` is what the user typed for it, kept in the lot's history.
 
     ``action`` names what the user is doing (a key of line_measures.splitting_off): a lot
     whose Allow Splitting is off refuses any part smaller than the whole with HTTP 409,
@@ -3969,7 +4129,8 @@ async def split_off_child(session: AsyncSession, *, company_id, user_id, parent_
     await emit_event(session, company_id=company_id, entity_id=entity_id, entity_type="item",
                      event_type="item.split",
                      data={"child_ids": [child_eid], "child_skus": [child_sku], "quantities": [child_qty],
-                           "parent_sku": parent_sku or "", "children_detail": [child_detail]},
+                           "parent_sku": parent_sku or "", "children_detail": [child_detail],
+                           **({"reason": reason} if reason else {})},
                      actor_id=user_id, location_id=None, source="fulfill_split",
                      idempotency_key=str(uuid.uuid4()), metadata_={})
     return child_eid, child_sku
@@ -4033,6 +4194,8 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
         raise HTTPException(status_code=422, detail=t("inventory.err_transform_qty"))
     if not payload.child_category.strip():
         raise HTTPException(status_code=422, detail=t("inventory.err_transform_category"))
+    if payload.child_weight is not None and payload.child_weight < 0:
+        raise HTTPException(status_code=422, detail=t("inventory.err_split_weight_negative"))
 
     # Validate child_sell_by against company unit map (consistent with split/patch flows)
     _transform_units = await _get_company_units(session, company_id)
@@ -4087,6 +4250,12 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
     parent_net_weight = _parent_net_weight(parent.state, _transform_unit_map)
     parent_weight_unit = item_net_weight(parent.state, _transform_unit_map)[1]
 
+    # The new product's own count: its quantity when sold by the piece, else the one given. The
+    # mother's count is never carried over.
+    child_pieces = (int(payload.child_quantity)
+                    if is_pieces_unit(payload.child_sell_by, _transform_unit_map)
+                    and payload.child_quantity == int(payload.child_quantity) else payload.child_pieces)
+
     child_eid = f"item:{uuid.uuid4()}"
     # Lock the code namespace so a concurrent allocator cannot mint the same barcode.
     child_barcode = (await allocate_internal_codes(session, company_id))[0]
@@ -4101,7 +4270,7 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
         "sell_by": payload.child_sell_by,
         "category": payload.child_category,
         "status": "available",
-        "attributes": {**parent_attrs},
+        "attributes": {k: v for k, v in parent_attrs.items() if k != "pieces"},
         "barcode": child_barcode,
     })
     if child_landed:
@@ -4113,8 +4282,8 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
         child_data["weight"] = payload.child_weight
     if payload.child_weight_unit:
         child_data["weight_unit"] = payload.child_weight_unit
-    if payload.child_pieces is not None:
-        child_data["attributes"] = {**child_data["attributes"], "pieces": payload.child_pieces}
+    if child_pieces is not None:
+        child_data["attributes"]["pieces"] = child_pieces
     # Sold by a weight unit, the child stores its quantity as its net weight in that unit (the
     # event writer), never a unit inherited from the mother. The submitted child weight still
     # measures the yield against the mother in the transform record below.
@@ -4173,7 +4342,7 @@ async def transform_item(entity_id: str, payload: TransformBody, company_id=Depe
             "parent_sku": parent.state.get("sku") or "",
             "qty": payload.child_quantity,
             "category": payload.child_category,
-            "pieces": payload.child_pieces,
+            "pieces": child_pieces,
             "weight": payload.child_weight,
         },
         actor_id=user.id,
@@ -5061,9 +5230,22 @@ async def undo_merge(entity_id: str, company_id=Depends(get_current_company_id),
 
 @router.post("/{entity_id}/adjust", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-check": "/inventory", "x-celerp-agent-key": "idempotency_key"}, summary="Adjust the quantity of an inventory item, such as after a count or damage.")
 async def adjust_item(entity_id: str, payload: AdjustBody, company_id=Depends(get_current_company_id), _: None = require_permission("adjust_inventory"), user=Depends(get_current_user), session: AsyncSession = Depends(get_session)) -> dict:
+    data = payload.model_dump(exclude_none=True, exclude={"returned_qty"})
+    if payload.returned_qty is not None:
+        row = (await lock_projections(session, company_id, [entity_id])).get(entity_id)
+        done = await find_event_by_idempotency(session, company_id, payload.idempotency_key)
+        if done is not None and (done.entity_id, done.event_type) == (entity_id, "item.quantity.adjusted"):
+            return {"event_id": done.id}
+        on_hand = to_decimal((row.state if row else {}).get("quantity") or 0)
+        if to_decimal(payload.returned_qty) > on_hand:
+            raise HTTPException(status_code=422, detail=t(
+                "inventory.total_exceeds_available", total=f"{payload.returned_qty:g}", available=f"{on_hand:g}"))
+        data["new_qty"] = float(on_hand - to_decimal(payload.returned_qty))
     entry = await adjust_item_quantity(
-        session, company_id, user.id, entity_id, payload.model_dump(exclude_none=True),
+        session, company_id, user.id, entity_id, data,
         source="api", idempotency_key=payload.idempotency_key or str(uuid.uuid4()),
+        # A return takes goods off the figure; it says nothing of what lies on the shelf.
+        metadata={"reason": "supplier_return"} if payload.returned_qty is not None else None,
     )
     await session.commit()
     return {"event_id": entry.id}
@@ -5355,7 +5537,7 @@ async def undo_import_batch(
     for eid, event_type, key, meta, data in (await session.execute(
         select(LedgerEntry.entity_id, LedgerEntry.event_type, LedgerEntry.idempotency_key, LedgerEntry.metadata_,
                LedgerEntry.data)
-        .where(LedgerEntry.company_id == company_id, LedgerEntry.entity_id.in_(entity_ids)))).all():
+        .where(LedgerEntry.company_id == company_id, among(LedgerEntry.entity_id, entity_ids)))).all():
         if key in created_by_import:
             if event_type == "item.file.attached":
                 own_files.setdefault(eid, {})[(data or {}).get("file_id")] = (data or {}).get("mime", "")

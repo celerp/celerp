@@ -977,7 +977,7 @@ async def test_balance_move_not_posted_is_listed_until_marked(stripe_company, ac
         assert result.ok, reasons(result)
         assert sorted(e["label"] for e in result.attention) == [
             "adjustment -7.00 USD 2026-03-05", "topup 90.00 USD 2026-03-05"], result.attention
-        assert all(e["signature"] == e["id"] and e["move"]["id"] == e["id"] for e in result.attention)
+        assert all(e["signature"] == f"{e['id']}:{e['missing']}:{e['to_record']}" and e["move"]["id"] == e["id"] for e in result.attention)
     assert reasons(first)[0] in {_text("connectors.stripe_balance_unposted", kind=k) for k in ("topup", "adjustment")}
     assert await _balance(co, stripe_bank) == 0
 
@@ -1093,6 +1093,8 @@ async def test_undoing_a_balance_move_mark_takes_back_the_fee_ask_it_made(
         assert (await sync(co, "journals")).ok  # the listing names the fee as the notice's
     # What the listing leaves to record by hand: the whole move, or all but the notice's fee.
     await _by_hand(co, bank, 91.5 if notice_first else 90.0)
+    if notice_first:
+        await _by_hand(co, bank, -1.5)
 
     async def asked():
         async with SessionLocal() as session:
@@ -1100,8 +1102,9 @@ async def test_undoing_a_balance_move_mark_takes_back_the_fee_ask_it_made(
 
     url = "/connectors/stripe/balance-moves/txn_t/reconciled"
     expected = "notice" if notice_first else "listing"
+    signature = "txn_t:9000:9150" if notice_first else "txn_t:9000:9000"
     for _ in range(2):
-        assert (await co.api.post(url, headers=co.headers, json={"signature": "txn_t"})).status_code == 200
+        assert (await co.api.post(url, headers=co.headers, json={"signature": signature})).status_code == 200
         assert await asked() == expected
         assert (await co.api.delete(url, headers=co.headers)).status_code == 200
         assert await asked() == ("notice" if notice_first else None)

@@ -6,13 +6,14 @@ from __future__ import annotations
 
 import re
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal, get_args
 
-from celerp.importers.tabular import read_csv
+from celerp.importers.adapters.exports.files import DateReader, ScanError
+from celerp.importers.tabular import known_headers, normalize_header, read_table_at_header
 from celerp.services.money import money_number
 
 # Known header aliases → canonical field names
-_FIELD_ALIASES: dict[str, str] = {
+_FIELD_ALIASES: dict[str, str] = {normalize_header(k): v for k, v in {
     # Date
     "date": "date", "transaction date": "date", "txn date": "date",
     "posting date": "date", "value date": "date",
@@ -36,27 +37,26 @@ _FIELD_ALIASES: dict[str, str] = {
     "reference": "reference", "ref": "reference", "cheque no": "reference",
     "check no": "reference", "transaction id": "reference", "txn id": "reference",
     "reference no": "reference",
-}
+}.items()}
+_KNOWN_HEADERS = known_headers(_FIELD_ALIASES)
 
 _REQUIRED_FIELDS = {"date", "description"}
 _AMOUNT_FIELDS = {"amount", "debit", "credit"}
 
 
-def _normalise_header(h: str) -> str:
-    return h.strip().lower().replace("-", " ").replace("_", " ")
-
-
 def _detect_column_map(headers: list[str]) -> dict[str, str] | None:
-    """Return {canonical_field: header_index_str} or None if ambiguous."""
+    """Return {canonical_field: header} or None if ambiguous: a field is missing, or the file
+    names one of these columns twice (the reader numbers the second)."""
     mapping: dict[str, str] = {}
     for h in headers:
-        canonical = _FIELD_ALIASES.get(_normalise_header(h))
+        canonical = _FIELD_ALIASES.get(normalize_header(h))
         if canonical and canonical not in mapping:
             mapping[canonical] = h
 
     has_required = _REQUIRED_FIELDS.issubset(mapping)
     has_amount = bool(_AMOUNT_FIELDS & set(mapping))
-    if has_required and has_amount:
+    repeated = any(f"{h} (2)" in headers for h in mapping.values())
+    if has_required and has_amount and not repeated:
         return mapping
     return None
 
@@ -78,8 +78,9 @@ def _parse_decimal(raw: str) -> Decimal | None:
     return money_number(cleaned)
 
 
-def _row_to_line(row: dict[str, str], col_map: dict[str, str], idx: int) -> dict[str, Any]:
-    """Convert a CSV row dict → normalised line dict using column_map."""
+def _row_to_line(row: dict[str, str], col_map: dict[str, str], idx: int, *, debits_negative: bool) -> dict[str, Any]:
+    """Convert a CSV row dict → normalised line dict using column_map. ``debits_negative``: the
+    file prints no debit as a positive figure, so its negative ones are money out."""
     def get(field: str) -> str:
         return row.get(col_map.get(field, ""), "").strip()
 
@@ -87,16 +88,27 @@ def _row_to_line(row: dict[str, str], col_map: dict[str, str], idx: int) -> dict
     description = get("description")
 
     # Amount resolution: prefer combined amount, fall back to debit/credit
-    amount: Decimal | None = None
-    if "amount" in col_map:
-        amount = _parse_decimal(get("amount"))
+    amount = _parse_decimal(get("amount"))
+    debit, credit = _parse_decimal(get("debit")), _parse_decimal(get("credit"))
+    # A debit or credit cell that states no figure leaves the row unread, never read as zero.
+    unread = (debit is None and get("debit")) or (credit is None and get("credit"))
+    # Debit = outflow (negative), credit = inflow (positive)
+    net = (credit or Decimal("0")) - (debit or Decimal("0")) if not unread and (debit or credit) else None
+    flags = []
     if amount is None:
-        debit, credit = _parse_decimal(get("debit")), _parse_decimal(get("credit"))
-        # A debit or credit cell that states no figure leaves the row unread, never read as zero.
-        unread = (debit is None and get("debit")) or (credit is None and get("credit"))
-        if not unread and (debit or credit):
-            # Debit = outflow (negative), credit = inflow (positive)
-            amount = (credit or Decimal("0")) - (debit or Decimal("0"))
+        amount = net
+        if amount is None:
+            flags = ["no_amount", *(["amount_unread"] if unread or get("amount") else [])]
+        elif debit and debit < 0:
+            flags = ["debit_negative"]
+            if debits_negative:
+                amount = (credit or Decimal("0")) + debit
+    # A debit printed as a negative figure says the same as the amount beside it.
+    elif net is not None and amount != net and not (amount < 0 and amount == debit and not credit):
+        flags = ["amount_conflict"]
+        # One figure, two directions: the column it stands in says which. Else the amount as stated.
+        if abs(amount) == abs(net):
+            amount = net
 
     raw_balance = _parse_decimal(get("balance")) if "balance" in col_map else None
     reference = get("reference") or None
@@ -108,49 +120,89 @@ def _row_to_line(row: dict[str, str], col_map: dict[str, str], idx: int) -> dict
         "amount": str(amount) if amount is not None else None,
         "raw_balance": str(raw_balance) if raw_balance is not None else None,
         "reference": reference,
-        "flags": [] if amount is not None else ["no_amount"],
+        "flags": flags,
         "raw_csv_row": dict(row),
         "_row_idx": idx,
     }
 
 
-def parse_bank_csv(content: bytes, column_map: dict[str, str] | None = None) -> dict:
-    """Parse bank statement CSV.
+# What a date such as 03/02/2026 starts with.
+DateOrder = Literal["day", "month"]
+DATE_ORDERS = get_args(DateOrder)
+# A time printed after a date, a year-first date in any separator, and a date with its month in letters.
+_CLOCK = re.compile(r"(?<=\d)[ T]+\d{1,2}[:.]\d{2}.*$")
+_YEAR_FIRST = re.compile(r"(\d{4})[/.-](\d{1,2})[/.-](\d{1,2})")
+_NAMED_MONTH = re.compile(r"(\d{1,2})[ /.-]([^\W\d_]+)[ /.-](\d{4})")
 
-    Args:
-        content: raw CSV bytes (UTF-8 or latin-1)
-        column_map: optional {canonical_field: csv_header} mapping.
-                    If None, auto-detection is attempted.
 
-    Raises TabularError for a file whose header would lose values.
+def _date_text(raw: str) -> str:
+    """A statement date in the forms DateReader takes."""
+    text = _CLOCK.sub("", raw.strip())
+    if m := _YEAR_FIRST.fullmatch(text):
+        return "-".join((m[1], m[2].zfill(2), m[3].zfill(2)))
+    if m := _NAMED_MONTH.fullmatch(text):
+        return " ".join(m.groups())
+    return _ofx_date(text) or text if text.isdigit() else text
+
+
+def read_dates(lines: list[dict], date_order: DateOrder | None = None) -> dict | None:
+    """Write each line's date as YYYY-MM-DD. A date with a day above 12 reads one way only and
+    proves the order of the others; when none does, or they disagree, ``date_order`` (which of
+    the two comes first) settles it. Without that answer no date is changed and the question is
+    returned: a date of the file and what it is each way. A date that cannot be read stays as
+    written, for the review to flag."""
+    readers = (DateReader([], day_first=True), DateReader([], day_first=False))
+
+    def read(reader: DateReader, raw: str) -> str | None:
+        try:
+            return reader(_date_text(raw)).isoformat()
+        except ScanError:
+            return None
+
+    dates = [tuple(read(r, line.get("line_date") or "") for r in readers) for line in lines]
+    proven = {bool(day) for day, month in dates if bool(day) != bool(month)}
+    if len(proven) == 1:
+        (day_first,) = proven
+    elif date_order is None:
+        for line, both in zip(lines, dates):
+            if all(both) and both[0] != both[1]:
+                return {"kind": "date_order", "date": line["line_date"], **dict(zip(DATE_ORDERS, both))}
+        day_first = True
+    else:
+        day_first = date_order == DATE_ORDERS[0]
+    for line, both in zip(lines, dates):
+        first, second = both if day_first else both[::-1]
+        line["line_date"] = first or second or line.get("line_date")
+    return None
+
+
+def parse_bank_csv(content: bytes, column_map: dict[str, str] | None = None, *, filename: str = "statement.csv",
+                   encoding: str | None = None, sheet: str | None = None, header_row: int | None = None) -> dict:
+    """The lines of a text or workbook statement, read by the shared table reader.
+
+    ``column_map`` is {canonical_field: column}; without one the columns are recognised by name.
+    ``encoding``, ``sheet`` and ``header_row`` are the answers to a TabularError that asks for one.
 
     Returns:
         {
             "needs_mapping": bool,
             "headers": list[str],
             "lines": list[dict],   # populated when mapping is known
-            "preview": list[dict], # first 5 raw rows (always)
+            "notes": list[dict],   # what was read differently from how the file writes it
         }
     """
-    try:
-        text = content.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        text = content.decode("latin-1")
-
-    # The shared table reader refuses a header that would lose values (two
-    # columns with one name, a filled column with none) instead of collapsing it.
-    headers, rows = read_csv(text)
-
-    preview = [dict(r) for r in rows[:5]]
-
+    notes: list[dict] = []
+    headers, rows, _ = read_table_at_header(content, filename, sheet=sheet, header_row=header_row,
+                                            known=_KNOWN_HEADERS, encoding=encoding, notes=notes)
+    column_map = column_map or _detect_column_map(headers)
     if column_map is None:
-        column_map = _detect_column_map(headers)
-
-    if column_map is None:
-        return {"needs_mapping": True, "headers": headers, "lines": [], "preview": preview}
-
-    lines = [_row_to_line(dict(r), column_map, i) for i, r in enumerate(rows)]
-    return {"needs_mapping": False, "headers": headers, "lines": lines, "preview": preview}
+        return {"needs_mapping": True, "headers": headers, "lines": [], "notes": notes}
+    # Columns the reader had to name are only of interest where the columns are chosen.
+    notes = [n for n in notes if n["message_key"] != "import.note_headings"]
+    debits = [_parse_decimal(r.get(column_map.get("debit", ""), "")) for r in rows]
+    debits_negative = not any(d and d > 0 for d in debits)
+    lines = [_row_to_line(r, column_map, i, debits_negative=debits_negative) for i, r in enumerate(rows)]
+    return {"needs_mapping": False, "headers": headers, "lines": lines, "notes": notes}
 
 
 # OFX: a tag scanner, never an XML parser, so no entity or DTD in an upload is expanded.

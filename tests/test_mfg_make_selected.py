@@ -93,7 +93,7 @@ async def test_each_run_made_counts_for_the_lines_after_it(client, session, auth
     out = await _make(client, auth, [(made, late), (made, early), (made, "")], "op")
 
     assert [(c["doc_id"], c["quantity"]) for c in out["created"]] == [(early, 5.0), (late, 5.0)]
-    assert out["skipped"] == [{"item_id": made, "doc_id": "", "reason": "nothing to make"}]
+    assert [(s["item_id"], s["doc_id"], s["reason"]) for s in out["skipped"]] == [(made, "", "nothing to make")]
     row = await _board(client, auth, made)
     assert (row["in_progress"], row["to_make"]) == (10.0, 0.0)
 

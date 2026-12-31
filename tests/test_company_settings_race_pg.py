@@ -307,6 +307,26 @@ async def test_concurrent_list_duplicates_get_distinct_numbers(committed_engine,
     assert len(copies) == 2 and len(set(copies)) == 2, copies
 
 
+async def test_two_identical_write_off_requests_at_once_both_name_the_one_list(committed_engine, monkeypatch):
+    from celerp_docs.routes import WriteoffCreateBody, create_writeoff_list
+
+    factory = _factory(committed_engine)
+    company_id, user_id = await _seed(factory)
+    async with factory() as s:
+        item = (await demo.demo_item_ids(s, company_id))[0]
+    answers = []
+
+    async def write_off(s):
+        answers.append(await create_writeoff_list(
+            WriteoffCreateBody(entity_ids=[item], idempotency_key="one-click"), company_id=company_id, _=None,
+            user=types.SimpleNamespace(id=user_id), session=s))
+
+    await _race(committed_engine, lambda s: _hold_first_call(monkeypatch, s, "commit"), write_off, write_off)
+
+    made = [st["ref_id"] for st in await _states(factory, company_id, "list")]
+    assert len(made) == 1 and [a["ref_id"] for a in answers] == made * 2, (answers, made)
+
+
 @pytest.mark.parametrize("doc_type", ("debit_note", "production_order", "subscription_invoice", "subscription_po"))
 async def test_concurrent_new_documents_of_each_newly_numbered_type_get_distinct_numbers(
         committed_engine, monkeypatch, mounted_modules_running, doc_type):

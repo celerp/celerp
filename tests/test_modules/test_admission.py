@@ -1485,6 +1485,8 @@ if process == "preloaded":
 elif process == "api":
     import celerp.main  # noqa: F401
 elif process == "ui":
+    from celerp.modules import outcome
+    outcome.reported_by_api = lambda *a: {"running": []}
     src = open("ui/app.py").read().split("# Register UI routes from the loaded modules.")[0]
     app = types.ModuleType("ui.app")
     app.__file__ = "ui/app.py"
@@ -1524,8 +1526,8 @@ def test_module_gets_the_same_verdict_in_every_process(_modules, tmp_path):
         folders[folder] = case
     repo = Path(__file__).resolve().parents[2]
     # The licensed defaults ask the Marketplace; a relay address that refuses
-    # at once keeps every verdict independent of the network. With no module
-    # enabled, the UI process sets up its own routes without waiting for an API.
+    # at once keeps every verdict independent of the network. No API
+    # runs here: the UI process is told it reported no module running.
     config = tmp_path / "config.toml"
     config.write_text("[modules]\nenabled = []\n")
     env = {**os.environ, "MODULE_DIR": str(_modules), "GATEWAY_HTTP_URL": "http://127.0.0.1:9", "GATEWAY_TOKEN": "",

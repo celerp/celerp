@@ -10,6 +10,7 @@ import zoneinfo as _zi
 from collections.abc import Awaitable, Callable
 from datetime import date, timedelta
 from typing import Any
+from urllib.parse import urlencode, urlsplit
 
 from fasthtml.common import *
 from starlette.requests import Request
@@ -19,12 +20,12 @@ import ui.api_client as api
 from ui.components.icons import icon, import_icon
 from ui.api_client import APIError
 from ui.components.attrs import hx_vals
-from ui.components.shell import base_shell, page_header, flash, toast_header, page_title, error_flash
+from ui.components.shell import base_shell, page_header, flash, toast_header, page_title, error_flash, relay_dot
 from ui.components.cards import section_card
 from ui.components.tax_upgrade import tax_upgrade_links
 from ui.components.operation_key import operation_key_input
 from ui.components.preview_confirm import binding_input
-from ui.components.table import EMPTY, bulk_toolbar, editable_cell, searchable_select, select_all_th, unwrap_address
+from ui.components.table import EMPTY, bulk_toolbar, editable_cell, name_first_button, name_first_form, name_first_slot, searchable_select, select_all_th, unwrap_address
 from celerp.localization.subdivision import subdivision_label, subdivision_names
 from celerp.localization.taxcodes import NoRateInForce, TaxCode, list_fingerprint, version_on
 from celerp.tax_regimes import TAX_LIST_PAGES, TAX_TYPES, country_name, taxes_on
@@ -161,7 +162,8 @@ def _category_row(key: str, display_name: str, field_count: int) -> FT:
             A(t("settings.edit"),
               href=_cat_fields_url(key),
               cls="btn btn--secondary btn--xs"),
-            Button("x", cls="btn btn--danger btn--xs",
+            Button(t("btn.delete"), cls="btn btn--danger btn--xs",
+                   hx_confirm=t("settings.confirm_delete_category", name=display_name),
                    hx_delete=f"/settings/categories/{_q(key, safe='')}",
                    hx_target="closest tr",
                    hx_swap="outerHTML"),
@@ -987,8 +989,8 @@ def setup_routes(app):
             return RedirectResponse("/settings/cloud", status_code=302)
         if tab == "ai":
             return RedirectResponse("/ai", status_code=302)
-        if tab in {"company", "users", "modules", "backup"}:
-            return RedirectResponse(f"/settings/general?tab={tab}", status_code=302)
+        if tab:
+            return RedirectResponse("/settings/general?" + urlencode({"tab": tab}), status_code=302)
         return RedirectResponse("/settings/general", status_code=302)
 
     # ── Preference endpoints ─────────────────────────────────────────
@@ -1881,16 +1883,25 @@ def setup_routes(app):
         return _R("", status_code=204, headers={"HX-Redirect": _cat_fields_url(category)})
 
     # ── Module toggle endpoints ──────────────────────────────────────
+    @app.get("/settings/locations/new")
+    async def new_location_form(request: Request):
+        """The new location's name, asked before anything is saved."""
+        return name_first_form("/settings/locations/new", t("btn.new_location"))
+
     @app.post("/settings/locations/new")
     async def create_location_route(request: Request):
         from starlette.responses import Response as _R
         token = _token(request)
         if not token:
             return _R("", status_code=401, headers={"HX-Redirect": "/login"})
+        name = str((await request.form()).get("name", "")).strip()
+        if not name:
+            return P(t("settings.name_required"), cls="cell-error")
         try:
-            await api.create_location(token, {"name": "New Location", "type": "warehouse", "address": None})
+            await api.create_location(token, {"name": name, "type": "warehouse", "address": None})
         except APIError as e:
-            return api.refusal_response(e)
+            api.raise_if_signed_out(e)
+            return P(api.error_message(e), cls="cell-error")
         return _R("", status_code=204, headers={"HX-Redirect": "/settings/inventory?tab=locations"})
 
     @app.get("/settings/locations/{location_id}/{field}/edit")
@@ -2128,7 +2139,7 @@ def setup_routes(app):
                 Br(),
                 Span(t("settings.cloud_status_email_usage", email_used=email_used, email_quota=email_quota), cls="settings-hint"),
                 Br(),
-                A(t("settings.manage_subscription"), href="/settings/billing-portal", target="_blank", cls="auth-link"),
+                _manage_subscription_link(),
                 cls="cloud-status-connected",
             )
         return _cloud_relay_unconnected(iid)
@@ -2136,7 +2147,7 @@ def setup_routes(app):
     @app.get("/settings/billing-portal")
     async def billing_portal_redirect(request: Request):
         """Open the Stripe Billing Portal for the Celerp subscription (cancel,
-        change card, invoices). Linked from the Web Access connected-status card."""
+        change card, invoices). Linked from Web Access whatever the connection state."""
         if refused := await owner_refusal(request):
             return refused
         token = _token(request)
@@ -2146,7 +2157,10 @@ def setup_routes(app):
         try:
             url = await api.get_billing_portal_url(token)
         except APIError as e:
-            return await base_shell(error_flash(e), nav_active="web-access", request=request)
+            return await base_shell(
+                Div(error_flash(e), A(t("btn.back"), href="/settings/cloud", cls="btn btn--outline"),
+                    cls="billing-unavailable"),
+                nav_active="web-access", request=request)
         return RedirectResponse(url, status_code=302)
 
     def _relay_base() -> str:
@@ -2222,7 +2236,7 @@ def setup_routes(app):
         # Connected: the page chrome changes with the relay state (value-prop
         # landing vs connected tabs), so load the page fresh instead of
         # swapping only the panel.
-        return Response(status_code=204, headers={"HX-Redirect": "/settings/cloud"})
+        return _linked_response(request)
 
     @app.get("/topbar-company-switcher")
     async def topbar_company_switcher(request: Request):
@@ -2263,23 +2277,7 @@ def setup_routes(app):
                     data = r.json()
         except Exception:
             pass
-        connected = bool(data.get("connected"))
-        public_url = data.get("public_url") or ""
-        dot_cls = "relay-dot relay-dot--on" if connected else "relay-dot relay-dot--off"
-        if connected and public_url:
-            dot_title = f"{t('msg.relay_connected', lang)}: {public_url}"
-            dot_href = public_url
-            dot_target = "_blank"
-        else:
-            dot_title = t("msg.relay_not_connected", lang)
-            dot_href = "/settings/cloud"
-            dot_target = "_self"
-        dot = Span(
-            A(Span(cls=dot_cls, title=dot_title), href=safe_url(dot_href), target=dot_target,
-              cls="relay-dot-link", onclick="event.stopPropagation()"),
-            id="relay-dot-wrap",
-        )
-        return html_response(dot)
+        return html_response(relay_dot(data, lang))
 
     def _cloud_claim_selection(
         matches: list[dict], email: str, iid: str,
@@ -2532,8 +2530,7 @@ def setup_routes(app):
         notice = notice if notice in _CLAIM_NOTICES else None
         if data.get("connected"):
             # Same as cloud_activate: connecting changes the whole page, reload it.
-            target = f"/settings/cloud?notice={notice}" if notice else "/settings/cloud"
-            return Response(status_code=204, headers={"HX-Redirect": target})
+            return _linked_response(request, notice)
 
         # The account link is complete. If bounded activation was not
         # confirmed inline, Connect (or restart) safely redeems the same durable
@@ -2648,24 +2645,7 @@ def setup_routes(app):
         try:
             await api.delete_category(token, category_key)
         except APIError as e:
-            # The in-use refusal is a dict carrying its count; its text is already worded.
-            msg = e.detail["detail"] if isinstance(e.detail, dict) else str(e.detail)
-            return Tr(
-                Td(await _category_name(token, category_key), cls="cell"),
-                Td(
-                    A(t("settings.edit"), href=f"/settings/inventory?tab=category-library&cat={category_key}", cls="auth-link"),
-                    cls="cell",
-                ),
-                Td(
-                    Button(icon("x"), cls="btn btn--danger btn--xs",
-                           hx_delete=f"/settings/categories/{category_key}",
-                           hx_target="closest tr",
-                           hx_swap="outerHTML"),
-                    Span(msg, cls="error-inline"),
-                    cls="cell",
-                ),
-                cls="data-row",
-            )
+            return _action_error(_refusal_message(e))
         return Response("", status_code=200)
 
     @app.get("/settings/categories/{category_key}/edit")
@@ -2844,6 +2824,7 @@ def setup_routes(app):
                         hx_post=f"/backup/restore/{bid}",
                         hx_confirm=t("system_recovery.confirm"),
                         hx_target="#backup-flash", hx_swap="outerHTML",
+                        hx_disabled_elt="this",
                         cls="btn btn--xs btn--outline btn--danger ml-sm"),
                     cls="cell",
                 ),
@@ -2878,50 +2859,43 @@ def setup_routes(app):
         resp.headers["HX-Trigger"] = "backupDone"
         return resp
 
-    @app.get("/backup/export")
-    async def backup_export(request: Request):
-        """Stream the full local backup archive (.celerp-backup) to the browser.
+    async def _download_backup(request: Request, backup_id: str | None = None) -> Response:
+        """Stream a backup archive (.celerp-backup) to the browser: a fresh one of this
+        installation, or the cloud snapshot *backup_id*.
 
         Streamed (not buffered) so a multi-GB backup never sits in UI memory and isn't
         bound by the short default timeout; forwarding Content-Length gives the browser a
-        native download progress bar."""
+        native download progress bar. A download that fails opens a page saying why."""
         if refused := await owner_refusal(request):
             return refused
         import ui.api_client as _api
         from ui.streaming import ClosingStreamingResponse
-        token = _token(request)
         try:
-            stream, headers = await _api.export_backup(token)
+            stream, headers = await _api.export_backup(
+                _token(request), backup_id=backup_id, cloud_files=request.query_params.get("cloud_files") != "false")
         except _api.APIError as exc:
-            from fasthtml.common import Div
-            return html_response(Div(str(exc.detail), cls="flash flash--error"))
+            way_on = (exc.data or {}).get("params") or {}
+            return await base_shell(
+                Div(error_flash(exc),
+                    Div(A(t("btn.back"), href="/settings/system-recovery", cls="btn btn--outline"),
+                        A(t(way_on["action"]), href=safe_url(way_on["href"]), cls="btn btn--secondary")
+                        if way_on.get("href") else None, cls="flex-row gap-sm")),
+                request=request)
         return ClosingStreamingResponse(
             stream,
             media_type=inert_media_type(headers.get("content-type")),
             headers={k.title(): v for k, v in headers.items() if k != "content-type"},
         )
+
+    @app.get("/backup/export")
+    async def backup_export(request: Request):
+        """Download a full local backup."""
+        return await _download_backup(request)
 
     @app.get("/backup/export/{backup_id}")
     async def backup_export_cloud(request: Request, backup_id: str):
-        """Stream a cloud snapshot (rebuilt as .celerp-backup) to the browser.
-
-        Streamed (not buffered) so a multi-GB snapshot never sits in UI memory; the
-        browser's native download manager shows progress via the forwarded Content-Length."""
-        if refused := await owner_refusal(request):
-            return refused
-        import ui.api_client as _api
-        from ui.streaming import ClosingStreamingResponse
-        token = _token(request)
-        try:
-            stream, headers = await _api.export_backup(token, backup_id)
-        except _api.APIError as exc:
-            from fasthtml.common import Div
-            return html_response(Div(str(exc.detail), cls="flash flash--error"))
-        return ClosingStreamingResponse(
-            stream,
-            media_type=inert_media_type(headers.get("content-type")),
-            headers={k.title(): v for k, v in headers.items() if k != "content-type"},
-        )
+        """Download a cloud snapshot, rebuilt as a backup file."""
+        return await _download_backup(request, backup_id)
 
     def _recovery_result(request: Request, r) -> Response:
         """Relay a System Recovery import or restore response from the API.
@@ -2930,7 +2904,9 @@ def setup_routes(app):
         failed") at HTTP 200 for the HTMX swap; it is relayed verbatim so a
         failed restore is never reported as a success. The flash was encoded by the
         backup module; it is relayed with an inert type, which htmx swaps the same way. On success every session
-        has ended, so the browser's session cookies are dropped as well. Any
+        has ended, so the browser's session cookies are dropped as well. The requests
+        behind it have no time limit: a large installation on a slow disk takes as long
+        as it takes, and its result is what the page waits for. Any
         other status (403 for anyone but the installation owner) is an error flash.
         """
         from fasthtml.common import Div
@@ -2942,6 +2918,8 @@ def setup_routes(app):
         if r.headers.get(SESSION_ENDED_HEADER):
             from ui.config import clear_session_cookies
             clear_session_cookies(resp, request)
+            # The page keeps this answer until the person goes on to sign in (shell.py).
+            resp.headers[SESSION_ENDED_HEADER] = "1"
         return resp
 
     def _recovery_error(detail: str) -> Response:
@@ -2956,7 +2934,7 @@ def setup_routes(app):
         import httpx
         token = _token(request)
         try:
-            async with api._local_client(token, timeout=900.0, follow_redirects=False, bulk=True) as c:
+            async with api._local_client(token, timeout=None, follow_redirects=False, bulk=True) as c:
                 r = await c.post(f"/backup/restore/{backup_id}")
         except httpx.HTTPError as exc:
             return _recovery_error(str(exc) or repr(exc))
@@ -2988,13 +2966,13 @@ def setup_routes(app):
             await asyncio.to_thread(shutil.copyfileobj, file_field.file, tmp)
             tmp.close()
             try:
-                async with api._local_client(token, timeout=300.0, follow_redirects=False, bulk=True) as c:
+                async with api._local_client(token, timeout=None, follow_redirects=False, bulk=True) as c:
                     with open(tmp.name, "rb") as fh:
                         r = await c.post("/backup/import", files={"file": (file_field.filename, fh, file_field.content_type or "application/octet-stream")})
             finally:
                 _Path(tmp.name).unlink(missing_ok=True)
         except httpx.HTTPError as exc:
-            return _recovery_error(str(exc))
+            return _recovery_error(str(exc) or repr(exc))
         return _recovery_result(request, r)
 
     @app.post("/backup/import/continue")
@@ -3007,7 +2985,7 @@ def setup_routes(app):
         form = await request.form()
         data = {k: str(form.get(k) or "") for k in ("confirmation_id", "digest")}
         try:
-            async with api._local_client(token, timeout=900.0, follow_redirects=False, bulk=True) as c:
+            async with api._local_client(token, timeout=None, follow_redirects=False, bulk=True) as c:
                 r = await c.post("/backup/import/continue", data=data)
         except httpx.HTTPError as exc:
             return _recovery_error(str(exc) or repr(exc))
@@ -4346,17 +4324,18 @@ def _locations_tab(locations: list[dict], settings: dict, lang: str = "en") -> F
 
     return Div(
         Div(
-            Button(t("btn.new_location"), cls="btn btn--primary",
-                   hx_post="/settings/locations/new", hx_swap="none"),
             A(import_icon(), t("settings.import_locations_csv"), href="/settings/import/locations", cls="btn btn--secondary ml-sm"),
             cls="page-actions mb-md",
         ),
         Table(
             Thead(Tr(Th(t("th.name")), Th(t("th.doc_type")), Th(t("th.address")), Th(t("label.country")),
-                     Th(t("label.subdivision")), Th(t("th.default")), Th(""))),
+                     Th(t("label.subdivision")), Th(t("th.default")), Th(t("th.actions")))),
             Tbody(*[_row(l) for l in locations]) if locations else Tbody(Tr(Td(t("settings.no_locations_yet"), colspan="7", cls="empty-state-msg"))),
+            Tfoot(Tr(Td(name_first_button(t("btn.new_location"), "/settings/locations/new", cls="btn btn--primary btn--xs"),
+                        colspan="7", cls="cell"))),
             cls="data-table sticky-head",
         ),
+        name_first_slot(),
         P(t("settings.location_country_hint"), cls="form-hint mt-sm"),
         cls="settings-card",
     )
@@ -4371,6 +4350,18 @@ def claim_notice_text(code: str | None, lang: str | None = None) -> str | None:
     """Translated copy for a known claim notice code, else None."""
     key = _CLAIM_NOTICES.get(code or "")
     return t(key, lang) if key else None
+
+
+def _linked_response(request: Request, notice: str | None = None) -> Response:
+    """Load the page to continue on once this computer is linked: the assistant when linking
+    started there, else Web Access, which is also where a claim notice is shown."""
+    if notice:
+        target = f"/settings/cloud?notice={notice}"
+    elif urlsplit(request.headers.get("HX-Current-URL", "")).path == "/ai":
+        target = "/ai"
+    else:
+        target = "/settings/cloud"
+    return Response(status_code=204, headers={"HX-Redirect": target})
 
 
 def _cloud_link_handover(iid: str, notice: str | None = None) -> FT:
@@ -4498,6 +4489,10 @@ def _tos_acceptance_card(required_version: str) -> FT:
     )
 
 
+def _manage_subscription_link() -> FT:
+    return A(t("settings.manage_subscription"), href="/settings/billing-portal", target="_blank", cls="auth-link")
+
+
 def _cloud_relay_tab(relay_status: str | None = None, public_url: str | None = None,
                       tier: str | None = None, token_bound: bool = False,
                       entitlement_known: bool = False,
@@ -4544,6 +4539,7 @@ def _cloud_relay_tab(relay_status: str | None = None, public_url: str | None = N
             hx_disabled_elt="this",
             hx_sync="#cloud-relay-tab:drop",
         ),
+        P(t("settings.disconnect_keeps_billing"), cls="settings-hint") if tier != "free" else "",
         cls="settings-section-offset",
     )
 
@@ -4748,18 +4744,18 @@ def _system_recovery_content(lang: str = "en", backup_data: dict | None = None) 
     # open; the relay enforces the exact retention boundary.
     _tier = (backup_data or {}).get("subscription_tier")
     _status = (backup_data or {}).get("subscription_status")
-    gw_ok = bool(
+    paid = bool(
         backup_data
         and backup_data.get("gateway_token_set")
-        and enc_ok
         and _tier not in (None, "", "free")
         and _status in ("active", "trialing", "canceled")
     )
+    gw_ok = paid and enc_ok
 
     if not gw_ok:
         return Div(
             *heading,
-            upgrade_banner(
+            P(t("error.backup_key_missing"), cls="flash flash--warning") if paid else upgrade_banner(
                 t("cloud.backup_feature_name", lang),
                 t("cloud.backup_desc", lang),
                 plan="cloud",
@@ -4810,6 +4806,7 @@ def _system_recovery_content(lang: str = "en", backup_data: dict | None = None) 
             status_rows.append(Tr(Td(t("settings.last_db_backup"), cls="detail-label"), Td(
                 Span(t("connectors.status_ok"), cls="badge badge--active"),
                 Span(t("settings.db_backup_size_uploaded", mb=f"{(_db.get('size_bytes') or 0) / 1024**2:.1f}"), cls="settings-hint"),
+                *(P(w, cls="settings-hint") for w in _db.get("warnings") or []),
             )))
         else:
             status_rows.append(Tr(Td(t("settings.last_db_backup"), cls="detail-label"), Td(
@@ -4929,7 +4926,7 @@ def _import_history_tab(batches: list[dict]) -> FT:
             cls="settings-hint",
         ),
         Table(
-            Thead(Tr(Th(t("th.doc_type")), Th(t("th.filename")), Th(t("th.rows")), Th(t("th.imported_at_utc")), Th(t("th.status")), Th(""))),
+            Thead(Tr(Th(t("th.doc_type")), Th(t("th.filename")), Th(t("th.rows")), Th(t("th.imported_at_utc")), Th(t("th.status")), Th(t("th.actions")))),
             Tbody(*[_row(b) for b in batches]) if batches else Tbody(
                 Tr(Td(t("settings.no_imports_yet"), colspan="6", cls="empty-state-msg"))
             ),
@@ -4978,15 +4975,15 @@ def _bulk_attach_tab() -> FT:
         ),
         Form(
             Div(
-                Label(t("label.zip_archive"), cls="field-label"),
+                Label(t("label.zip_archive"), fr="bulk-zip", cls="form-label"),
                 Input(
-                    type="file",
+                    type="file", id="bulk-zip",
                     name="file",
                     accept=".zip,application/zip",
                     required=True,
-                    cls="field-input",
+                    cls="form-input",
                 ),
-                cls="field-group",
+                cls="form-group",
             ),
             Div(
                 Label(

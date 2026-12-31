@@ -20,6 +20,7 @@ const fs = require("fs");
 const childProcess = require("child_process");
 const os = require("os");
 const { execFileSync } = childProcess;
+const http = require("http");
 const net = require("net");
 const { parseHandoffUrl, handoffFromArgs, handoffRestorePath, handoffOpenScript } = require("./handoff-protocol");
 const { parseShopifyLinkUrl, shopifyLinkFromArgs, shopifyLinkPath, shopifyLinkOpenScript } = require("./shopify-link-protocol");
@@ -102,6 +103,8 @@ const MODULE_DIR = path.join(DATA_DIR, "modules");
 const CONFIG_PATH = path.join(DATA_DIR, "celerp-config.json");
 const PYTHON_CONFIG_PATH = path.join(DATA_DIR, "config.toml");
 const PG_PASSWORD_PATH = path.join(DATA_DIR, "pg-password");
+// The SQLSTATE of Postgres's "password authentication failed".
+const WRONG_PASSWORD = "28P01";
 
 /** Read the persisted per-install bundled-Postgres password, or null if absent. */
 function _readStoredDbPassword() {
@@ -113,6 +116,12 @@ function _readStoredDbPassword() {
   }
 }
 
+/** Persist the per-install bundled-Postgres password. */
+function _storeDbPassword(pw) {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(PG_PASSWORD_PATH, pw, { mode: 0o600 });
+}
+
 /**
  * Effective password for the bundled Postgres cluster (loopback-only).
  * - Stored per-install secret if present (new installs).
@@ -122,6 +131,8 @@ function _readStoredDbPassword() {
  * - Existing clusters initialised before per-install passwords (PG_VERSION present,
  *   no stored file): keep the legacy "celerp" and are never migrated (zero risk;
  *   loopback-only either way).
+ * - A cluster that refuses it (its password file was lost or replaced) gets a new one
+ *   when it starts (resetBundledDbPassword).
  */
 function getBundledDbPassword() {
   const stored = _readStoredDbPassword();
@@ -129,8 +140,7 @@ function getBundledDbPassword() {
   const firstBoot = !fs.existsSync(path.join(pgDataDir(), "PG_VERSION"));
   if (firstBoot) {
     const pw = require("crypto").randomBytes(24).toString("hex");
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-    fs.writeFileSync(PG_PASSWORD_PATH, pw, { mode: 0o600 });
+    _storeDbPassword(pw);
     return pw;
   }
   return "celerp";
@@ -230,18 +240,16 @@ const formerUiPorts = new Set();
 
 const { watchForRestart, classifyNavigation, restartUrl, fullRelaunch } = require("./restart");
 const { createShutdown, stopOwnDatabase } = require("./shutdown");
-const { waitForApi, rebuildProgress, lineSplitter, outputTail } = require("./api-wait");
-// Stops the servers and then the database, once; every way the app exits waits for it.
-const lifecycle = createShutdown({
-  children: () => [apiProcess, uiProcess],
-  stopDatabase: () => stopOwnDatabase({
-    instance: pgInstance,
-    pgCtl: pgCtlPath,
-    dataDir: pgDataDir,
-    run: (bin, args) => new Promise((resolve, reject) => childProcess.execFile(
-      bin, args, { timeout: 15000, windowsHide: true }, (err) => (err ? reject(err) : resolve()))),
-  }),
+const { waitForServer, rebuildProgress, lineSplitter, outputTail } = require("./api-wait");
+const stopDatabase = () => stopOwnDatabase({
+  instance: pgInstance,
+  pgCtl: pgCtlPath,
+  dataDir: pgDataDir,
+  run: (bin, args) => new Promise((resolve, reject) => childProcess.execFile(
+    bin, args, { timeout: 15000, windowsHide: true }, (err) => (err ? reject(err) : resolve()))),
 });
+// Stops the servers and then the database, once; every way the app exits waits for it.
+const lifecycle = createShutdown({ children: () => [apiProcess, uiProcess], stopDatabase });
 const {
   dbModeDecision,
   applyDbModePersist,
@@ -253,24 +261,24 @@ const {
   PREFLIGHT_UNREACHABLE,
 } = require("./db-mode");
 const { migrateArgs } = require("./migrate_cmd");
-const { compatibilityArgs, mayOpenData } = require("./compatibility");
+const { compatibilityArgs, mayOpenData, updateOfferView } = require("./compatibility");
 const { openData, reopenData } = require("./boot");
-const { writeConfig: writeLockedConfig } = require("./config-writer");
+const { writeConfig: writeLockedConfig, readRaw: readRawConfig } = require("./config-writer");
 const { serveUpdateState } = require("./update-state");
 const { translator } = require("./locale");
 const { startupDeelevation, relaunchThroughExplorer } = require("./deelevation");
-const { windowsStartFailure, clusterStartFailure, logSince } = require("./windows-start-errors");
+const { startFailure, clusterStartFailure } = require("./windows-start-errors");
 const { initialiseClusterOnce, postgresPaths } = require("./windows-initdb");
 
 // ── Utilities ────────────────────────────────────────────────────────────────
 
-/** Find a free TCP port. */
-function getFreePort() {
+/** Find a free TCP port other than `taken`, one already set aside for another server. */
+function getFreePort(taken = null) {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
     srv.listen(0, "127.0.0.1", () => {
       const { port } = srv.address();
-      srv.close(() => resolve(port));
+      srv.close(() => resolve(port === taken ? getFreePort(taken) : port));
     });
     srv.on("error", reject);
   });
@@ -285,14 +293,26 @@ function portOpen(port) {
   });
 }
 
-/** Poll until a TCP port accepts connections (max `attempts` × `intervalMs`), or until
- *  `hasExited` says the server that should open it is gone. */
-function waitForPort(port, { attempts = 60, intervalMs = 500, hasExited = () => false } = {}) {
+/** Whether the UI server on this port gives its health answer, which it does once both
+ *  it and the API can serve pages. */
+function uiHealthy(port) {
+  return new Promise((resolve) => {
+    const req = http.get(`http://127.0.0.1:${port}/health`, { timeout: 5000 }, (res) => {
+      res.resume();
+      resolve(res.statusCode === 200);
+    });
+    req.once("timeout", () => req.destroy(new Error("timed out")));
+    req.once("error", () => resolve(false));
+  });
+}
+
+/** Poll until a TCP port accepts connections (max `attempts` × `intervalMs`). */
+function waitForPort(port, { attempts, intervalMs = 500 }) {
   return new Promise((resolve, reject) => {
     let tries = 0;
     const check = async () => {
       if (await portOpen(port)) resolve();
-      else if (hasExited() || ++tries >= attempts) reject(new Error(`Port ${port} never opened`));
+      else if (++tries >= attempts) reject(new Error(`Port ${port} never opened`));
       else setTimeout(check, intervalMs);
     };
     check();
@@ -339,21 +359,27 @@ function pythonBin() {
 /**
  * The user's private ASCII folder under ProgramData, made or checked by
  * win_restricted_launch.py --private-dir. Throws a message the user can act on
- * when the folder there is not the user's own.
+ * when that folder cannot be used.
  */
 function windowsPrivateRoot() {
   const parent = process.env.ProgramData;
   if (!parent) throw new Error("Windows did not say where its ProgramData folder is, so Celerp cannot set up its database.");
   const r = childProcess.spawnSync(pythonBin(), ["-I", RESTRICTED_LAUNCHER, "--private-dir", parent, "Celerp-"],
-    { encoding: "utf8", env: { ...process.env, PYTHONIOENCODING: "utf-8" }, timeout: 30000 });
+    { encoding: "utf8", env: { ...process.env, PYTHONIOENCODING: "utf-8" }, timeout: 5 * 60 * 1000 });
   if (r.status === 0) return r.stdout.trim();
+  // A slow disk on a first start, not a refusal: nothing is known to be wrong with the folder.
+  if (r.error?.code === "ETIMEDOUT") throw new Error("Windows took too long to prepare Celerp's folder. Start Celerp again.");
   const reason = (r.stderr || r.error?.message || `exit code ${r.status}`).replace(/^win_restricted_launch:\s*/, "").trim();
-  // The user's own folder that other accounts can open (private_dir_problem) may hold
-  // the database; any other folder there is not Celerp's.
-  const advice = reason.endsWith("can be opened by other accounts")
-    ? "It may hold your database, so do not delete it: ask whoever manages this PC to remove " +
-      "every other account's access to it, then start Celerp again."
-    : "Ask whoever manages this PC to remove that folder, then start Celerp again. Your data is not affected.";
+  // Only a file in the folder's place (private_dir_problem) is sure to hold no database.
+  let advice = "It may hold your database, so do not delete it. Start Celerp again. If this message comes " +
+    "back, ask whoever manages this PC to make your account the owner of that folder and the only " +
+    "account with access to it. If the folder is not yours, ask them to rename it instead.";
+  if (reason.endsWith("can be opened by other accounts")) {
+    advice = "It may hold your database, so do not delete it: ask whoever manages this PC to remove " +
+      "every other account's access to it, then start Celerp again.";
+  } else if (reason.endsWith("is not a folder")) {
+    advice = "Ask whoever manages this PC to remove that file, then start Celerp again. Your data is not affected.";
+  }
   throw new Error(
     `Celerp keeps its database in a folder under ${parent}, because your Windows account name has ` +
     `letters the database cannot read, and it cannot use that folder: ${reason}. ${advice}`);
@@ -389,8 +415,9 @@ function pgDataDir() {
 }
 
 // Windows-only first-boot initdb that mirrors embedded-postgres's initialise()
-// (same args/auth so the cluster is identical and .start() can connect), but with
-// stdio disabled so initdb's stderr cannot fill an unread pipe and deadlock.
+// (same args/auth so the cluster is identical and .start() can connect), but reads all
+// of initdb's output, so it cannot fill an unread pipe and deadlock. The output is kept
+// in memory to explain a failure: on a full disk the log cannot hold it.
 // initialiseClusterOnce runs it into a setup folder that is moved into place only
 // on success, so a setup cut short is run again on the next start.
 async function initialisePostgresWindows(password) {
@@ -403,9 +430,7 @@ async function initialisePostgresWindows(password) {
     // Next to the target, so its path is one initdb can read too.
     const pwfile = path.join(path.dirname(target), `pg-pwfile-${process.pid}`);
     fs.writeFileSync(pwfile, `${password}\n`);
-    // Only this run's part of the log is read back to explain a failure.
-    const offset = fs.existsSync(logPath) ? fs.statSync(logPath).size : 0;
-    const out = fs.openSync(logPath, "a");
+    const output = outputTail();
     try {
       await new Promise((resolve, reject) => {
         const proc = _spawn(initdbBin, [
@@ -419,17 +444,19 @@ async function initialisePostgresWindows(password) {
           "--encoding=UTF8",
           "--no-locale",
           "-L", path.join(nativeDir, "share"),
-        ], { stdio: ["ignore", out, out], env: { ...process.env } });
+        ], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env } });
+        const keep = (d) => { output.add(d.toString()); trace(d.toString().trimEnd()); };
+        proc.stdout.on("data", keep);
+        proc.stderr.on("data", keep);
         proc.on("error", (e) => { trace("initdb spawn error: " + e.message); reject(e); });
-        proc.on("exit", (code) => {
+        proc.on("close", (code) => {
           trace("initdb exit code=" + code);
           if (code === 0) { resolve(); return; }
-          const known = windowsStartFailure({ exitCode: code, output: logSince(logPath, offset) });
+          const known = startFailure({ exitCode: code, output: output.text(), folder: dataDir });
           reject(new Error(known ?? `initdb exited with code ${code}`));
         });
       });
     } finally {
-      try { fs.closeSync(out); } catch { /* ignore */ }
       try { fs.rmSync(pwfile, { force: true }); } catch { /* ignore */ }
     }
   };
@@ -463,7 +490,27 @@ function serverCommand(asgiApp, port) {
   return [command, [...prefix, ...serverArgs(asgiApp, port)]];
 }
 
-async function startPostgres(dbPort) {
+/**
+ * Give the bundled cluster, which is stopped, a new password and keep it for the next
+ * starts. Its files are the user's own, so Postgres's single-user mode opens it without
+ * the lost password; it listens on no port, and the books are left as they are. The
+ * password goes in on stdin, where no other program sees it, and is kept only once the
+ * cluster has it: a reset cut short is done again by the next start.
+ */
+function resetBundledDbPassword(dataDir) {
+  const password = require("crypto").randomBytes(24).toString("hex");
+  const postgres = path.join(path.dirname(pgCtlPath()), process.platform === "win32" ? "postgres.exe" : "postgres");
+  const [command, ...args] = [...restrictedLauncher(), postgres, "--single", "-D", dataDir, "postgres"];
+  const r = childProcess.spawnSync(command, args, { input: `ALTER ROLE celerp PASSWORD '${password}';\n`,
+    encoding: "utf8", windowsHide: true, timeout: 5 * 60 * 1000 });
+  if (r.status !== 0) {
+    const output = r.stderr || r.error?.message || `exit code ${r.status}`;
+    throw new Error(startFailure({ exitCode: r.status, output, folder: dataDir }) ?? clusterStartFailure(dataDir, output));
+  }
+  _storeDbPassword(password);
+}
+
+async function startPostgres(dbPort, { passwordReset = false } = {}) {
   const dataDir = pgDataDir();
   fs.mkdirSync(dataDir, { recursive: true });
   fs.mkdirSync(LOG_DIR, { recursive: true });
@@ -497,17 +544,25 @@ async function startPostgres(dbPort) {
     // First boot: create the cluster. On Windows we initialise it ourselves (see
     // initialisePostgresWindows) because embedded-postgres is ESM and imports the
     // builtin child_process.spawn — our spawn wrapper can't reach it — and its
-    // initialise() leaves initdb's stderr unread, which deadlocks initdb on
-    // Windows (tiny pipe buffer). Both paths run only when PG_VERSION is absent.
-    await (process.platform === "win32"
-      ? initialisePostgresWindows(dbPassword)
-      : pgInstance.initialise());
+    // initialise() cannot set the cluster up in a folder that is moved into place.
+    // Both paths run only when PG_VERSION is absent.
+    try {
+      await (process.platform === "win32"
+        ? initialisePostgresWindows(dbPassword)
+        : pgInstance.initialise());
+    } catch (e) {
+      // An error with a code comes from a file initialise() writes itself, and does not say
+      // which; initdb's own errors come without one. On Windows every file is beside dataDir.
+      const folder = process.platform !== "win32" && e?.code ? undefined : dataDir;
+      const known = startFailure({ output: `${pgOutput.text()}\n${e?.message ?? e}`, folder });
+      throw known ? new Error(known) : e;
+    }
   }
   try {
     await pgInstance.start();
   } catch (e) {
     // start() rejects without a reason when postgres exits before it is ready.
-    const known = windowsStartFailure({ exitCode: pgInstance.process?.exitCode, output: pgOutput.text() });
+    const known = startFailure({ exitCode: pgInstance.process?.exitCode, output: pgOutput.text(), folder: dataDir });
     if (known) throw new Error(known);
     // Anything else on Windows: say where the database is and that it was left
     // alone, never remove it (the message tells an unfinished one from a used one).
@@ -517,7 +572,17 @@ async function startPostgres(dbPort) {
 
   // Create database if it doesn't exist yet
   const client = pgInstance.getPgClient();
-  await client.connect();
+  try {
+    await client.connect();
+  } catch (e) {
+    if (e.code !== WRONG_PASSWORD) throw e;
+    if (passwordReset) throw new Error(clusterStartFailure(dataDir, e.message));
+    // On Windows the cluster can be outside DATA_DIR (windowsPgPaths), so it outlives the
+    // password when that folder is removed or replaced. It may be the user's only books.
+    await stopDatabase();
+    resetBundledDbPassword(dataDir);
+    return startPostgres(dbPort, { passwordReset: true });
+  }
   try {
     await client.query("CREATE DATABASE celerp;");
   } catch (e) {
@@ -528,9 +593,15 @@ async function startPostgres(dbPort) {
   }
 }
 
+/** Whether the database is the one this app runs, for celerp/db_url.py. */
+function bundledDbEnv() {
+  return { CELERP_DB_BUNDLED: pgInstance ? "1" : "" };
+}
+
 function databaseCommandEnv(dbUrl) {
   return {
     ...process.env,
+    ...bundledDbEnv(),
     // Force UTF-8 file I/O — Windows defaults to cp1252, which crashes on the
     // app's UTF-8 data files (locales, config). Harmless on macOS/Linux.
     PYTHONUTF8: "1",
@@ -588,9 +659,32 @@ let refusal = null;
 async function showRefusalScreen(view) {
   refusal = view;
   updateState.downloadOnlyFrom(view.recorded);
-  await mainWindow.loadFile(LOADING_PAGE); // its did-finish-load draws the screen
+  if (mainWindow) await mainWindow.loadFile(LOADING_PAGE); // its did-finish-load draws the screen
+  else createWindow();
   mainWindow.show();
   configureAutoUpdater();
+}
+
+// Whether a newer version is out, asked for a few seconds at most: a copy that is offline
+// or cannot update itself goes on as if there were none.
+async function newerVersionOut() {
+  if (!app.isPackaged || refusal) return false;
+  let timer;
+  const tooLate = new Promise((resolve) => { timer = setTimeout(resolve, 5000, false); });
+  try {
+    configureAutoUpdater();
+    return await Promise.race([updateState.find(), tooLate]);
+  } catch (err) {
+    console.error("[updater] could not look for a newer version:", err?.message ?? String(err));
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function updateOffer(words) {
+  const t = translator(path.join(APP_DIR, "ui", "locales"), app.getLocale());
+  return updateOfferView(words(t), t, process.platform === "win32");
 }
 
 // While this copy is refused, every page the window loads ends on the refusal screen:
@@ -713,7 +807,7 @@ function serverEnv(dbUrl, cfg) {
     // Scrub Python environment variables that the user's shell may have set
     // (pyenv, conda, Homebrew, virtualenv). If inherited, they redirect the
     // bundled standalone Python to the wrong stdlib and crash uvicorn before
-    // it ever binds a port. This is the cause of "Port N never opened" when
+    // it ever binds a port. This stopped the servers when
     // launching a notarized app from the terminal (Finder launch gets a clean
     // environment and never triggers this).
     PYTHONHOME: undefined,
@@ -723,6 +817,7 @@ function serverEnv(dbUrl, cfg) {
     CONDA_DEFAULT_ENV: undefined,
     PYTHONUTF8: "1",  // UTF-8 file I/O on Windows (cp1252 default crashes on UTF-8 data)
     DATABASE_URL: dbUrl,
+    ...bundledDbEnv(),
     JWT_SECRET: getOrCreateJwtSecret(),
     PYTHONPATH: `${APP_DIR}${path.delimiter}${MODULE_DIR}`,
     MODULE_DIR: MODULE_DIR,
@@ -737,6 +832,8 @@ function serverEnv(dbUrl, cfg) {
     // server picks the desktop's update texts and Settings cards by it.
     CELERP_INSTALL_CHANNEL: "electron",
     CELERP_API_PORT: String(apiPort),
+    // Where both reach the API: the UI for every page, the API for a module's own api_request.
+    API_URL: `http://127.0.0.1:${apiPort}`,
     CELERP_UI_PORT: String(uiPort),
     CELERP_PG_BIN_DIR: pgBinDir(),
     ...resolveStorageEnv(cfg),
@@ -758,8 +855,11 @@ function withdrawApiPort() {
   try { fs.rmSync(path.join(DATA_DIR, "api-port"), { force: true }); } catch { /* non-fatal */ }
 }
 
+// Shown when a server takes more than a moment to start.
+const STILL_STARTING = "Still starting. The first start after installing or updating Celerp can take a few minutes.";
+
 function startApi(dbUrl, cfg) {
-  return new Promise(async (resolve, reject) => {
+  return new Promise((resolve, reject) => {
     // A port left by the API before this one (a previous session, or one that
     // stopped without the app seeing it) is not this API's: see publishApiPort.
     withdrawApiPort();
@@ -811,12 +911,13 @@ function startApi(dbUrl, cfg) {
       exited = true;
       if (code !== 0 && code !== null) reject(new Error(`API process exited (code ${code}). Full log: ${logFile}\n${output.text()}`));
     });
-    waitForApi({
-      isOpen: () => portOpen(apiPort),
+    waitForServer({
+      server: "The API",
+      isReady: () => portOpen(apiPort),
       hasExited: () => exited,
       lastProgressAt: () => progressAt,
       onSlow: () => {
-        if (!progressAt) setLoadingStatus("Still starting. The first start after an update can take a few minutes for a large company.");
+        if (!progressAt) setLoadingStatus(STILL_STARTING);
       },
     }).then(resolve).catch((e) =>
       reject(new Error(`${e.message} (port ${apiPort}). Full log: ${logFile}\n${output.text()}`))
@@ -833,9 +934,9 @@ function serverArgs(asgiApp, port) {
 }
 
 function startUi(dbUrl, cfg) {
-  return new Promise(async (resolve, reject) => {
+  return new Promise((resolve, reject) => {
     // uiPort is pre-allocated by the caller; no need to allocate here.
-    const env = { ...serverEnv(dbUrl, cfg), API_URL: `http://127.0.0.1:${apiPort}` };
+    const env = serverEnv(dbUrl, cfg);
     uiProcess = spawn(...serverCommand("ui.app:app", uiPort), { cwd: APP_DIR, env, stdio: "pipe" });
     const uiLog = openProcessLog("ui.log");
     const logFile = path.join(LOG_DIR, "ui.log");
@@ -850,8 +951,18 @@ function startUi(dbUrl, cfg) {
       exited = true;
       if (code !== 0 && code !== null) reject(new Error(`UI process exited (code ${code}). Full log: ${logFile}\n${output.text()}`));
     });
-    waitForPort(uiPort, { hasExited: () => exited }).then(resolve).catch(() =>
-      reject(new Error(`UI port ${uiPort} never opened. Full log: ${logFile}\n${output.text()}`))
+    // The UI cannot become ready once the API it reads from is gone.
+    const api = apiProcess;
+    const apiStopped = () => api?.exitCode != null || api?.signalCode != null;
+    waitForServer({
+      server: "The UI server",
+      isReady: () => uiHealthy(uiPort),
+      hasExited: () => exited || apiStopped(),
+      onSlow: () => setLoadingStatus(STILL_STARTING),
+    }).then(resolve).catch((e) =>
+      reject(new Error(apiStopped()
+        ? `The API stopped while the UI server was starting. Full log: ${path.join(LOG_DIR, "api.log")}`
+        : `${e.message} (port ${uiPort}). Full log: ${logFile}\n${output.text()}`))
     );
   });
 }
@@ -870,6 +981,8 @@ function openProcessLog(name) {
       if (fs.existsSync(logPath)) fs.renameSync(logPath, `${logPath}.prev`);
     } catch { /* non-fatal */ }
     const s = fs.createWriteStream(logPath, { flags: "w" });
+    // a write that fails later (a full disk) costs the log, never the app
+    s.on("error", (e) => console.warn(`Could not write log ${name}: ${e.message}`));
     s.write(`=== ${name} — ${new Date().toISOString()} ===\n`);
     return s;
   } catch (e) {
@@ -883,30 +996,68 @@ function getOrCreateJwtSecret() {
   const secretPath = path.join(DATA_DIR, ".jwt_secret");
   fs.mkdirSync(DATA_DIR, { recursive: true });
   if (fs.existsSync(secretPath)) {
-    return fs.readFileSync(secretPath, "utf8").trim();
+    const saved = fs.readFileSync(secretPath, "utf8").trim();
+    if (saved) return saved;   // a full disk can leave the file empty
   }
   const secret = require("crypto").randomBytes(32).toString("hex");
   fs.writeFileSync(secretPath, secret, { mode: 0o600 });
   return secret;
 }
 
-/** Read persisted config (external DB, storage, feature flags). */
+const DEFAULT_CONFIG = {
+  db_mode: "local",
+  external_db_url: "",
+  storage_mode: "local",
+  storage_s3_endpoint: "",
+  storage_s3_bucket: "",
+  storage_s3_access_key: "",
+  storage_s3_secret_key: "",
+  feature_flags: { external_db: false, external_storage: false, grace_period_ends: null },
+};
+
+/**
+ * Read persisted config (external DB, storage, feature flags). Only a missing file is
+ * a fresh install; a file that cannot be read throws, since it may name another database.
+ */
 function readConfig() {
-  const defaults = {
-    db_mode: "local",
-    external_db_url: "",
-    storage_mode: "local",
-    storage_s3_endpoint: "",
-    storage_s3_bucket: "",
-    storage_s3_access_key: "",
-    storage_s3_secret_key: "",
-    feature_flags: { external_db: false, external_storage: false, grace_period_ends: null },
-  };
-  if (!fs.existsSync(CONFIG_PATH)) return defaults;
-  try {
-    return { ...defaults, ...JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8")) };
-  } catch {
-    return defaults;
+  return { ...DEFAULT_CONFIG, ...readRawConfig(CONFIG_PATH) };
+}
+
+/**
+ * readConfig at startup, asking the person what to do for as long as the file cannot be
+ * read. Continuing with this computer's data keeps the file under another name, so its
+ * choices can still be recovered. Returns null when they choose to quit.
+ */
+function readConfigOrAsk() {
+  for (;;) {
+    try {
+      return readConfig();
+    } catch (err) {
+      const choice = dialog.showMessageBoxSync({
+        type: "warning",
+        title: "Settings Could Not Be Read",
+        message: "Celerp could not read the settings that say where your data is kept.",
+        detail:
+          `${CONFIG_PATH}\n${err.message}\n\n` +
+          "If your data is on this computer, as it is unless you connected Celerp to another database " +
+          "or to online file storage, you can continue with it.\n\n" +
+          "If you did connect one, try again. If that does not help, quit and contact support: " +
+          "continuing would open the data on this computer instead. Nothing has been changed.",
+        buttons: ["Try again", "Continue with the data on this computer", "Quit"],
+        defaultId: 0,
+        cancelId: 2,
+      });
+      if (choice === 2) return null;
+      if (choice === 1) {
+        try {
+          fs.renameSync(CONFIG_PATH, `${CONFIG_PATH}.unreadable-${Date.now()}`);
+        } catch (renameErr) {
+          // The file stays where it is, and the next start asks again.
+          console.error("[db-mode] could not set the config aside:", renameErr.message);
+        }
+        return { ...DEFAULT_CONFIG };
+      }
+    }
   }
 }
 
@@ -1332,24 +1483,24 @@ async function _doUninstallDeleteData() {
   app.quit();
 }
 
-/**
- * Show an error to the user. Strips verbose Alembic INFO/DEBUG noise so only
- * the actual failure is visible. Uses a scrollable BrowserWindow instead of
- * the native showErrorBox (which clips on macOS with no scroll). Resolves once
- * the user has closed it, so a caller that quits next never closes it unseen.
- */
-function showError(title, rawMessage) {
-  // Never render a blank / "undefined" dialog — fall back to pointing at the logs.
+/** What an error says to the user: without Alembic's INFO/DEBUG lines, and never blank. */
+function errorText(rawMessage) {
   let raw = rawMessage == null ? "" : String(rawMessage);
   if (raw.trim() === "") {
     raw = `Celerp could not start and no error detail was captured.\n\nCheck the logs in:\n${LOG_DIR}`;
   }
   // Strip alembic INFO/DEBUG lines — keep WARNING/ERROR and anything after them.
-  const lines = raw.split("\n");
-  const filtered = lines.filter((l) => !/^\s*(INFO|DEBUG)\s+\[/.test(l));
+  const filtered = raw.split("\n").filter((l) => !/^\s*(INFO|DEBUG)\s+\[/.test(l));
   // If filtering left nothing meaningful, fall back to raw (avoid blank dialog).
-  const message = filtered.join("\n").trim() || raw;
+  return filtered.join("\n").trim() || raw;
+}
 
+/**
+ * Show an error (errorText) to the user. Uses a scrollable BrowserWindow instead of
+ * the native showErrorBox (which clips on macOS with no scroll). Resolves once
+ * the user has closed it, so a caller that quits next never closes it unseen.
+ */
+function showError(title, message) {
   // Short messages: native box is fine (no clipping risk).
   if (message.length < 400 && !message.includes("\n")) {
     dialog.showErrorBox(title, message);
@@ -1396,9 +1547,34 @@ function showError(title, rawMessage) {
   return closed;
 }
 
-/** Shows an error (showError), then quits once the user has closed it. */
-function failAndQuit(title, err) {
-  return showError(title, err?.message ?? String(err)).then(() => app.quit());
+/** What a failed start says to the user: the known reason when there is one, else the error itself. */
+function startErrorText(err) {
+  const error = errorText(err?.message ?? String(err));
+  const fromDatabase = /DiskFull/.test(error);
+  // A database on another server reports the disk of that server, not one here.
+  if (fromDatabase && !pgInstance) return error;
+  return startFailure({ output: error, folder: fromDatabase ? pgDataDir() : undefined }) ?? error;
+}
+
+/**
+ * Shows an error, then quits once the user has closed it. When a newer version is out, the
+ * error comes with Update Celerp: the fault may already be repaired, and a Celerp that cannot
+ * start has no other place to say so.
+ */
+async function failAndQuit(title, err) {
+  const error = startErrorText(err);
+  try {
+    if (!lifecycle.stopping && await newerVersionOut()) {
+      await lifecycle.shutdown();
+      await showRefusalScreen(updateOffer((t) => ({
+        message: `${title}\n\n${error}`, detail: t("shell.update_newer_available"), quit: t("btn.close") })));
+      return;
+    }
+  } catch (offerErr) {
+    console.error("[updater] could not offer an update:", offerErr?.message ?? String(offerErr));
+  }
+  await showError(title, error);
+  app.quit();
 }
 
 function createWindow() {
@@ -1492,6 +1668,13 @@ ipcMain.on("restart-app", () => fullRelaunch(app, process.argv));
 
 // quit-app: the refusal screen's Quit. Closing the window would only hide it on macOS.
 ipcMain.on("quit-app", () => app.quit());
+
+// open-external: window.celerp.openExternal() opens a web address in the system
+// browser (Google sign-in refuses to run inside an app window). Same rule as the
+// window's own links: an email link opens the mail app and any other scheme is dropped.
+ipcMain.handle("open-external", (_event, url) => {
+  if (classifyNavigation(url, uiPort, formerUiPorts) === "external") return shell.openExternal(url);
+});
 
 // get-version: renderer fetches the current app version
 ipcMain.handle("get-version", () => app.getVersion());
@@ -1637,7 +1820,11 @@ app.whenReady().then(async () => {
     }
 
     const dbPort = await getFreePort();
-    let cfg = readConfig();
+    let cfg = readConfigOrAsk();
+    if (!cfg) {
+      app.exit(0);
+      return;
+    }
     let dbConfig = resolveDatabaseConfig(dbPort, cfg);
     let storageDecision = storageModeDecision(cfg);
 
@@ -1657,7 +1844,11 @@ app.whenReady().then(async () => {
           // The refreshed flags were written to disk by the one Python writer;
           // re-read and recompute both decisions so the external resources open
           // with the renewed entitlement and nothing is persisted as local.
-          cfg = readConfig();
+          cfg = readConfigOrAsk();
+          if (!cfg) {
+            app.exit(0);
+            return;
+          }
           dbConfig = resolveDatabaseConfig(dbPort, cfg);
           storageDecision = storageModeDecision(cfg);
           resolved = true;
@@ -1703,6 +1894,7 @@ app.whenReady().then(async () => {
       startPostgres: dbConfig.useBundledPg && (async () => {
         setLoadingStatus("Starting database…");
         await startPostgres(dbPort);
+        dbConfig.url = resolveDatabaseConfig(dbPort, cfg).url; // the start may have set a new password
       }),
       // An older copy (an old installer or download run again) must not open data a
       // newer Celerp has used: its migrations and module seeding would rewind it.
@@ -1737,7 +1929,7 @@ app.whenReady().then(async () => {
         // pin the API port; unset -> a free port, i.e. unchanged behavior for users.
         const _pinApi = parseInt(process.env.CELERP_API_PORT || "", 10);
         apiPort = Number.isInteger(_pinApi) && _pinApi > 0 ? _pinApi : await getFreePort();
-        uiPort = await getFreePort();
+        uiPort = await getFreePort(apiPort);
         setLoadingStatus("Starting API server…");
         await startApi(dbConfig.url, cfg);
       },
@@ -1748,6 +1940,16 @@ app.whenReady().then(async () => {
     });
     if (!opened) return;
 
+    // A restart picks up saved changes; while the file cannot be read, the servers come
+    // back with the choices they were running with.
+    const latestConfig = () => {
+      try {
+        cfg = readConfig();
+      } catch (err) {
+        console.error("[db-mode] config unreadable, keeping the last one:", err.message);
+      }
+      return cfg;
+    };
     watchForRestart(dbConfig.url, {
       getApiProcess: () => apiProcess,
       getUiProcess: () => uiProcess,
@@ -1764,12 +1966,12 @@ app.whenReady().then(async () => {
           runMigrations: () => runMigrations(url),
           startApi: async () => {
             apiPort = await getFreePort();
-            uiPort = await getFreePort();
-            await startApi(url, readConfig());
+            uiPort = await getFreePort(apiPort);
+            await startApi(url, latestConfig());
           },
         });
       },
-      startUi: (url) => startUi(url, readConfig()),
+      startUi: (url) => startUi(url, latestConfig()),
       // Sentinel must live next to PYTHON_CONFIG_PATH so Python's config_path().parent
       // resolves to the same directory that Electron watches.
       sentinelPath: path.join(path.dirname(PYTHON_CONFIG_PATH), ".restart_requested"),

@@ -136,21 +136,21 @@ def test_the_open_list_follows_the_field_when_content_loads_above_it(page, state
 
 
 def test_the_open_list_follows_the_field_when_a_notice_shows_above_it(page, statement_url):
-    """The system health notice is shown by script once its check answers, which can be
-    after the list opened. Nothing is swapped in, but the field still moves down. The check
-    is held until the page has settled and the list is open, then answers that disk space is
-    low, and the list must follow the field once the notice script has shown the notice."""
+    """The backup notice is shown by script once its check answers, which can be after the
+    list opened. Nothing is swapped in, but the field still moves down. The check is held
+    until the page has settled and the list is open, then answers that a backup is running,
+    and the list must follow the field once the notice script has shown the notice."""
     held = []
-    page.route("**/health/system", lambda route: held.append(route))
-    with page.expect_request(lambda r: r.url.endswith("/health/system")):
+    page.route("**/backup/active", lambda route: held.append(route))
+    with page.expect_request(lambda r: r.url.endswith("/backup/active")):
         page.goto(statement_url, wait_until="load")
     page.wait_for_function(_SETTLED)
     page.locator(".combobox-wrap[data-multiple] .combobox-input").first.click()
     page.wait_for_selector(".combobox-list.open", timeout=3000)
     offset = page.evaluate(_LIST_OFFSET)
     assert len(held) == 1, held
-    held[0].fulfill(json={"overall": "warning", "disk": {"status": "warning", "message": "Disk space is low."}})
-    page.wait_for_function("document.getElementById('sys-health-banner').style.display === 'flex'", timeout=3000)
+    held[0].fulfill(json={"active": True})
+    page.wait_for_function("document.getElementById('backup-progress-banner').style.display === 'flex'", timeout=3000)
     page.wait_for_function(f"Math.abs({_LIST_OFFSET} - {offset}) < 1", timeout=3000)
 
 

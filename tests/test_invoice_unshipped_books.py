@@ -18,10 +18,10 @@ from test_money_stock_and_contact_invariants import _account_net
 pytestmark = pytest.mark.asyncio
 
 
-async def _lot(client, auth, sku: str, qty: float, cost_total: float) -> str:
+async def _lot(client, auth, sku: str, qty: float, cost_total: float, **fields) -> str:
     r = await client.post("/items", headers=auth["headers"], json={
         "sku": sku, "name": "Lot", "quantity": qty, "sell_by": "piece", "status": "available",
-        "cost_total": cost_total})
+        "cost_total": cost_total, **fields})
     assert r.status_code == 200, r.text
     return r.json()["id"]
 

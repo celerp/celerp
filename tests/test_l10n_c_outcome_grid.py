@@ -555,6 +555,36 @@ async def test_return_waits_for_an_accepted_invoice_the_books_refused(client, se
     assert ok(await post(client, auth, f"{path}/file", {"idempotency_key": uuid.uuid4().hex, "digest": prepared["digest"]}))["status"] == "filed"
 
 
+async def test_return_waits_for_a_cancelled_invoice_the_books_did_not_void(client, session, zz_modules, data_dir,
+                                                                           _authority):
+    """An invoice the authority cancelled while a payment on it kept the books from voiding it is
+    still in the books, so the return of its period is refused naming it, on its page too. Once the
+    payment and then the invoice are voided, its 100 and 12 of tax leave the period and the return files."""
+    from ui.i18n import t
+    auth, _g, loc = await _setup(client, session)
+    doc_id = await _issued(client, auth, loc, issue_date="2026-09-10")
+    r = await post(client, auth, f"/docs/{doc_id}/void", {"reason": "Wrong buyer"})
+    assert r.status_code == 200 and r.json()["cancelling"], r.text
+    ok(await pay(client, auth, doc_id, 10.0, date="2026-09-20"))
+    await _run()
+    document = await get(client, auth, doc_id)
+    facts = document["legal_facts"]
+    assert document["status"] != "void" and facts["cancelled"] and facts["void_refused"], document
+    path = "/tax-returns/2550Q/2026-Q3"
+    prepared = ok(await post(client, auth, f"{path}/prepare"))
+    assert prepared["fileable"] is False and prepared["in_flight"] == [facts["number"]], prepared
+    page = (await ui(auth, "GET", "/reports/tax-returns/2550Q/2026-Q3")).text
+    assert t("tax_return.next_in_flight", refs=facts["number"]) in page
+    refused = await post(client, auth, f"{path}/file", {"idempotency_key": uuid.uuid4().hex, "digest": prepared["digest"]})
+    assert refused.status_code == 409 and refused.json()["detail"]["params"]["refs"] == facts["number"], refused.text
+    ok(await post(client, auth, f"/docs/{doc_id}/void-payment", {"payment_index": 0}))
+    ok(await post(client, auth, f"/docs/{doc_id}/void", {"reason": "Wrong buyer"}))
+    assert (await get(client, auth, doc_id))["status"] == "void"
+    prepared = ok(await post(client, auth, f"{path}/prepare"))
+    assert prepared["in_flight"] == [] and all((b["base"], b["tax"]) == (0.0, 0.0) for b in prepared["boxes"]), prepared
+    assert ok(await post(client, auth, f"{path}/file", {"idempotency_key": uuid.uuid4().hex, "digest": prepared["digest"]}))["status"] == "filed"
+
+
 @pytest.mark.parametrize("journey", ["unanswered", "posting refused", "amendment"])
 async def test_a_return_is_shown_fileable_only_when_its_submission_is_allowed(client, session, zz_modules, data_dir,
                                                                             _authority, journey):

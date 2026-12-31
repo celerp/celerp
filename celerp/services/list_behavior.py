@@ -76,8 +76,8 @@ LIST_BEHAVIOR: dict[str, ListBehavior] = {
     ),
     "transfer": ListBehavior(
         label="Transfer Order", money=False, finalize_label="Issue", finalize_milestone="issued_at",
-        # No closing terminal: a finalized transfer's action is "Move all to <location>", which moves
-        # stock and stays finalized (repeatable). Handled in the UI/route, not as a close.
+        # Issue holds the goods; Receive moves them to the destination and closes the list as
+        # received. It has its own route (/move), so no terminal is declared here.
         terminal=(),
         scan_finalized="noop",
     ),
@@ -116,6 +116,27 @@ LIST_TYPES: tuple[str, ...] = tuple(LIST_BEHAVIOR.keys())
 _RESULT_STATUSES = frozenset({"converted", "stock_adjusted", "received", "expired", "written_off"})
 
 
+# How a line names its item to a person, copied from the item.
+LINE_NAME_FIELDS: tuple[str, ...] = ("sku", "name", "barcode")
+
+# Internal stock documents: no customer, on screen or on paper.
+LIST_TYPES_WITHOUT_CUSTOMER: frozenset[str] = frozenset({"transfer", "audit", "writeoff"})
+
+
+def goods_locations(state: dict, lines: list[dict], items: dict[str, dict]) -> list[str]:
+    """The ids of the locations a stock list's goods are in, or left when it was received: a stock
+    count's own location, else each line's recorded origin or its item's location. The items of
+    a received transfer may have gone on since, so only the recorded origin tells where it began."""
+    if state.get("location_id"):
+        return [state["location_id"]]
+    if state.get("result") == "received":
+        items = {}
+    found = (line.get("from_location_id")
+             or (items.get(line.get("item_id") or line.get("entity_id") or "") or {}).get("location_id")
+             for line in lines)
+    return [loc for loc in dict.fromkeys(found) if loc]
+
+
 def behavior(list_type: str | None) -> ListBehavior:
     return LIST_BEHAVIOR.get(list_type or DEFAULT_LIST_TYPE, LIST_BEHAVIOR[DEFAULT_LIST_TYPE])
 
@@ -134,8 +155,8 @@ class ScanBehavior:
     # its sell quantity where `sell_qty`), a lot that may not be split takes all it has on hand. A scanned lot by `unstocked`:
     #   refuse    nothing on hand is reported, and no line takes more than is on hand (goods
     #             leaving stock)
-    #   one       nothing on hand is taken at one (goods bought in, or offered before they are
-    #             stocked)
+    #   one       nothing on hand is taken at one (goods bought in, or offered or ordered made
+    #             before they are stocked)
     #   snapshot  every lot takes its on-hand as it stands, zero included (a stock count)
     unstocked: str = "refuse"
     # A repeat of a lot that may not be split, by `repeats`: refuse reports it as already on the
@@ -174,10 +195,10 @@ DOC_SCAN_BEHAVIOR: dict[str, ScanBehavior] = {
     "proforma": _DOC_SCAN_SALE,
     "subscription_invoice": _DOC_SCAN_SALE,
     "debit_note": _DOC_SCAN_SALE,
-    "production_order": _DOC_SCAN_SALE,
     "credit_note": ScanBehavior(finalized="noop", priced=True, lots="sold"),  # a return takes the sold lot
-    # A quote may offer goods not yet in stock.
-    "quotation": ScanBehavior(finalized="noop", priced=True, lots="consolidate", unstocked="one", sell_qty=True),
+    # A quote may offer goods not yet in stock, and a production order asks for goods to be made.
+    **dict.fromkeys(("quotation", "production_order"),
+                    ScanBehavior(finalized="noop", priced=True, lots="consolidate", unstocked="one", sell_qty=True)),
     # Goods being bought in: nothing need be on hand, and a repeat of a lot that may not be split
     # is another lot.
     **dict.fromkeys(sorted(PURCHASE_DOC_TYPES), _DOC_SCAN_BUY),

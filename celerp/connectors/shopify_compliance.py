@@ -161,12 +161,12 @@ async def reapply_erasures() -> None:
     Contacts was off for. Run after a company restore, after a System Recovery and at every
     start; erasing an erased contact changes nothing. One company's failure stops no other."""
     import logging
-    from celerp.db import SessionLocal
+    from celerp.db import SessionLocal, among
     async with SessionLocal() as session:
         ids = await erased_customers(session)
     if not ids:
         return
-    for company_id, customers in (await _holding(_import_key().in_([customer_key(i) for i in ids]))).items():
+    for company_id, customers in (await _holding(among(_import_key(), [customer_key(i) for i in ids]))).items():
         try:
             await _erase(company_id, customers)
         except Exception:  # noqa: BLE001 - the next pass retries

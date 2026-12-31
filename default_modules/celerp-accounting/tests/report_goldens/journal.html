@@ -54,6 +54,7 @@
     for(var i=0;i<acts.length;i++){if(acts[i].value===val)return acts[i];}return null;}
   function runAction(bar,a){
     var t=table(bar);if(!t||!a)return;var ids=checkedIds(t);if(!ids.length)return;
+    // Always asked: what a row can take may have changed since the page was drawn.
     if(a.confirm){var q=a.confirm.replace('{n}',ids.length);a=Object.assign({},a,{confirm:null});
       celerpConfirm(q).then(function(yes){if(yes)runAction(bar,a);});return;}
     if(a.method==='open'){celerpOpen(a.url+(a.url.indexOf('?')>=0?'&':'?')+'ids='+encodeURIComponent(ids.join(',')),'_blank');return;}
@@ -147,6 +148,7 @@
     for(var i=0;i<acts.length;i++){if(acts[i].value===val)return acts[i];}return null;}
   function runAction(bar,a){
     var t=table(bar);if(!t||!a)return;var ids=checkedIds(t);if(!ids.length)return;
+    // Always asked: what a row can take may have changed since the page was drawn.
     if(a.confirm){var q=a.confirm.replace('{n}',ids.length);a=Object.assign({},a,{confirm:null});
       celerpConfirm(q).then(function(yes){if(yes)runAction(bar,a);});return;}
     if(a.method==='open'){celerpOpen(a.url+(a.url.indexOf('?')>=0?'&':'?')+'ids='+encodeURIComponent(ids.join(',')),'_blank');return;}
@@ -211,14 +213,14 @@
         </tr>
       </thead>
       <tbody>
-        <tr class="data-row">
+        <tr id="je-je:manual:<uuid>" class="data-row">
           <td class="col-checkbox">
             <input type="checkbox" name="selected" value="je:manual:<uuid>" class="bulk-select">
           </td>
           <td class="cell--mono">2026-02-15</td>
           <td>Manual</td>
-          <td class="cell--muted">
-<span>Late delivery charge</span>          </td>
+          <td class="cell--muted cell--note">
+<span>Late delivery charge</span>           </td>
           <td class="cell--number"></td>
           <td class="cell--number"></td>
         </tr>
@@ -226,7 +228,7 @@
           <td class="col-checkbox"></td>
           <td></td>
           <td></td>
-          <td style="padding-left:2rem">1120 Accounts Receivable</td>
+          <td class="cell--note" style="padding-left:2rem">1120 Accounts Receivable</td>
           <td class="cell--number">฿15.00</td>
           <td class="cell--number"></td>
         </tr>
@@ -234,19 +236,19 @@
           <td class="col-checkbox"></td>
           <td></td>
           <td></td>
-          <td style="padding-left:2rem">4100 Sales Revenue</td>
+          <td class="cell--note" style="padding-left:2rem">4100 Sales Revenue</td>
           <td class="cell--number"></td>
           <td class="cell--number">฿15.00</td>
         </tr>
-        <tr class="data-row">
+        <tr id="je-je:auto:doc:<id>:fin" class="data-row">
           <td class="col-checkbox">
             <input type="checkbox" name="selected" value="je:auto:doc:<id>:fin" class="bulk-select">
           </td>
           <td class="cell--mono">2026-02-10</td>
           <td>
 <a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>          </td>
-          <td class="cell--muted">
-<span>Auto JE for INV-<ref> finalized</span>          </td>
+          <td class="cell--muted cell--note">
+<span>Auto JE for INV-<ref> finalized</span>           </td>
           <td class="cell--number"></td>
           <td class="cell--number"></td>
         </tr>
@@ -254,7 +256,7 @@
           <td class="col-checkbox"></td>
           <td></td>
           <td></td>
-          <td style="padding-left:2rem">1120 Accounts Receivable</td>
+          <td class="cell--note" style="padding-left:2rem">1120 Accounts Receivable</td>
           <td class="cell--number">฿30.00</td>
           <td class="cell--number"></td>
         </tr>
@@ -262,18 +264,18 @@
           <td class="col-checkbox"></td>
           <td></td>
           <td></td>
-          <td style="padding-left:2rem">4100 Sales Revenue</td>
+          <td class="cell--note" style="padding-left:2rem">4100 Sales Revenue</td>
           <td class="cell--number"></td>
           <td class="cell--number">฿30.00</td>
         </tr>
-        <tr class="data-row">
+        <tr id="je-je:manual:<uuid>" class="data-row">
           <td class="col-checkbox">
             <input type="checkbox" name="selected" value="je:manual:<uuid>" class="bulk-select">
           </td>
           <td class="cell--mono">2026-02-01</td>
           <td>Manual</td>
-          <td class="cell--muted">
-<span>February rent</span>          </td>
+          <td class="cell--muted cell--note">
+<span>February rent</span>           </td>
           <td class="cell--number"></td>
           <td class="cell--number"></td>
         </tr>
@@ -281,7 +283,7 @@
           <td class="col-checkbox"></td>
           <td></td>
           <td></td>
-          <td style="padding-left:2rem">6200 Rent</td>
+          <td class="cell--note" style="padding-left:2rem">6200 Rent</td>
           <td class="cell--number">฿25.00</td>
           <td class="cell--number"></td>
         </tr>
@@ -289,19 +291,19 @@
           <td class="col-checkbox"></td>
           <td></td>
           <td></td>
-          <td style="padding-left:2rem">1111 Default Bank Account (Checking)</td>
+          <td class="cell--note" style="padding-left:2rem">1111 Default Bank Account (Checking)</td>
           <td class="cell--number"></td>
           <td class="cell--number">฿25.00</td>
         </tr>
-        <tr class="data-row">
+        <tr id="je-je:auto:doc:<id>:pay:0" class="data-row">
           <td class="col-checkbox">
             <input type="checkbox" name="selected" value="je:auto:doc:<id>:pay:0" class="bulk-select">
           </td>
           <td class="cell--mono">2026-01-20</td>
           <td>
 <a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>          </td>
-          <td class="cell--muted">
-<span>Auto JE for INV-<ref> payment</span>          </td>
+          <td class="cell--muted cell--note">
+<span>Auto JE for INV-<ref> payment</span>           </td>
           <td class="cell--number"></td>
           <td class="cell--number"></td>
         </tr>
@@ -309,7 +311,7 @@
           <td class="col-checkbox"></td>
           <td></td>
           <td></td>
-          <td style="padding-left:2rem">1111 Default Bank Account (Checking)</td>
+          <td class="cell--note" style="padding-left:2rem">1111 Default Bank Account (Checking)</td>
           <td class="cell--number">฿40.00</td>
           <td class="cell--number"></td>
         </tr>
@@ -317,19 +319,19 @@
           <td class="col-checkbox"></td>
           <td></td>
           <td></td>
-          <td style="padding-left:2rem">1120 Accounts Receivable</td>
+          <td class="cell--note" style="padding-left:2rem">1120 Accounts Receivable</td>
           <td class="cell--number"></td>
           <td class="cell--number">฿40.00</td>
         </tr>
-        <tr class="data-row">
+        <tr id="je-je:auto:doc:<id>:fin" class="data-row">
           <td class="col-checkbox">
             <input type="checkbox" name="selected" value="je:auto:doc:<id>:fin" class="bulk-select">
           </td>
           <td class="cell--mono">2026-01-05</td>
           <td>
 <a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>          </td>
-          <td class="cell--muted">
-<span>Auto JE for INV-<ref> finalized</span>          </td>
+          <td class="cell--muted cell--note">
+<span>Auto JE for INV-<ref> finalized</span>           </td>
           <td class="cell--number"></td>
           <td class="cell--number"></td>
         </tr>
@@ -337,7 +339,7 @@
           <td class="col-checkbox"></td>
           <td></td>
           <td></td>
-          <td style="padding-left:2rem">1120 Accounts Receivable</td>
+          <td class="cell--note" style="padding-left:2rem">1120 Accounts Receivable</td>
           <td class="cell--number">฿100.00</td>
           <td class="cell--number"></td>
         </tr>
@@ -345,7 +347,7 @@
           <td class="col-checkbox"></td>
           <td></td>
           <td></td>
-          <td style="padding-left:2rem">4100 Sales Revenue</td>
+          <td class="cell--note" style="padding-left:2rem">4100 Sales Revenue</td>
           <td class="cell--number"></td>
           <td class="cell--number">฿100.00</td>
         </tr>

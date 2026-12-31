@@ -261,7 +261,7 @@ async def gate(request: Request, mode: WizardMode):
             bootstrapped = await api.bootstrap_status()
         except APIError as e:
             from ui.routes.auth import _api_error_page
-            return auth_shell(_api_error_page(str(e.detail)), title=page_title("page.api_unavailable"))
+            return _api_error_page(e)
         if bootstrapped:
             from ui.routes.help import LOGIN
             return RedirectResponse(LOGIN, status_code=302)

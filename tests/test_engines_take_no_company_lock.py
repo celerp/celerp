@@ -16,6 +16,8 @@ from __future__ import annotations
 import os
 import sys
 
+import pytest
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 import static_calls  # noqa: E402
@@ -56,6 +58,7 @@ def _graph() -> static_calls.Graph:
     return _GRAPH
 
 
+@pytest.mark.timeout(600)  # whichever runs first reads the whole source into one call graph: about 35 s alone, 2 to 4 minutes under coverage on a busy runner
 def test_no_engine_takes_a_company_lock():
     found = locks_reached(_graph())
     taken = [f"{locker}: {static_calls.describe(chain)}" for locker, chain in sorted(found.items())
@@ -63,6 +66,7 @@ def test_no_engine_takes_a_company_lock():
     assert not taken, "an engine takes the company lock; its caller must take it instead:\n" + "\n".join(taken)
 
 
+@pytest.mark.timeout(600)  # whichever runs first reads the whole source into one call graph: about 35 s alone, 2 to 4 minutes under coverage on a busy runner
 def test_every_allowed_lock_is_still_reached():
     """An allowance its code no longer needs is removed with it."""
     assert set(ALLOWED) <= set(locks_reached(_graph()))

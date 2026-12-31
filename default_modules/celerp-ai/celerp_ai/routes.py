@@ -1614,10 +1614,13 @@ class _Lookups:
         return None
 
 
-async def _bill_proposals(lookups: _Lookups, entry: dict, extraction: dict, now: datetime) -> tuple[list[dict], str]:
+async def _bill_proposals(lookups: _Lookups, entry: dict, extraction: dict, now: datetime,
+                          company_settings: dict) -> tuple[list[dict], str]:
     """Proposal records for one read receipt plus a one-line summary in the asker's
     language; each proposal's title and warnings are kept (ui.i18n.kept), so its card
     reads in the language of whoever opens it."""
+    from celerp.ai.service import other_currency_warnings
+
     file_id = str(entry.get("file_id"))
     filename = entry.get("filename") or file_id
     warnings: list[str] = []
@@ -1703,6 +1706,7 @@ async def _bill_proposals(lookups: _Lookups, entry: dict, extraction: dict, now:
     }
     if currency:
         body["currency"] = currency
+    warnings += other_currency_warnings(body, company_settings)
     body = {k: v for k, v in body.items() if v is not None}
 
     label = vendor or filename
@@ -1884,7 +1888,7 @@ async def propose_from_job(
         if line is not None:
             lines.append(line)
         else:
-            new_records, summary = await _bill_proposals(lookups, entry, entry["extraction"], now)
+            new_records, summary = await _bill_proposals(lookups, entry, entry["extraction"], now, company_settings)
             records.extend(new_records)
             lines.append(summary)
         if entry["bill_count"] > 1:

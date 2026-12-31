@@ -119,14 +119,15 @@ function watchForRestart(dbUrl, {
  * or link issued before the restart); its server is gone, so handing it to the OS
  * browser just opens a dead tab. It must be dropped: the restart flow already reloads
  * the window to the live port. Loopback URLs on ports we never served stay "external"
- * (users legitimately link other local tools), as do all other http(s) URLs.
+ * (users legitimately link other local tools), as do all other http(s) URLs and email
+ * links.
  *
  * Ports are compared exactly (not by string prefix, which would let :3630 match :36303).
  *
  * @param {string} url
  * @param {number|null} uiPort - current UI port
  * @param {Set<number>} [formerUiPorts] - UI ports used earlier in this app session
- * @returns {"allow"|"deny"|"external"} allow in-window / drop / open in OS browser
+ * @returns {"allow"|"deny"|"external"} allow in-window / drop / open in OS browser or mail app
  */
 function classifyNavigation(url, uiPort, formerUiPorts = new Set()) {
   let u;
@@ -141,7 +142,7 @@ function classifyNavigation(url, uiPort, formerUiPorts = new Set()) {
     if (formerUiPorts.has(port)) return "deny";
     return "external";
   }
-  if (u.protocol === "https:" || u.protocol === "http:") return "external";
+  if (["https:", "http:", "mailto:"].includes(u.protocol)) return "external";
   return "deny";
 }
 

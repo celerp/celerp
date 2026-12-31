@@ -6,9 +6,11 @@ from datetime import date
 from celerp.accounting_roles import Refused, catalog_refusal
 from celerp.events.types import EventType
 from celerp.services.money import (
-    CURRENCY, allocate_pro_rata, money_net, money_text, money_total, require_line_amount, to_decimal, to_float,
-    to_stored_float,
+    CURRENCY, allocate_pro_rata, books_currency, document_discount_amount, document_line_amount, money_net, money_text,
+    money_total, require_line_amount, round_money, round_places, to_decimal, to_float, to_stored_float,
+    unit_price_from_total,
 )
+from celerp.services.doc_balance import doc_tax
 from celerp.services.payments import CREATED_FIELD, STRIPE, VOIDED
 from celerp_docs.doc_projections import UNISSUED_STATUSES
 
@@ -28,6 +30,80 @@ def _line_total(li_total, qty: float, unit_price: float, currency: str | None) -
     """Line total from the platform value, else qty*unit_price computed in Decimal."""
     base = li_total if li_total not in (None, "") else to_decimal(qty) * to_decimal(unit_price)
     return _amt(base, currency)
+
+
+def _net_of_tax(line: dict, net, currency: str | None) -> None:
+    """Restate a mapped line whose platform price holds its tax at ``net``, without it."""
+    from celerp.services.money import round_rate
+
+    line["line_total"] = to_stored_float(net)
+    if line["quantity"]:
+        line["unit_price"] = to_stored_float(round_rate(net / to_decimal(line["quantity"]), currency or ""))
+
+
+def _quickbooks_lines_net_of_tax(invoice: dict, lines: list[dict], total: float, tax: float, currency):
+    """Take ``tax`` out of a QuickBooks invoice's ``lines`` when they hold it: tax-inclusive, and
+    lines less discounts already come to ``total``. QuickBooks states no tax per line, so each
+    keeps the untaxed share of the total; the shares add up to the lines' net exactly. Returns
+    the invoice's discount rows as one amount, net of tax like the lines."""
+    from celerp.services.money import Booked, booked_shares, document_line_amount, money_net
+
+    discounts = money_total(to_decimal(line.get("Amount"), tolerant=True) or 0 for line in invoice.get("Line", [])
+                            if line.get("DetailType") == "DiscountLineDetail")
+    parts = [*(document_line_amount(line, currency or "") for line in lines), -discounts]
+    charged = money_total(parts)
+    if not (tax and total) or invoice.get("GlobalTaxCalculation") != "TaxInclusive" or charged != to_decimal(total):
+        return discounts
+    *nets, discount = booked_shares([Booked(part, 1) for part in parts], money_net(total, tax), currency or "")
+    for line, net in zip(lines, nets):
+        _net_of_tax(line, net, currency)
+    return -discount
+
+
+def _figure(value, service: str, name: str, **named):
+    """``value``, a figure of an invoice of the accounting system ``service``. None is one it
+    neither gives nor settles by its others: the invoice is then refused by the figure's
+    ``name``, for the sync to list, never written with a zero."""
+    if value is None:
+        raise Refused("connectors.attention_figure_missing", service=service, figure=catalog_refusal(name, **named))
+    return value
+
+
+def _stated_line(name, qty, price, amount, currency: str | None, service: str, *, discount_rate=None,
+                 discount=None) -> dict:
+    """One line of an accounting system's invoice, ``discount_rate`` percent or ``discount`` off
+    its price. A figure it leaves out is worked out where the others settle it. An amount whose
+    quantity or price they do not settle is one unit at that amount, and a line with no figure
+    at all is a description, which charges nothing."""
+    silent = all(value in (None, "") for value in (qty, price, amount))
+    qty, price, amount, rate, off = (
+        to_decimal(value, tolerant=True) for value in (qty, price, amount, discount_rate, discount))
+    share = 1 - (rate or 0) / to_decimal(100)
+    off = 0 if rate else off or 0
+
+    def charged(units):
+        return units * price * share - off
+
+    if amount is None and (silent or 0 in (qty, price)):
+        amount = to_decimal(0)
+    elif amount is None and None not in (qty, price):
+        amount = charged(qty)
+    if amount is not None and None in (qty, price) and not qty == amount == 0:
+        if price and share:
+            near = round_places((amount + off) / share / price, 0)
+            fits = [units for units in (near - 1, near, near + 1)
+                    if _amt(charged(units), currency) == _amt(amount, currency)]
+            qty = fits[0] if len(fits) == 1 else None
+        elif qty and share:
+            price = unit_price_from_total((amount + off) / share, qty, currency or "")
+        if None in (qty, price):
+            qty, price = 1, amount
+    elif price is None and amount is not None:
+        price = amount
+    for value in (qty, price, amount):
+        _figure(value, service, "connectors.figure_line", line=name or "--")
+    return {"name": name or "", "quantity": to_stored_float(qty), "unit_price": to_stored_float(price),
+            "line_total": _amt(amount, currency)}
 
 
 def _source_rate(value, *, invert: bool = False):
@@ -81,9 +157,8 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
 
     An imported order takes its goods out of Celerp's stock (draw_shopify_order_stock): each
     line of a linked variant is bound to its stock (_bind_shopify_lines) and the invoice is
-    marked ``shopify_stock_draw``. A line of an order placed before its variant's link read the
-    store's figures (external_stock_read_at) is not bound: those figures count it
-    already. Orders imported before stock was drawn never draw. An invoice voided here stays void,
+    marked ``shopify_stock_draw``. Goods the item's starting count left out (_left_before_count)
+    are not bound. Orders imported before stock was drawn never draw. An invoice voided here stays void,
     and one a person issued, settled or put back to draft stays as they left it: what the order
     changed since raises GovernedChange (_issued_invoice_change).
     """
@@ -151,6 +226,37 @@ async def upsert_order_from_shopify(company_id: str, order: dict, operation: str
 _SHOPIFY_RESTOCKS = frozenset({"return", "cancel", "legacy_restock"})
 
 
+async def _left_before_count(session, linked, platform: str, quantity: float, taken, shipped: list[tuple]) -> float:
+    """How many of the ``quantity`` an order line sells were out of the count ``linked``'s stock
+    started from, and so are not drawn from it. Celerp's own count is what lay on the shelf when
+    it started (count_started_at): the goods ``shipped`` ([(when, how many)]) by then are out of
+    it. The store's figure leaves out every order the store had taken when it was read
+    (``taken``, None when not stated); a product whose stock the store does not manage has no
+    such figure."""
+    from celerp.connectors.product_links import external_link_for_state
+    from celerp_inventory.services import count_started_at
+
+    started, own = await count_started_at(session, linked, platform)
+    if own:
+        return min(sum(count for when, count in shipped if when and when <= started), quantity)
+    if external_link_for_state(linked.state or {}, platform).get("manage_stock") in (False, "parent"):
+        return 0
+    return quantity if started is None or taken is None or taken <= started else 0
+
+
+def _shopify_shipped(order: dict, line_id: str, quantity: float) -> list[tuple]:
+    """When goods of a line of a Shopify ``order`` left, as [(when, how many)]: its fulfillments,
+    and what a fulfilled order states no fulfillment for at its last change."""
+    from datetime import datetime
+
+    changed = order.get("updated_at") or order.get("created_at")
+    shipped = [(f.get("created_at") or changed, float(fl.get("quantity") or 0))
+               for f in order.get("fulfillments") or [] for fl in f["line_items"] if fl.get("id") == line_id]
+    if order.get("fulfillment_status") == "fulfilled":
+        shipped.append((changed, max(quantity - sum(count for _, count in shipped), 0)))
+    return [(datetime.fromisoformat(when) if when else None, count) for when, count in shipped]
+
+
 async def _bind_shopify_lines(session, cid, order: dict, line_items: list[dict], existing) -> None:
     """Bind each line of ``order`` (the first lines of ``line_items``, _shopify_charges's) whose
     variant is linked to a Celerp stock item to the stock it draws, in place: the lot the stored
@@ -158,15 +264,15 @@ async def _bind_shopify_lines(session, cid, order: dict, line_items: list[dict],
     stock, else a free lot of its family, else the product (whose free lots a later draw takes).
     Each bound line names its product (``catalog_item_id``), its Shopify line id and how many of
     it Shopify restocked. A variant is resolved by its linked identity only, never by SKU: an
-    unlinked or unknown variant's line stays a plain charge line, as does a line not bound
-    before of an order placed (or with no time stated) before the link read the store's
-    figures (external_stock_read_at), which count it already."""
+    unlinked or unknown variant's line stays a plain charge line. How many of a line the item's
+    starting count left out (_left_before_count) is kept on it (``shopify_left_before``), so
+    neither this draw nor a later reading's takes them (stock_quantity); a line left out whole
+    is not bound."""
     from datetime import datetime
 
     from celerp.services.units import is_non_stock_line
     from celerp_inventory.projections import is_item_available
     from celerp_inventory.services import (
-        external_stock_read_at,
         load_catalog_family_rows,
         resolve_catalog_anchor_for_item,
         resolve_external_product,
@@ -198,10 +304,16 @@ async def _bind_shopify_lines(session, cid, order: dict, line_items: list[dict],
         if is_non_stock_line(st.get("inventory_type"), st.get("sell_by")):
             continue
         prior = stored.get(li["id"]) or {}
-        if not prior.get("item_id"):
-            read_at = await external_stock_read_at(session, linked, "shopify")
-            if placed is None or read_at is None or placed <= read_at:
-                continue
+        quantity = float(line["quantity"])
+        left = min(prior.get("shopify_left_before") or 0, quantity)
+        if not prior.get("item_id") and left < quantity:
+            left = max(left, await _left_before_count(
+                session, linked, "shopify", quantity, placed, _shopify_shipped(order, li["id"], quantity)))
+        if left:
+            line["shopify_left_before"] = left
+        if not prior.get("item_id") and left >= quantity:
+            line["shopify_line_id"] = li["id"]
+            continue
         if prior.get("item_id"):
             # The stock the line holds as the draw left it (a carved lot rebinds the line), which
             # a line holding stock never changes.
@@ -236,7 +348,7 @@ async def _lines_drawn(session, cid, doc_id: str, lot_ids: list[str]) -> set[str
 async def draw_shopify_order_stock(company_id: str, order_id: str) -> list[str]:
     """Take the goods of the Shopify order ``order_id``, as its invoice binds them
     (_bind_shopify_lines), out of Celerp's sellable stock: each line not restocked holds exactly
-    its quantity, a line Shopify restocked whole gives back what it holds, and a line restocked
+    what it draws (stock_quantity), a line Shopify restocked whole gives back what it holds, and a line restocked
     in part keeps its hold for a person. Idempotent: an order drawn already changes nothing.
     What a person did with the invoice stands: a void one draws nothing, goods that were shipped
     stay shipped, and a line whose goods were given back is not drawn again.
@@ -257,6 +369,7 @@ async def draw_shopify_order_stock(company_id: str, order_id: str) -> list[str]:
     from celerp.db import SessionLocal
     from celerp.events.engine import emit_event
     from celerp.models.projections import Projection
+    from celerp.services.document_lines import stock_quantity
     from celerp.services.fulfill import returned_from
     from celerp.services.units import sum_quantities
     from celerp_docs.routes import _get_doc, _line_stock, _lots_out, _reserve_lines_impl
@@ -300,14 +413,14 @@ async def draw_shopify_order_stock(company_id: str, order_id: str) -> list[str]:
         for i in bound:
             li = lines[i]
             restocked_qty = float(li.get("shopify_restocked") or 0)
-            quantity = float(li.get("quantity") or 0)
+            quantity, draws = float(li.get("quantity") or 0), stock_quantity(li)
             if sent := [eid for eid, line in line_of.items() if line == i]:
                 # Shipped: the stock is a person's to change, and theirs to settle when Shopify
                 # restocked or changed what was sent and the goods still out do not match it.
                 shipped = float(sum_quantities(out[eid].state.get("quantity") or 0 for eid in sent))
                 still_out = shipped - float(sum_quantities(returned[eid][0] for eid in sent if eid in returned))
-                wanted = quantity - restocked_qty
-                if (restocked_qty or quantity != shipped) and still_out != wanted:
+                wanted = max(draws - restocked_qty, 0)
+                if (restocked_qty or draws != shipped) and still_out != wanted:
                     short.append(f"{ref}: {li.get('sku')} {still_out:g} shipped, {wanted:g} on the Shopify order")
                 continue
             if not holding.get(i) and li.get("line_id") in drawn:
@@ -368,7 +481,7 @@ def _shopify_charges(order: dict, currency: str | None) -> tuple[list[dict], flo
         lines.append({
             "name": li.get("title", ""),
             "quantity": qty,
-            "unit_price": to_stored_float(to_decimal(line_total) / to_decimal(qty)) if qty else price,
+            "unit_price": to_stored_float(unit_price_from_total(line_total, qty, currency or "")) if qty else price,
             "line_total": line_total,
         })
     for name, key in (("Duties", "total_duties"), ("Additional fees", "total_additional_fees")):
@@ -433,7 +546,7 @@ async def invoices_awaiting_issue(company_id: str, connector: str, refused: dict
     platform id, the refusal an issue tried in this run met."""
     import uuid
 
-    from sqlalchemy import select
+    from sqlalchemy import or_, select
 
     from celerp import connectors as _connectors
     from celerp.accounting_roles import catalog_refusal
@@ -455,6 +568,9 @@ async def invoices_awaiting_issue(company_id: str, connector: str, refused: dict
                 Projection.entity_type == "doc",
                 Projection.entity_id.startswith(prefix, autoescape=True),
                 Projection.state["status"].as_string() == "draft",
+                # An accounting system's own draft is nobody's to issue here yet.
+                or_(Projection.state["origin"].as_string().is_distinct_from("accounting_system"),
+                    Projection.state["issued_in"].as_string().is_not(None)),
                 # An issue the authority has yet to answer keeps the status, with its legal facts.
                 Projection.state["legal_facts"].as_string().is_(None),
             ).order_by(Projection.entity_id)
@@ -668,21 +784,48 @@ def _imported_invoice_markers() -> tuple[str, ...]:
     return tuple(c.imported_doc_marker for c in all_connectors() if c.imported_doc_marker)
 
 
-def _invoice_for_push(entity_id: str, state: dict) -> dict:
+def _unlinked(state: dict, platform: str) -> bool:
+    """Whether an invoice was made in Celerp and ``platform`` holds none known to be it."""
+    return not any(state.get(m) for m in (*_imported_invoice_markers(), f"{platform}_invoice_id"))
+
+
+async def _invoice_for_push(session, row, books: str, platform: str) -> dict:
+    """An invoice as the outbound pushes read it. ``issued``: it is owed, so it may be sent;
+    a draft or a void one never is. One that names no currency is in the ``books``' own. Its
+    customer is its contact here, by the id ``platform`` knows it by (None when it knows none)
+    and by ``customer_names``, every name it goes by, the invoice's own first."""
+    from celerp.models.projections import Projection
+
+    state = row.state or {}
+    contact = await session.get(Projection, (row.company_id, state.get("contact_id") or ""))
+    party = (contact.state or {}) if contact is not None else {}
+    names = [str(n) for n in (
+        state.get("contact_name"), party.get("name"), party.get("company_name"),
+        state.get("contact_company_name"), state.get("customer_name")) if n]
+    currency = state.get(CURRENCY) or books
+    lines = state.get("line_items") or []
+    subtotal = money_total(document_line_amount(line, currency) or 0 for line in lines)
     return {
-        "entity_id": entity_id,
+        "entity_id": row.entity_id,
         "ref_id": state.get("ref_id") or state.get("doc_number"),
-        "line_items": state.get("line_items") or [],
+        "line_items": lines,
+        "discount": to_stored_float(document_discount_amount(state, subtotal, currency) or 0, posted=True),
+        "shipping": to_float(state.get("shipping") or 0),
+        "tax": to_stored_float(doc_tax(state), posted=True),
         "total": state.get("total"),
-        "customer_name": state.get("customer_name"),
-        "customer_external_id": state.get("customer_external_id"),
+        CURRENCY: currency,
+        "customer_name": next(iter(names), ""),
+        "customer_names": {_plain(n) for n in names},
+        "customer_external_id": (party.get("attributes") or {}).get(f"{platform}_id")
+        or state.get("customer_external_id"),
+        "issued": (state.get("status") or "draft") not in UNISSUED_STATUSES,
     }
 
 
 async def list_unsynced_invoices(company_id: str, platform: str) -> list[dict]:
     """Native CelERP invoices that are candidates to push out to `platform`.
 
-    Returns invoices that did NOT originate from an external platform (no
+    Returns issued invoices that did NOT originate from an external platform (no
     *_order_id / *_invoice_id marker) and are not yet stamped as pushed to this
     platform ({platform}_invoice_id). The outbound push stamps that id via a
     doc.pushed event (see doc_projections) so a pushed invoice drops off this list
@@ -690,11 +833,13 @@ async def list_unsynced_invoices(company_id: str, platform: str) -> list[dict]:
     """
     import uuid as _uuid
     from celerp.db import SessionLocal
+    from celerp.models.company import Company
     from celerp.models.projections import Projection
     from sqlalchemy import select
 
     cid = _uuid.UUID(str(company_id))
     async with SessionLocal() as session:
+        books = books_currency((await session.get(Company, cid)).settings or {})
         rows = (await session.execute(
             select(Projection).where(
                 Projection.company_id == cid,
@@ -702,14 +847,13 @@ async def list_unsynced_invoices(company_id: str, platform: str) -> list[dict]:
                 Projection.state["doc_type"].as_string() == "invoice",
             )
         )).scalars().all()
-    markers = _imported_invoice_markers()
-    return [
-        _invoice_for_push(r.entity_id, st)
-        for r in rows
-        if not any((st := r.state or {}).get(m) for m in markers)
-        and not st.get(f"{platform}_invoice_id")
-        and not (platform in {"quickbooks", "xero", "celerp"} and st.get("accounting_sync_excluded"))
-    ]
+        return [
+            push
+            for r in rows
+            if _unlinked(st := r.state or {}, platform)
+            and not (platform in {"quickbooks", "xero", "celerp"} and st.get("accounting_sync_excluded"))
+            and (push := await _invoice_for_push(session, r, books, platform))["issued"]
+        ]
 
 
 async def invoice_for_push(company_id: str, entity_id: str, platform: str) -> dict | None:
@@ -718,19 +862,21 @@ async def invoice_for_push(company_id: str, entity_id: str, platform: str) -> di
     platform). None when there is no such invoice."""
     import uuid as _uuid
     from celerp.db import SessionLocal
+    from celerp.models.company import Company
     from celerp.models.projections import Projection
 
+    cid = _uuid.UUID(str(company_id))
     async with SessionLocal() as session:
-        row = await session.get(
-            Projection, {"company_id": _uuid.UUID(str(company_id)), "entity_id": entity_id}
-        )
-    state = (row.state or {}) if row is not None else {}
-    if state.get("doc_type") != "invoice":
-        return None
-    if platform in {"quickbooks", "xero", "celerp"} and state.get("accounting_sync_excluded"):
-        return None
+        books = books_currency((await session.get(Company, cid)).settings or {})
+        row = await session.get(Projection, {"company_id": cid, "entity_id": entity_id})
+        state = (row.state or {}) if row is not None else {}
+        if state.get("doc_type") != "invoice":
+            return None
+        if platform in {"quickbooks", "xero", "celerp"} and state.get("accounting_sync_excluded"):
+            return None
+        invoice = await _invoice_for_push(session, row, books, platform)
     return {
-        **_invoice_for_push(row.entity_id, state),
+        **invoice,
         "pushed_id": state.get(f"{platform}_invoice_id"),
         "imported": any(state.get(m) for m in _imported_invoice_markers()),
     }
@@ -1228,6 +1374,20 @@ async def _notify_goods_taken(session, company_id, moved: list[dict]) -> None:
             i18n={"title": title, "body": body, "params": params})
 
 
+# WooCommerce takes the goods of an order paid by one of these when it is placed; paid any other
+# way, it takes them on the payment.
+_WOOCOMMERCE_PAID_LATER = frozenset({"bacs", "cheque", "cod"})
+
+
+def _woocommerce_stock_taken_at(order: dict):
+    """When WooCommerce took the goods of ``order``, which is in a status that takes them; None
+    when the order does not state it."""
+    from celerp.connectors.woocommerce import gmt_time
+
+    paid = None if order.get("payment_method") in _WOOCOMMERCE_PAID_LATER else order.get("date_paid_gmt")
+    return gmt_time(paid or order.get("date_created_gmt"))
+
+
 async def upsert_order_from_woocommerce(company_id: str, order: dict, operation: str | None = None, *,
                                         take_next_number: bool = False) -> str:
     """Reconcile one WooCommerce order through Celerp's canonical sales lifecycle.
@@ -1235,19 +1395,25 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
     Draft source data may be refreshed until issuance. Once finalized, commercial
     fields are immutable: only supported lifecycle progress is applied, and a changed
     source fingerprint fails visibly rather than rewriting posted accounting.
+    A product line whose goods the item's starting count left out (_left_before_count) is not
+    bound to stock (``woocommerce_stock_counted``). When the store may have put them back, a person sets the stock.
     ``take_next_number`` is a person's choice to import a new order whose number
     another record holds under the next free one (_woocommerce_order_number).
     """
+
+    from datetime import datetime, timezone
+
     from sqlalchemy import select
 
     from celerp.db import SessionLocal
     from celerp.connectors.base import first_sync_metadata
+    from celerp.connectors.woocommerce import gmt_time
     from celerp.events.engine import connector_upsert, emit_event, find_event_by_idempotency
     from celerp.models.company import Company
     from celerp.models.projections import Projection
     from celerp.services.business_time import business_date_of
     from celerp.services.money import allocate_pro_rata, books_currency, to_decimal, to_stored_float
-    from celerp.services.pick import consolidate_sales_lots, plan_lot_draws, resolve_pick_method
+    from celerp.services.pick import consolidate_sales_lots, in_recorded_order, plan_lot_draws, resolve_pick_method
     from celerp.services.units import is_non_stock_line
     from celerp_inventory.projections import FREE_STOCK, OWN_RESERVED, demand_claim, is_item_available
     from celerp.connectors.product_links import external_link_for_state
@@ -1386,12 +1552,16 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
             existing is not None and not existing_state.get("finalized")
             and bool(await _held_lots(session, cid, entity_id))
         )
+        counted = any(li.get("woocommerce_stock_counted") for li in existing_state.get("line_items") or [])
+        # Goods the store's figure left out are settled like goods held here, while the store has them out.
+        stock_settled = owns_reserved_stock or (
+            counted and existing_state.get("woocommerce_status") in stock_reduced_statuses)
 
         if (
             existing is not None
             and not existing_state.get("finalized")
             and not same_commercial_source
-            and owns_reserved_stock
+            and stock_settled
             and wc_status not in stock_release_statuses
             and not refund_pending
         ):
@@ -1415,7 +1585,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
         elif existing is not None and (
             wc_status in stock_release_statuses
             or refund_pending
-            or (same_commercial_source and owns_reserved_stock)
+            or (same_commercial_source and stock_settled)
         ):
             # Preserve the exact physical line bindings already chosen for this draft.
             # Rebuilding them from current availability can orphan this order's
@@ -1449,6 +1619,10 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
 
             line_items: list[dict] = []
             product_totals: list[float] = []
+            # An order met before, or stating no time, is one the store's figure does not count.
+            taken = (_woocommerce_stock_taken_at(order) if existing is None else None) or datetime.now(timezone.utc)
+            shipped_at = gmt_time(order.get("date_completed_gmt") or order.get("date_modified_gmt")
+                                  or order.get("date_created_gmt")) if wc_status == "completed" else None
             resolved_skus: set[str] = set()
             for source_line in grouped.values():
                 product_id = str(source_line.get("product_id") or "")
@@ -1488,6 +1662,7 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                     raise ValueError(
                         f"{identity} does not resolve to a Celerp catalog product"
                     )
+                linked = anchor
                 anchor = await resolve_catalog_anchor_for_item(
                     session, cid, anchor.entity_id
                 )
@@ -1507,6 +1682,8 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                         require_unlinked=True,
                         source="connector",
                     )
+                    linked = await session.get(
+                        Projection, {"company_id": cid, "entity_id": anchor.entity_id}, populate_existing=True)
 
                 sku = str(anchor_state.get("sku") or source_sku).strip()
                 if not sku:
@@ -1537,8 +1714,11 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                         "sell_by": anchor_state.get("sell_by"),
                     })
                 else:
-                    if wc_status not in stock_reduced_statuses:
-                        # Woo has not reduced stock for this status. Keep the
+                    # The store states one moment for the whole order, so a line left whole or not at all.
+                    in_figure = wc_status in stock_reduced_statuses and await _left_before_count(
+                        session, linked, "woocommerce", qty, taken, [(shipped_at, qty)]) >= qty
+                    if in_figure or wc_status not in stock_reduced_statuses:
+                        # The starting count left the goods out already, or Woo has not reduced stock for this status. Keep the
                         # commercial line unbound; a later stock-reduced status
                         # rebuilds the draft against then-current sellable stock.
                         # The catalog product is recorded so the order still
@@ -1551,10 +1731,12 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                             "unit_price": unit_price,
                             "line_total": line_total,
                             "sell_by": anchor_state.get("sell_by"),
+                            **({"woocommerce_stock_counted": True} if in_figure else {}),
                         })
                         continue
                     family: list[dict] = []
-                    for row in await load_catalog_family_rows(session, cid, anchor):
+                    for row in await in_recorded_order(
+                            session, cid, await load_catalog_family_rows(session, cid, anchor)):
                         st = row.state or {}
                         if not is_item_available(st) or float(st.get("quantity") or 0) <= 0:
                             continue
@@ -1796,8 +1978,12 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                 except ValueError:
                     pass
             doc = await _get_doc(session, cid, entity_id, for_update=True)
+            if counted:
+                await _set_woocommerce_order_stock_paused(session, cid, doc, True)
+                doc = await _get_doc(session, cid, entity_id, for_update=True)
             needs_manual = bool(
                 doc.state.get("finalized")
+                or counted
                 or sold_items
                 or to_float(doc.state.get("amount_paid") or 0) > 0
             )
@@ -1806,6 +1992,12 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
                 "manual financial/fulfillment reconciliation is required"
                 if needs_manual else None
             )
+            if counted:
+                reason += (
+                    ". WooCommerce took its goods before the products were linked, so Celerp does not "
+                    "put them back: set the quantity in Celerp to what the store shows, then mark the "
+                    "order reconciled"
+                )
             if await _record_woocommerce_hold(
                 session, cid, doc, reason=reason,
                 signature=signature if reason else None, wc_status=wc_status,
@@ -1890,6 +2082,140 @@ async def upsert_order_from_woocommerce(company_id: str, order: dict, operation:
         return "updated" if changed else "noop"
 
 
+async def _held_invoice(session, company_id: str, data: dict, platform: str) -> dict | None:
+    """The invoice made here under the number of ``platform``'s invoice ``data`` that was held back
+    from ``platform`` for a person to enter there (push_hold), as the pushes read it. None
+    when no such invoice is here."""
+    import uuid
+
+    from sqlalchemy import literal, select
+
+    from celerp.connectors.upsert import push_hold
+    from celerp.models.company import Company
+    from celerp.models.projections import NUMBER_SHOWN, Projection, canonical_number, strip_number
+
+    cid = uuid.UUID(str(company_id))
+    rows = (await session.execute(select(Projection).where(
+        Projection.company_id == cid, Projection.entity_type == "doc",
+        Projection.state["doc_type"].as_string() == "invoice",
+        NUMBER_SHOWN == canonical_number(literal(strip_number(data["ref_id"])))))).scalars().all()
+    books = books_currency((await session.get(Company, cid)).settings or {})
+    for row in rows:
+        held = await _invoice_for_push(session, row, books, platform)
+        if held["issued"] and _unlinked(row.state or {}, platform) and push_hold(held, platform):
+            return held
+    return None
+
+
+def _plain(name: str) -> str:
+    """A customer's name as two systems compare it."""
+    return " ".join(name.split()).casefold()
+
+
+def _is_same_sale(held: dict, data: dict, customer_id: str, customer_name: str) -> bool:
+    """Whether an accounting system's invoice ``data`` states the currency, total and tax of the
+    ``held`` invoice that has its number, and no other customer: by the id both know, else by name."""
+    if customer_id and held["customer_external_id"]:
+        same = customer_id == held["customer_external_id"]
+    else:
+        same = not (customer_name and held["customer_names"]) or _plain(customer_name) in held["customer_names"]
+    return (same and (data[CURRENCY] or held[CURRENCY]) == held[CURRENCY]
+            and to_decimal(data["total"]) == to_decimal(held["total"] or 0) and _same_tax(held, data))
+
+
+def _same_tax(held: dict, data: dict) -> bool:
+    return round_money(data["tax"], held[CURRENCY]) == round_money(held["tax"], held[CURRENCY])
+
+
+async def _void_or_tell(session, row, idem_key: str, service: str) -> str:
+    """Void the imported invoice ``row`` voided in ``service``. One issued under a tax authority
+    obligation, or one that cannot be voided here as it stands, waits for a person (GovernedChange)."""
+    import hashlib
+
+    from fastapi import HTTPException
+
+    from celerp.connectors.base import GovernedChange
+
+    doc_id, governed = row.entity_id, bool(row.state.get("legal_facts"))
+    told = catalog_refusal("connectors.attention_issued_changed", service=service)
+    if not governed:
+        try:
+            row = await _lock_synced_doc(session, row.company_id, doc_id)
+            return await _void_from_platform(session, row.company_id, row, idem_key, service)
+        except HTTPException as refused:
+            await session.rollback()
+            told = catalog_refusal("connectors.attention_voided_there", service=service, detail=refused.detail)
+    raise GovernedChange(told, doc_id=doc_id, signature=hashlib.sha256(f"{idem_key} void".encode()).hexdigest())
+
+
+async def _import_invoice(company_id: str, data: dict, platform: str, customer: tuple, *, void: bool,
+                          operation: str | None, refunded=None) -> str:
+    """Create or update the document of an accounting system's invoice, ``customer`` its (id, name)
+    there. One entered there by hand for an invoice held back here (_held_invoice), with its
+    currency, its total and no other customer, is that invoice: it is linked as a pushed one is.
+    One that only shares the number is imported, and a person is told of both (GovernedChange).
+    An imported invoice voided here stays void: its platform's later changes do not bring it back.
+    One voided there (``void``) is voided here, or a person is told why it still stands; one never
+    imported is not brought in. One still a draft there is a draft here, and leaves an invoice held
+    back here or already issued here alone until it is approved."""
+    import hashlib
+    import uuid
+
+    from celerp.connectors import get as connector
+    from celerp.connectors.base import GovernedChange
+    from celerp.db import SessionLocal
+    from celerp.events.engine import _connector_entity_id
+    from celerp.models.projections import Projection
+
+    field = f"{platform}_invoice_id"
+    idem_key = f"{synced_invoice_key(platform)}{data[field]}"
+    async with SessionLocal() as session:
+        known, own = await _connector_entity_id(session, company_id, "doc", idem_key, (field, data[field]))
+        row = await session.get(Projection, (uuid.UUID(str(company_id)), known)) if known and not own else None
+        if row is not None and (row.state or {}).get("status") == "void":
+            return "noop"
+        if void:
+            return "noop" if row is None else await _void_or_tell(session, row, idem_key, connector(platform).display_name)
+        draft = data["status"] == "draft"
+        if draft and row is not None and row.state.get("status") != "draft":
+            return "noop"
+        held = None if own else await _held_invoice(session, company_id, data, platform)
+        if draft and held and not known:
+            return "noop"
+    customer_id, customer_name = (str(part or "") for part in customer)
+    if held and not known and _is_same_sale(held, data, customer_id, customer_name):
+        await mark_doc_pushed(company_id, held["entity_id"], platform, data[field])
+        return "updated"
+    async with SessionLocal() as session:
+        # An invoice Celerp pushed carries this id already; the import leaves it as is.
+        outcome = await _emit_doc(
+            session, company_id, data, idem_key, external_identity=(field, data[field]), operation=operation,
+            origin="accounting_system", platform=platform, refunded=refunded,
+        )
+    if held:
+        def told(currency, invoice, name) -> str | dict:
+            amount = f"{currency} {money_text(invoice['total'] or 0, currency)}" + (f" ({name})" if name else "")
+            return amount if _same_tax(held, data) else catalog_refusal(
+                "connectors.attention_with_tax", amount=amount, tax=f"{currency} {money_text(invoice['tax'], currency)}")
+
+        theirs = told(data[CURRENCY] or held[CURRENCY], data, customer_name)
+        ours = told(held[CURRENCY], held, held["customer_name"])
+        raise GovernedChange(
+            catalog_refusal("connectors.attention_same_number", number=data["ref_id"], theirs=theirs, ours=ours,
+                            service=connector(platform).display_name),
+            doc_id=held["entity_id"], signature=hashlib.sha256(f"{idem_key} {theirs} {ours}".encode()).hexdigest())
+    return outcome
+
+
+def _adds_up(line: dict, sold) -> bool:
+    """Whether a QuickBooks invoice's ``line`` leaves its total at what its lines ``sold``."""
+    if line.get("DetailType") == "SalesItemLineDetail":
+        detail = line.get("SalesItemLineDetail") or {}
+        return any(value not in (None, "") for value in (line.get("Amount"), detail.get("Qty"), detail.get("UnitPrice")))
+    return line.get("DetailType") == "DescriptionOnly" or (
+        line.get("DetailType") == "SubTotalLineDetail" and to_decimal(line.get("Amount"), tolerant=True) in (None, sold))
+
+
 async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operation: str | None = None) -> str:
     """
     Create/update a doc (invoice) from a QuickBooks Invoice dict.
@@ -1902,53 +2228,60 @@ async def upsert_invoice_from_quickbooks(company_id: str, invoice: dict, operati
       Invoice.TxnDate                 -> issue_date
       Invoice.Balance (0)             -> closed, else open
       Invoice.Line[SalesItemLineDetail] -> line_items
+      Invoice.Line[DiscountLineDetail]  -> discount (one amount off the document)
+      Invoice.TxnTaxDetail.TotalTax   -> tax (lines net of it, _quickbooks_lines_net_of_tax)
       Invoice.TotalAmt                -> total
       Invoice.Balance                 -> amount_outstanding
     """
-    from celerp.db import SessionLocal
+    ref_id = str(invoice.get("DocNumber") or f"quickbooks-{invoice['Id']}")
+    currency = (invoice.get("CurrencyRef") or {}).get("value")
+    balance = _amt(_figure(
+        to_decimal(invoice.get("Balance"), tolerant=True), "QuickBooks", "connectors.figure_balance"), currency)
+    status = "closed" if balance == 0 else "open"
 
-    idem_key = f"{synced_invoice_key('quickbooks')}{invoice['Id']}"
+    line_items = []
+    for line in invoice.get("Line", []):
+        if line.get("DetailType") != "SalesItemLineDetail":
+            continue  # a subtotal row; a discount row is the document's discount, below
+        detail = line.get("SalesItemLineDetail") or {}
+        line_items.append(_stated_line(line.get("Description"), detail.get("Qty"), detail.get("UnitPrice"),
+                                       line.get("Amount"), currency, "QuickBooks"))
+    sold = money_total(require_line_amount(line, currency or "") for line in line_items)
+    total = to_decimal(invoice.get("TotalAmt"), tolerant=True)
+    tax = to_decimal((invoice.get("TxnTaxDetail") or {}).get("TotalTax"), tolerant=True)
+    # Its lines and tax are the total only where no line is a discount or a group, or sells
+    # without any figure, the subtotal it states is theirs, and no price holds its tax already.
+    if (total is None and tax is not None and line_items
+            and invoice.get("GlobalTaxCalculation") in (None, "TaxExcluded", "NotApplicable")
+            and all(_adds_up(line, sold) for line in invoice["Line"])):
+        total = money_total([tax, sold])
+    total = _amt(_figure(total, "QuickBooks", "connectors.figure_total"), currency)
+    tax = _amt(tax or 0, currency)
+    discount = _amt(_quickbooks_lines_net_of_tax(invoice, line_items, total, tax, currency), currency)
 
-    async with SessionLocal() as session:
-        ref_id = str(invoice.get("DocNumber") or f"quickbooks-{invoice['Id']}")
-        currency = (invoice.get("CurrencyRef") or {}).get("value")
-        balance = _amt(invoice.get("Balance"), currency)
-        status = "closed" if balance == 0 else "open"
-
-        line_items = []
-        for line in invoice.get("Line", []):
-            if line.get("DetailType") != "SalesItemLineDetail":
-                continue  # skip subtotal/discount/other detail rows
-            detail = line.get("SalesItemLineDetail") or {}
-            qty = (q if (q := to_float(detail.get("Qty"), tolerant=True)) is not None else 1)
-            unit_price = (to_float(detail.get("UnitPrice"), tolerant=True) or 0.0)
-            line_total = _line_total(line.get("Amount"), qty, unit_price, currency)
-            line_items.append({
-                "name": line.get("Description", ""),
-                "quantity": qty,
-                "unit_price": unit_price,
-                "line_total": line_total,
-            })
-        total = _amt(invoice.get("TotalAmt"), currency)
-
-        data = {
-            "doc_type": "invoice",
-            "ref_id": ref_id,
-            **_issued_on(str(invoice.get("TxnDate") or "")[:10]),
-            "status": status,
-            "line_items": line_items,
-            "total": total,
-            "amount_outstanding": balance,
-            "currency": currency,
-            "conversion_rate": _source_rate(invoice.get("ExchangeRate")),
-            "quickbooks_invoice_id": str(invoice["Id"]),
-        }
-        # An invoice Celerp pushed carries this id already; the import leaves it as is.
-        return await _emit_doc(
-            session, company_id, data, idem_key,
-            external_identity=("quickbooks_invoice_id", str(invoice["Id"])), operation=operation,
-            origin="accounting_system", platform="quickbooks",
-        )
+    data = {
+        "doc_type": "invoice",
+        "ref_id": ref_id,
+        **_issued_on(str(invoice.get("TxnDate") or "")[:10]),
+        "status": status,
+        "line_items": line_items,
+        # Stated at 0 too: a field left out keeps what the last sync stored.
+        "discount": discount,
+        "discount_type": "flat",
+        "discount_amount": discount,
+        "tax": tax,
+        "total": total,
+        "amount_outstanding": balance,
+        "currency": currency,
+        "conversion_rate": _source_rate(invoice.get("ExchangeRate")),
+        "quickbooks_invoice_id": str(invoice["Id"]),
+    }
+    customer = invoice.get("CustomerRef") or {}
+    # QuickBooks states a void as amounts and quantities of 0, noted "Voided".
+    void = not total and (str(invoice.get("PrivateNote") or "").startswith("Voided")
+                          or not any(line["quantity"] for line in line_items))
+    return await _import_invoice(company_id, data, "quickbooks", (customer.get("value"), customer.get("name")),
+                                 void=void, operation=operation)
 
 
 async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: str | None = None) -> str:
@@ -1960,59 +2293,58 @@ async def upsert_invoice_from_xero(company_id: str, invoice: dict, operation: st
 
     Mapping:
       Invoice.InvoiceNumber   -> ref_id
-      Invoice.Status (PAID)   -> closed, else open
-      Invoice.LineItems       -> line_items
+      Invoice.Status          -> PAID closed, DRAFT and SUBMITTED draft, VOIDED and DELETED void, else open
+      Invoice.LineItems       -> line_items (each net of its TaxAmount when LineAmountTypes is Inclusive)
+      Invoice.TotalTax        -> tax
       Invoice.Total           -> total
       Invoice.AmountDue       -> amount_outstanding
     """
-    from celerp.db import SessionLocal
-
     def _xero_day(value) -> str:
         from celerp.connectors.xero import _xero_when
 
         when = _xero_when(value)
         return when.date().isoformat() if when else ""
 
-    idem_key = f"{synced_invoice_key('xero')}{invoice['InvoiceID']}"
+    ref_id = str(invoice.get("InvoiceNumber") or f"xero-{invoice['InvoiceID']}")
+    currency = invoice.get("CurrencyCode")
+    status = {"PAID": "closed", "DRAFT": "draft", "SUBMITTED": "draft"}.get(invoice.get("Status"), "open")
 
-    async with SessionLocal() as session:
-        ref_id = str(invoice.get("InvoiceNumber") or f"xero-{invoice['InvoiceID']}")
-        currency = invoice.get("CurrencyCode")
-        status = "closed" if invoice.get("Status") == "PAID" else "open"
+    line_items = []
+    for li in invoice.get("LineItems", []):
+        line = _stated_line(li.get("Description"), li.get("Quantity"), li.get("UnitAmount"), li.get("LineAmount"),
+                            currency, "Xero", discount_rate=li.get("DiscountRate"), discount=li.get("DiscountAmount"))
+        line_items.append(line)
+        if invoice.get("LineAmountTypes") == "Inclusive" and (held := _amt(li.get("TaxAmount") or 0, currency)):
+            _net_of_tax(line, document_line_amount(line, currency or "") - to_decimal(held), currency)
+    total, due, subtotal, tax, paid, credited = (
+        to_decimal(invoice.get(key), tolerant=True)
+        for key in ("Total", "AmountDue", "SubTotal", "TotalTax", "AmountPaid", "AmountCredited"))
+    if total is None and None not in (subtotal, tax):
+        total = subtotal + tax + (to_decimal(invoice.get("RoundingAmount"), tolerant=True) or 0)
+    total = _amt(_figure(total, "Xero", "connectors.figure_total"), currency)
+    if due is None and status in ("closed", "draft"):
+        due = 0 if status == "closed" else total
+    elif due is None and None not in (paid, credited):
+        due = to_decimal(total) - paid - credited
+    amount_due = _amt(_figure(due, "Xero", "connectors.figure_balance"), currency)
 
-        line_items = []
-        for li in invoice.get("LineItems", []):
-            qty = (q if (q := to_float(li.get("Quantity"), tolerant=True)) is not None else 1)
-            unit_price = (to_float(li.get("UnitAmount"), tolerant=True) or 0.0)
-            line_total = _line_total(li.get("LineAmount"), qty, unit_price, currency)
-            line_items.append({
-                "name": li.get("Description", ""),
-                "quantity": qty,
-                "unit_price": unit_price,
-                "line_total": line_total,
-            })
-        total = _amt(invoice.get("Total"), currency)
-        due = to_decimal(invoice.get("AmountDue"), tolerant=True)
-        amount_due = _amt(due if due is not None else (total if status == "open" else 0.0), currency)
-
-        data = {
-            "doc_type": "invoice",
-            "ref_id": ref_id,
-            **_issued_on(_xero_day(invoice.get("DateString") or invoice.get("Date"))),
-            "status": status,
-            "line_items": line_items,
-            "total": total,
-            "amount_outstanding": amount_due,
-            "currency": currency,
-            "conversion_rate": _source_rate(invoice.get("CurrencyRate"), invert=True),
-            "xero_invoice_id": str(invoice["InvoiceID"]),
-        }
-        # An invoice Celerp pushed carries this id already; the import leaves it as is.
-        return await _emit_doc(
-            session, company_id, data, idem_key,
-            external_identity=("xero_invoice_id", str(invoice["InvoiceID"])), operation=operation,
-            origin="accounting_system", platform="xero", refunded=to_float(invoice.get("AmountCredited"), tolerant=True) or None,
-        )
+    data = {
+        "doc_type": "invoice",
+        "ref_id": ref_id,
+        **_issued_on(_xero_day(invoice.get("DateString") or invoice.get("Date"))),
+        "status": status,
+        "line_items": line_items,
+        "tax": _amt(tax or 0, currency),
+        "total": total,
+        "amount_outstanding": amount_due,
+        "currency": currency,
+        "conversion_rate": _source_rate(invoice.get("CurrencyRate"), invert=True),
+        "xero_invoice_id": str(invoice["InvoiceID"]),
+    }
+    contact = invoice.get("Contact") or {}
+    return await _import_invoice(company_id, data, "xero", (contact.get("ContactID"), contact.get("Name")),
+                                 void=invoice.get("Status") in ("VOIDED", "DELETED"), operation=operation,
+                                 refunded=to_float(invoice.get("AmountCredited"), tolerant=True) or None)
 
 
 class StripeListed(Refused):
@@ -2021,9 +2353,6 @@ class StripeListed(Refused):
     named by ``entity_id``: the draft the person finishes it on."""
 
     entity_id: str | None = None
-
-
-STRIPE_VOIDED = "Voided in Stripe"
 
 
 def _stripe_int(value, what: str) -> int:
@@ -2194,7 +2523,7 @@ def _stripe_refusals_listed():
     return refusals_as(StripeListed)
 
 
-async def _lock_stripe_doc(session, cid, entity_id: str):
+async def _lock_synced_doc(session, cid, entity_id: str):
     """The company, then the imported Stripe document's row (None when not imported yet),
     locked for this transaction: the company lock (with the module settings it holds
     first) comes before any doc row, as every other writer takes them."""
@@ -2205,14 +2534,14 @@ async def _lock_stripe_doc(session, cid, entity_id: str):
     return await session.get(Projection, {"company_id": cid, "entity_id": entity_id}, with_for_update=True)
 
 
-async def _void_from_stripe(session, cid, row, idem_key: str) -> str:
-    """Void an imported document that was voided in Stripe, once; commits."""
+async def _void_from_platform(session, cid, row, idem_key: str, platform: str) -> str:
+    """Void an imported document that was voided in ``platform`` (its display name), once; commits."""
     from celerp_docs.routes import DocVoidBody, void_document
 
     if row.state.get("status") == "void":
         return "noop"
-    actor = await _owner_actor(session, cid, "Stripe")
-    await void_document(row.entity_id, DocVoidBody(reason=STRIPE_VOIDED, idempotency_key=f"{idem_key}:void"),
+    actor = await _owner_actor(session, cid, platform)
+    await void_document(row.entity_id, DocVoidBody(reason=f"Voided in {platform}", idempotency_key=f"{idem_key}:void"),
                         str(cid), actor, session, commit=False)
     await session.commit()
     return "updated"
@@ -2279,9 +2608,9 @@ async def upsert_invoice_from_stripe(company_id: str, invoice: dict, operation: 
         _, contact_id = await upsert_contact_from_stripe(str(cid), cust, invoice)
     with _stripe_refusals_listed():
         async with SessionLocal() as session:
-            existing = await _lock_stripe_doc(session, cid, entity_id)
+            existing = await _lock_synced_doc(session, cid, entity_id)
             if existing is not None and status == "void":
-                return await _void_from_stripe(session, cid, existing, idem_key)
+                return await _void_from_platform(session, cid, existing, idem_key, "Stripe")
             if existing is not None and existing.state.get("finalized"):
                 if stripe_invoice_fingerprint(invoice) != existing.state.get("stripe_fingerprint"):
                     raise StripeListed("connectors.stripe_changed")
@@ -2458,9 +2787,9 @@ async def upsert_credit_note_from_stripe(company_id: str, note: dict, operation:
     cid = uuid.UUID(str(company_id))
     with _stripe_refusals_listed():
         async with SessionLocal() as session:
-            existing = await _lock_stripe_doc(session, cid, entity_id)
+            existing = await _lock_synced_doc(session, cid, entity_id)
             if existing is not None and existing.state.get("finalized"):
-                return (await _void_from_stripe(session, cid, existing, idem_key)
+                return (await _void_from_platform(session, cid, existing, idem_key, "Stripe")
                         if note.get("status") == "void" else "noop")
             if note.get("status") != "issued":
                 return "skipped"

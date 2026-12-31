@@ -33,9 +33,27 @@
     if (accepted(attr, url)) el.setAttribute(attr, url);
   }
 
+  // The page that started a System Recovery is kept until the person has its result:
+  // 'waiting' for it, nothing leaves the page; 'answered', every session has ended and only
+  // what the person does leaves it; '' any other time.
+  var keeping = '';
+  function celerpKeepPage(state) { keeping = state; }
+  function celerpKeeping() { return keeping; }
+
+  // Whether the page is kept from leaving because of ``ev`` (default: the event being handled).
+  function celerpPageKept(ev) {
+    ev = ev || window.event;
+    var byPerson = ev && ev.isTrusted && ['click', 'submit', 'change', 'keydown'].indexOf(ev.type) >= 0;
+    return keeping === 'waiting' || (keeping === 'answered' && !byPerson);
+  }
+
   // Navigate only when the URL is safe; otherwise stay on the page.
   function celerpGo(url) {
-    if (accepted('navigation', url)) window.location.assign(url);
+    if (!celerpPageKept() && accepted('navigation', url)) window.location.assign(url);
+  }
+
+  function celerpReload() {
+    if (!celerpPageKept()) window.location.reload();
   }
 
   // Open a window only when the URL is safe.
@@ -72,7 +90,11 @@
 
   window.celerpSafeUrl = celerpSafeUrl;
   window.celerpSetUrl = celerpSetUrl;
+  window.celerpKeepPage = celerpKeepPage;
+  window.celerpKeeping = celerpKeeping;
+  window.celerpPageKept = celerpPageKept;
   window.celerpGo = celerpGo;
+  window.celerpReload = celerpReload;
   window.celerpOpen = celerpOpen;
   window.celerpNode = celerpNode;
   window.celerpFragment = celerpFragment;

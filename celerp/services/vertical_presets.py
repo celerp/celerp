@@ -56,10 +56,15 @@ def _parse_folder(folder: Path, kind: str) -> tuple[dict, ...]:
     return tuple(out)
 
 
+def _library(kind: str) -> tuple[dict, ...]:
+    """The cached library itself. Callers hand out copies, never these entries."""
+    root = _data_dir()
+    return _parse_folder(root / kind, kind) if root is not None else ()
+
+
 def _read_all(kind: str) -> list[dict]:
     """A private copy per call, so no caller can change the cached library."""
-    root = _data_dir()
-    return deepcopy(list(_parse_folder(root / kind, kind))) if root is not None else []
+    return deepcopy(list(_library(kind)))
 
 
 def list_presets(include_hidden: bool = False) -> list[dict]:
@@ -78,7 +83,9 @@ def list_categories() -> list[dict]:
 
 
 def load_category(name: str) -> dict | None:
-    return next((c for c in list_categories() if c["name"] == name), None)
+    """A private copy of the named category alone: an import asks once per row, so copying the
+    whole library here would hold up every other request while a large file is checked."""
+    return deepcopy(next((c for c in _library("categories") if c["name"] == name), None))
 
 
 # Item field filled by each library category default.

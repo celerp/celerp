@@ -10,6 +10,7 @@ keeps the parent SKU, so lots differ by barcode/entity_id.
 
 from __future__ import annotations
 
+from collections import Counter
 from decimal import Decimal
 
 from celerp.services.document_lines import line_item_id
@@ -44,12 +45,40 @@ def _sorted_inventory(inventory: list[dict], strategy: str) -> list[dict]:
     - lifo: newest received first (created_at descending)
     - fefo: soonest to expire first (expires_at ascending, created_at tiebreak);
       lots with no expiry fall to the end, so FEFO degrades to FIFO when nothing expires
+
+    Lots made at the same moment (one import) are given in the order they were recorded
+    (see in_recorded_order), and keep it: first recorded is first in.
     """
     if strategy == "lifo":
-        return sorted(inventory, key=lambda it: it.get("created_at") or "", reverse=True)
+        return sorted(reversed(inventory), key=lambda it: it.get("created_at") or "", reverse=True)
     if strategy == "fefo":
         return sorted(inventory, key=lambda it: (it.get("expires_at") or "9999-99-99", it.get("created_at") or ""))
     return sorted(inventory, key=lambda it: it.get("created_at") or "")  # fifo
+
+
+async def in_recorded_order(session, company_id, rows: list) -> list:
+    """Item ``rows`` with the lots of one product made at the same moment put in the order
+    their first events were recorded. The history is read for those lots only."""
+    from sqlalchemy import func, select
+
+    from celerp.models.ledger import LedgerEntry
+
+    made = [(str((r.state or {}).get("sku") or "").strip(), r.created_at) for r in rows]
+    count = Counter(made)
+    tied = [r.entity_id for r, key in zip(rows, made) if count[key] > 1]
+    if not tied:
+        return list(rows)
+    first = dict((await session.execute(
+        select(LedgerEntry.entity_id, func.min(LedgerEntry.id))
+        .where(LedgerEntry.company_id == company_id, LedgerEntry.entity_id.in_(tied))
+        .group_by(LedgerEntry.entity_id))).all())
+    return sorted(rows, key=lambda r: first.get(r.entity_id, 0))
+
+
+def most_recent_first(lots, made_at) -> list:
+    """``lots``, given in recorded order (in_recorded_order), by ``made_at(lot)``, newest first;
+    of lots made at the same moment the last recorded comes first."""
+    return sorted(reversed(list(lots)), key=made_at, reverse=True)
 
 
 
@@ -223,7 +252,7 @@ def line_draw_sources(
     bound = str(line_item_id(li) or "")
     bound_lot = lots.get(bound)
     own_ids = attributed.get(index, [])
-    held = [lots[e] for e in own_ids if e in lots]
+    held = [lot for eid, lot in lots.items() if eid in own_ids]
     own = [lot for lot in held if lot["entity_id"] == bound] + _sorted_inventory(
         [lot for lot in held if lot["entity_id"] != bound], method)
     primary = bound_lot if bound_lot is not None and bound_lot.get("claim") == "free" else None

@@ -238,3 +238,17 @@ def test_claim_review_button_present_without_error_state_change():
     html = to_xml(_partner_claim_card(lang="en"))
     assert html.count("<form") == 1
     assert 'role="alert"' not in html  # nothing to announce yet
+
+
+def test_the_last_backup_says_which_attachments_it_left_out():
+    """Both pages that report the last cloud backup show what the backup said about itself."""
+    from ui.routes.settings import _system_recovery_content
+    said = "Attachments stay in S3 storage."
+    data = {"db": {"ok": True, "size_bytes": 1, "error": None, "last_run": "2026-01-01T00:00:00+00:00",
+                   "warnings": [said]}, "next_db_utc": None, "enc_ok": True, "running": True}
+    assert said in to_xml(_backup_summary_card(gw_ok=True, backup_data=data))
+    page = to_xml(_system_recovery_content("en", data | {
+        "gateway_token_set": True, "subscription_tier": "cloud", "subscription_status": "active"}))
+    assert said in page
+    data["db"]["warnings"] = []
+    assert said not in to_xml(_backup_summary_card(gw_ok=True, backup_data=data))

@@ -107,7 +107,7 @@ async def login(client: httpx.AsyncClient) -> str:
 
 
 def _require(r: httpx.Response, what: str) -> httpx.Response:
-    """Stop the whole seed on the first failed call, so `celerp demo` exits non-zero
+    """Stop the whole seed on the first failed call, so the script exits non-zero
     instead of reporting success over a half-seeded company."""
     if r.is_error:
         print(f"Seeding failed at {what}: {r.status_code} {r.text[:200]}", file=sys.stderr)

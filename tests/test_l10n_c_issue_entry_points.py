@@ -30,6 +30,9 @@ async def _send_a_draft(client, auth, loc) -> None:
 
 IMPORTED_INVOICE = {"doc_type": "invoice", "status": "final", "ref_id": "IMP-9001", "issue_date": "2026-09-10",
                     "contact_name": "Customer Co", "currency": "USD", "total": 100.0, "line_items": [line(100.0)]}
+# What an invoice sent to the authority also needs: its customer's country. One already reported is
+# recorded without it, as no file is made of it.
+ANSWERS = {"reported": {}, "report": {"contact_billing_address": "2 Fixture Road, Paris, France"}}
 
 
 async def _import_single(client, auth, doc_id: str, data: dict):
@@ -191,7 +194,7 @@ async def test_invoice_issued_before_it_is_imported_is_never_issued_again(real_c
     auth = await _governed_company(real_client, real_engine)
     loc = await first_location(real_client, auth)
     doc_id = f"doc:{uuid.uuid4().hex[:8]}"
-    r = await IMPORTS[door](real_client, auth, doc_id, IMPORTED_INVOICE | {"from_location_id": loc})
+    r = await IMPORTS[door](real_client, auth, doc_id, IMPORTED_INVOICE | ANSWERS[way] | {"from_location_id": loc})
     assert r.status_code in (200, 201) and not r.json().get("errors"), r.text
     [invoice] = await _docs(real_engine, auth)
     assert (invoice["entity_id"], invoice["status"], invoice["ref_id"], invoice.get("issue_date"),
@@ -254,7 +257,7 @@ async def test_held_import_books_what_the_person_chose_for_it(real_client, real_
                          (note_id, IMPORTED_INVOICE | {"doc_type": "credit_note", "ref_id": "IMP-CN-9001",
                                                        "total": 40.0, "amount_outstanding": 40.0,
                                                        "line_items": [line(40.0)], "original_doc_id": invoice_id})):
-        r = await _import_single(real_client, auth, doc_id, data | chosen | {"from_location_id": loc})
+        r = await _import_single(real_client, auth, doc_id, data | chosen | ANSWERS[way] | {"from_location_id": loc})
         assert r.status_code in (200, 201), r.text
         held = next(d for d in await _docs(real_engine, auth) if d["entity_id"] == doc_id)
         assert (held["status"], held.get("issued_in"), held.get("import_treatment")) == ("draft", "import", treatment), held
@@ -301,8 +304,8 @@ async def test_imported_credit_note_settles_what_the_file_records_once(
                          (note_id, IMPORTED_INVOICE | {"doc_type": "credit_note", "ref_id": "IMP-CN-9002",
                                                        "total": 40.0, "amount_outstanding": note_open,
                                                        "line_items": [line(40.0)], "original_doc_id": invoice_id})):
-        r = await _import_single(real_client, auth, doc_id, data | {"import_treatment": treatment,
-                                                                    "from_location_id": loc})
+        r = await _import_single(real_client, auth, doc_id, data | ANSWERS.get(company, {}) | {
+            "import_treatment": treatment, "from_location_id": loc})
         assert r.status_code in (200, 201), r.text
         if company == "no obligation":
             continue
@@ -707,6 +710,40 @@ async def test_invoice_issued_in_an_accounting_system_is_never_issued_again(
     issued = await _sync_orders(monkeypatch, auth, platform, [record])
     assert issued.errors is None and issued.attention == [], issued
     assert _unchecked(await _docs(real_engine, auth)) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("platform, record, voided", [
+    ("quickbooks", QUICKBOOKS_INVOICE, {"TotalAmt": 0, "Balance": 0, "PrivateNote": "Voided", "Line": []}),
+    ("xero", XERO_INVOICE, {"Status": "VOIDED", "AmountDue": 0})])
+async def test_an_issued_invoice_voided_in_the_accounting_system_waits_for_a_person(
+        real_client, real_engine, monkeypatch, platform, record, voided):
+    """Once the authority has it, the invoice stays as issued and a person is told."""
+    auth = await _governed_company(real_client, real_engine)
+    await _sync_orders(monkeypatch, auth, platform, [record])
+    await _customer_added(real_client, real_engine, auth)
+    [held] = await _docs(real_engine, auth)
+    r = await post(real_client, auth, f"/docs/{held['entity_id']}/finalize",
+                   {"provenance": "reported", "authority_reference": "AUTH-77"})
+    assert r.status_code == 200, r.text
+    before = await _docs(real_engine, auth)
+    result = await _sync_orders(monkeypatch, auth, platform, [{**record, **voided}])
+    [entry] = result.attention
+    assert result.errors is None and entry["signature"], result
+    assert entry["reason"]["message_key"] == "connectors.attention_issued_changed", entry
+    assert await _docs(real_engine, auth) == before
+
+
+@pytest.mark.asyncio
+async def test_a_xero_draft_is_not_named_for_issue_under_an_obligation(real_client, real_engine, monkeypatch):
+    """Nobody issued it yet, in Xero or here, so nothing asks for it to go to the authority."""
+    auth = await _governed_company(real_client, real_engine)
+    result = await _sync_orders(monkeypatch, auth, "xero", [{**XERO_INVOICE, "Status": "DRAFT"}])
+    [invoice] = await _docs(real_engine, auth)
+    assert (invoice["status"], invoice.get("issued_in"), result.errors, result.attention) == ("draft", None, None, [])
+    result = await _sync_orders(monkeypatch, auth, "xero", [XERO_INVOICE])
+    [invoice] = await _docs(real_engine, auth)
+    assert (invoice["status"], invoice["issued_in"], len(result.attention)) == ("draft", "xero", 1)
 
 
 @pytest.mark.asyncio

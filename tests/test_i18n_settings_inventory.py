@@ -93,3 +93,42 @@ def test_categories_tab_vertical_tag_group_label_translates():
         [], "", {},
     ))
     assert "XX_VERT_ELECTRONICS" in html
+
+
+def test_inventory_row_actions_and_add_forms():
+    from bs4 import BeautifulSoup
+    from ui.routes.settings import _locations_tab
+
+    schemas = {"Coffee": [{"key": "roast", "label": "Roast", "type": "text"}]}
+    for view in (
+        _locations_tab([{"id": "1", "name": "Store"}], {}),
+        _categories_tab(schemas, schemas, [], []),
+        _categories_tab(schemas, schemas, [], [], cat="Coffee"),
+        _units_tab([{"name": "kg"}]),
+    ):
+        table = BeautifulSoup(to_xml(view), "html.parser").table
+        assert table.select("thead th")[-1].text == i18n.t("th.actions")
+        delete = table.select_one("tbody button.btn--danger[hx-delete][hx-confirm]")
+        assert delete.text == i18n.t("btn.delete")
+        assert table.select_one("tfoot button.btn--primary")
+
+
+def test_unit_add_controls_belong_to_their_own_form():
+    from bs4 import BeautifulSoup
+
+    table = BeautifulSoup(to_xml(_units_tab([])), "html.parser")
+    controls = table.select("tfoot .form-input[form=units-add]")
+    assert {c["name"] for c in controls} == {"name", "decimals", "unit_type"}
+
+
+def test_inventory_hint_upload_and_history_actions():
+    from bs4 import BeautifulSoup
+    from ui.routes.settings import _bulk_attach_tab, _import_history_tab
+
+    reorder = BeautifulSoup(to_xml(_reorder_tab({})), "html.parser")
+    assert i18n.t("settings_inventory.reorder_point_hint") in reorder.select_one("form.settings-card").text
+    upload = BeautifulSoup(to_xml(_bulk_attach_tab()), "html.parser")
+    assert upload.select_one('form[hx-post="/settings/bulk-attach"] input.form-input[type=file][required]')
+    history = BeautifulSoup(to_xml(_import_history_tab([{"id": "1", "reversible": True}])), "html.parser")
+    assert history.select("th")[-1].text == i18n.t("th.actions")
+    assert history.select_one("button[hx-post]").text == i18n.t("btn.undo")

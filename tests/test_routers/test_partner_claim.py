@@ -725,8 +725,8 @@ async def test_unconnected_direct_owner_admin_always_has_subscription_recovery(
 ):
     """Every normal unconnected direct-customer Web Access view retains an
     explicit subscription recovery action, regardless of how it became
-    unconnected. Partner adoption is its own tab on any install with a cloud
-    identity and never replaces the normal Connect/Link-subscription surface."""
+    unconnected. Partner adoption is its own tab on any unmanaged install
+    and never replaces the normal Connect/Link-subscription surface."""
     from httpx import ASGITransport, AsyncClient
     from ui.app import app as ui_app
     from test_helpers import make_test_token
@@ -758,9 +758,7 @@ async def test_unconnected_direct_owner_admin_always_has_subscription_recovery(
     # Partner claiming never displaces or co-renders inside the normal recovery
     # surface. Eligible owner/admin users reach it only through its own tab.
     assert 'id="partner-claim-card"' not in r.text
-    assert (
-        'href="/settings/cloud?tab=partner"' in r.text
-    ) is token_bound
+    assert 'href="/settings/cloud?tab=partner"' in r.text
 
 
 @pytest.mark.asyncio

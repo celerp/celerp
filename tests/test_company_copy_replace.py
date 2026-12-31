@@ -15,7 +15,7 @@ import pytest
 from sqlalchemy import text
 
 import mutation_observer
-from company_backup_support import download, manifest, member, owner, read, token
+from company_backup_support import download, manifest, member, members, owner, read, rezip, token
 from migration_support import auth, real_client, real_engine  # noqa: F401
 from company_backup_support import _data_dir  # noqa: F401
 from ui.i18n import refusal_text
@@ -85,6 +85,50 @@ async def test_copy_of_the_same_company_offers_replace_with_what_would_be_lost(r
     assert replace["changed_after_copy"] >= 2
     # Opening it as a separate company stays available, under a name of its own.
     assert body["action"] == "create" and body["destination_name"] == f"{NAME} (Restored)"
+
+
+async def test_a_connected_company_is_named_before_the_replace_is_confirmed(real_client, real_engine):
+    """The preview names what must be disconnected first, and the replace refuses in words that fit it."""
+    from celerp.models.connector_config import ConnectorConfig
+    from sqlalchemy.ext.asyncio import AsyncSession
+    tok, data = await _copy_then_more_work(real_client, real_engine)
+    assert (await read(real_client, tok, data)).json()["replace"]["connected"] == []
+    async with AsyncSession(real_engine) as s:
+        s.add(ConnectorConfig(company_id=_cid(tok), connector="shopify"))
+        await s.commit()
+    preview = (await read(real_client, tok, data)).json()
+    assert preview["replace"]["connected"] == ["Shopify"]
+    r = await real_client.post("/company-backups/replace", json=_replace_request(preview), headers=auth(tok))
+    assert r.status_code == 409, r.text
+    assert refusal_text(r.json()["detail"]) == (
+        "Disconnect Shopify in Remote Access before resetting or replacing this company. Nothing was deleted.")
+
+
+async def test_an_item_file_imported_again_into_an_opened_copy_says_its_rows_are_already_in(real_client, real_engine):
+    """The same rows add nothing and are named as already imported; a row that was changed comes in."""
+    tok, _ = await _demo(real_client)
+    rows = [{"sku": f"AGAIN-{i}", "name": f"Thing {i}", "sell_by": "piece", "quantity": "2"} for i in range(2)]
+
+    async def send(token_, sent):
+        body = {"rows": sent, "upsert": False, "idempotency_key": "again", "decisions": {}}
+        seen = await real_client.post("/items/import/rows/preview", json=body, headers=auth(token_))
+        assert seen.status_code == 200, seen.text
+        r = await real_client.post("/items/import/rows", headers=auth(token_),
+                                   json={**body, "preview_hash": seen.json()["preview_hash"]})
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    assert (await send(tok, rows))["created"] == 2
+    preview = (await read(real_client, tok, await download(real_client, tok))).json()
+    opened = await real_client.post("/company-backups/restore", json={
+        "upload_token": preview["upload_token"], "mode": "settings",
+        "plan_fingerprint": preview["plan_fingerprint"]}, headers=auth(tok))
+    assert opened.status_code == 201, opened.text
+    copy = opened.json()["access_token"]
+    again = await send(copy, rows)
+    assert again["created"] == 0 and len(again["errors"]) == 2, again
+    assert all("This row was already imported into this company" in refusal_text(e) for e in again["errors"]), again
+    assert (await send(copy, [{**rows[0], "name": "Another thing"}]))["created"] == 1
 
 
 async def test_copy_of_another_company_opens_as_new_with_no_question(real_client, real_engine):
@@ -224,6 +268,36 @@ async def _locations(engine, company_id) -> list[str]:
     async with engine.connect() as conn:
         return sorted((await conn.execute(text("SELECT name FROM locations WHERE company_id = :c"),
                                           {"c": uuid.UUID(str(company_id))})).scalars())
+
+
+async def test_a_missing_file_stops_neither_the_replace_nor_its_undo(real_client, real_engine, _data_dir):
+    """The books come in and go back whole; the file that is gone is listed each time."""
+    tok, _ = await _demo(real_client)
+    old = _cid(tok)
+    url = await _with_photo(real_client, tok)
+    name = url.rpartition("/")[2]
+    data = await download(real_client, tok)
+    docs = await _docs(real_engine, old)
+    [stored] = _data_dir.rglob(name)
+    stored.unlink()
+    parts = members(data)
+    del parts[f"attachments/{name}"]
+    preview = (await read(real_client, tok, rezip(parts))).json()
+    assert [f["name"] for f in preview["missing_files"]] == [name]
+    r = await real_client.post("/company-backups/replace", json=_replace_request(preview), headers=auth(tok))
+    assert r.status_code == 200, r.text
+    done = r.json()
+    assert await _docs(real_engine, done["company_id"]) == docs
+    headers = auth(done["access_token"])
+    [entry] = (await real_client.get("/company-backups/kept", headers=headers)).json()["items"]
+    assert [f["name"] for f in entry["missing_files"]] == [name]
+    undone = await real_client.post(f"/company-backups/kept/{entry['id']}/replace", json={"company_name": NAME},
+                                    headers=headers)
+    assert undone.status_code == 200, undone.text
+    assert await _docs(real_engine, undone.json()["company_id"]) == docs
+    async with real_engine.connect() as conn:
+        settings = (await conn.execute(text("SELECT settings FROM companies"))).scalar_one()
+    assert settings["restored_backup"]["missing_files"] == [{"name": name, "record": ""}]
 
 
 @pytest.mark.parametrize("change", ["location", "other_table", "attachment"])

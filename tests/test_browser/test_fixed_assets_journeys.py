@@ -635,6 +635,69 @@ def test_u35_enter_a_bill_stands_below_its_hint_and_clear_of_the_kind_buttons(pa
     assert k["x"] - (opening["x"] + opening["width"]) >= 4, (opening, k)
 
 
+def test_the_add_asset_form_keeps_what_was_typed_and_shows_its_refusal_in_view(page: Page, fresh_company):
+    c = fresh_company
+    _started(c)
+    page.set_viewport_size({"width": 1280, "height": 560})
+    page.goto("/fixed-assets/assets/new")
+    picker = page.locator(".combobox-wrap:has(input[name=class_id])")
+    # Typing in an unset picker searches for the typed text alone.
+    picker.locator(".combobox-input").click()
+    page.keyboard.type("Vehic")
+    expect(picker.locator(".combobox-input")).to_have_value("Vehic")
+    picker.locator(".combobox-option:visible", has_text="Vehicles").click()
+    page.locator("input[name=name]").fill("Delivery van")
+    page.locator("input[name=available_date]").fill("2026-03-15")
+    page.locator("input[name=cost]").fill("900")
+
+    # Another way in keeps the fields both forms have, and the typed values stay out of the address.
+    page.get_by_role("link", name="Contributed or acquired without a bill").click()
+    expect(page.locator("input[name=credit_account]")).to_have_count(1)
+    expect(page.locator("input[name=kind]")).to_have_value("contributed")
+    expect(page.locator("input[name=name]")).to_have_value("Delivery van")
+    expect(page.locator("input[name=available_date]")).to_have_value("2026-03-15")
+    expect(page.locator("input[name=cost]")).to_have_value("900")
+    expect(picker.locator(".combobox-input")).to_have_value("Vehicles")
+    expect(picker.locator("input[name=class_id]")).to_have_value(_classes(c)["Vehicles"]["id"])
+    address = page.url.split("/", 3)[3]  # the server's port may hold the same digits
+    assert "900" not in address and "van" not in address
+    # The kept picker still works.
+    picker.locator(".combobox-input").fill("Comp")
+    picker.locator(".combobox-option:visible", has_text="Computer").first.click()
+    expect(picker.locator("input[name=class_id]")).not_to_have_value(_classes(c)["Vehicles"]["id"])
+
+    # A date inside the managed periods is refused for an asset already in the accounts: the
+    # refusal is brought into view.
+    page.get_by_role("link", name="Already in my accounts").click()
+    expect(page.locator("input[name=accumulated_depreciation]")).to_be_visible()
+    expect(page).to_have_url(re.compile("kind=opening"))
+    review = page.get_by_role("button", name="Review", exact=True)
+    review.evaluate("b => b.scrollIntoView({block: 'end'})")
+    review.click()
+    refusal = page.locator("#fa-preview .flash--error")
+    expect(refusal).to_be_in_viewport(ratio=1)
+
+
+def test_changing_how_an_asset_came_in_and_back_keeps_its_opening_balances(page: Page, fresh_company):
+    _started(fresh_company)
+    page.goto("/fixed-assets/assets/new")
+    values = {"available_date": "2020-01-01", "cost": "10000", "accumulated_depreciation": "3000",
+              "accumulated_impairment": "500"}
+    for name, value in values.items():
+        page.locator(f"input[name={name}]").fill(value)
+    for other, kind, hidden in (("Contributed or acquired without a bill", "contributed", 2),
+                                ("Physical record only", "physical", 4)):
+        page.get_by_role("link", name=other).click()
+        expect(page.locator("input[name=kind]")).to_have_value(kind)
+        for name in list(values)[-hidden:]:
+            expect(page.locator(f"input[name={name}]")).to_be_hidden()
+        page.get_by_role("link", name="Already in my accounts").click()
+        expect(page.locator("input[name=kind]")).to_have_value("opening")
+        for name, value in values.items():
+            expect(page.locator(f"input[name={name}]")).to_be_visible()
+            expect(page.locator(f"input[name={name}]")).to_have_value(value)
+
+
 def _details(page: Page, table: str, text: str):
     """Open a row's details with its labelled button and return the row it opens."""
     button = page.locator(f"{table} tbody tr", has_text=text).first.get_by_role("button", name="Details")
@@ -1204,6 +1267,23 @@ def _daily_check(context, today: date) -> None:
     worker.start()
     worker.join(60)
     assert not worker.is_alive() and not errors, errors
+
+
+def test_a_maintenance_file_is_attached_in_the_log_and_a_refused_one_says_why(page: Page, fresh_company):
+    c = fresh_company
+    _started(c)
+    car = _contributed(c, "Owner's car")
+    _ok(c.post(f"{API}/assets/{car}/maintenance", json={"date": "2026-02-01", "work": "Brake pads"}))
+    page.goto(f"/fixed-assets/assets/{car}")
+    log = page.locator("#fa-maintenance")
+    log.locator("summary", has_text="Attach").click()
+    expect(log.locator(".file-camera-btn")).to_be_visible()
+    picker = log.locator("input[data-upload-input]")
+    picker.set_input_files({"name": "setup.exe", "mimeType": "application/x-msdownload", "buffer": b"MZ"})
+    expect(log.locator(".files-notice")).to_contain_text("application/x-msdownload")
+    picker.set_input_files({"name": "receipt.pdf", "mimeType": "application/pdf", "buffer": b"%PDF-1.0\n"})
+    expect(log.get_by_role("link", name="receipt.pdf")).to_be_visible()
+    expect(page.locator("#toast-container")).to_contain_text("attached")
 
 
 def test_j19_reminder_due_is_told_once_postponed_with_a_reason_and_kept_in_history(page: Page, fresh_company):

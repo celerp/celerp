@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import pytest
 
+from ui.i18n import t
+
 pytestmark = pytest.mark.browser
 
 _VAT = {"code": "VAT", "rate": 10.0, "amount": 0.0, "order": 0, "is_compound": False, "label": "VAT"}
@@ -75,3 +77,28 @@ def test_changing_the_tax_still_saves_the_new_choice(page, ui_server, api, taxed
     lines = _stored(api, taxed_draft)["line_items"]
     assert lines[0]["taxes"] == []
     assert [(tx["code"], tx["rate"]) for tx in lines[1]["taxes"]] == [("VAT", 10.0), ("WHT", 3.0)]
+
+
+def test_lines_typed_while_celerp_cannot_be_reached_stay_and_save_on_try_again(page, ui_server, api, taxed_draft):
+    """An outage is no refusal: the typed value stays in the row, and Try again saves it."""
+    page.goto(f"{ui_server}/docs/{taxed_draft}", wait_until="domcontentloaded")
+    rows = page.locator("table.doc-lines tbody tr")
+    qty = rows.first.locator('[data-name="quantity"]')
+    qty.wait_for(timeout=8000)
+    message = t("api.unreachable")
+    page.route("**/docs/*/lines", lambda route: route.fulfill(
+        status=503, content_type="text/plain; charset=utf-8", body=message))
+    qty.fill("7")
+    qty.dispatch_event("input")
+    qty.dispatch_event("blur")
+    status = page.locator("#save-status")
+    status.get_by_text(message).wait_for(timeout=8000)
+    page.wait_for_timeout(1500)
+    assert qty.input_value() == "7"
+
+    page.unroute("**/docs/*/lines")
+    with page.expect_response(lambda r: r.url.endswith("/lines") and r.request.method == "POST") as resp:
+        status.locator(".try-again").click()
+    assert resp.value.ok, resp.value.text()
+    assert qty.input_value() == "7"
+    assert _stored(api, taxed_draft)["line_items"][0]["quantity"] == 7

@@ -22,6 +22,7 @@ from ui.components.icons import icon
 import httpx
 import logging
 from ui.api_client import error_text
+from ui.assets import static_url
 from ui.i18n import t, get_lang, category_label
 from celerp.services.money import to_float
 
@@ -921,7 +922,8 @@ def _label_settings_root(
     ft = _ft()
     Div, Style = ft["Div"], ft["Style"]
     from ui.components.table import breadcrumbs
-    crumbs = breadcrumbs([("Inventory", "/inventory"), (ft["Span"](icon("settings"), t("settings_inventory.page_header")), "/settings/inventory"), ("Labels", None)])
+    crumbs = breadcrumbs([(t("nav.settings"), "/settings/general"), (t("settings_inventory.page_header"), "/settings/inventory"),
+                          (t("nav.labels"), None)])
     return Div(
         Style(_LABELS_CSS, id="labels-css"),
         crumbs,
@@ -1158,7 +1160,7 @@ def _print_page(back_url: str, *content, print_button: bool = False, status_code
         Head(
             Meta(charset="utf-8"),
             Title(t("labels.print_labels")),
-            Link(rel="stylesheet", href="/static/app.css"),
+            Link(rel="stylesheet", href=static_url("app.css")),
             Style(_PRINT_SHEET_CSS),
         ),
         Body(

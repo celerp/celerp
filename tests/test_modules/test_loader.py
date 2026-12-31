@@ -27,6 +27,23 @@ from celerp.modules.loader import (
 )
 
 
+@pytest.mark.parametrize("listed, read", [
+    ("{t}/a", ["{t}/a"]),
+    ("{t}/a,{t}/b", ["{t}/a", "{t}/b"]),
+    (" {t}/a , {t}/b ,", ["{t}/a", "{t}/b"]),
+    ("{t}/x, y/a", ["{t}/x, y/a"]),
+    ("{t}/x, y/a,{t}/b,{t}/x, y/b", ["{t}/x, y/a", "{t}/b", "{t}/x, y/b"]),
+    # A folder that is not there yet stays one entry and takes nothing from its neighbours.
+    ("{t}/gone,{t}/x, y/a", ["{t}/gone", "{t}/x, y/a"]),
+    ("", []),
+])
+def test_a_module_directory_list_keeps_a_folder_whose_name_holds_a_comma(tmp_path, listed, read):
+    from celerp.modules.loader import split_module_dirs
+    for folder in ("a", "b", "x", "x, y/a", "x, y/b"):
+        (tmp_path / folder).mkdir(parents=True)
+    assert split_module_dirs(listed.format(t=tmp_path)) == [Path(r.format(t=tmp_path)) for r in read]
+
+
 # ── Fixtures ──────────────────────────────────────────────────────────────────
 
 @pytest.fixture(autouse=True)

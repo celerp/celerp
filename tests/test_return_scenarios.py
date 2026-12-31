@@ -10,6 +10,7 @@ from sqlalchemy import select
 
 from celerp.accounting_roles import VALUED_FROM_KEY
 from celerp.models.ledger import LedgerEntry
+from celerp.models.projections import Projection
 from celerp.services.fulfill import returned_from
 from migration_support import real_client, real_engine  # noqa: F401  (fixtures)
 from stock_books import assert_settled
@@ -18,6 +19,7 @@ from test_cost_follows_goods import _invoice, _ship
 from test_cost_restatement import _set_cost, _state
 from test_credit_and_return_bounds import _cn, _no_sale, _refused, _return
 from test_invoice_unshipped_books import _lot
+from test_landed_cost_lineage import _location
 from test_lot_value_boundary import GAIN, SHRINKAGE, _role
 from test_money_stock_and_contact_invariants import _account_net
 
@@ -44,9 +46,9 @@ async def _net(session, auth, role: str) -> Decimal:
     return Decimal(str(await _account_net(session, auth["company_id"], await _role(session, auth, role)))).quantize(Decimal("0.01"))
 
 
-async def _sold(client, auth, sku: str, qty: float, cost: float) -> tuple[str, str]:
+async def _sold(client, auth, sku: str, qty: float, cost: float, **fields) -> tuple[str, str]:
     """A lot of ``qty`` units costing ``cost`` in all, invoiced at 40 a unit and shipped."""
-    lot = await _lot(client, auth, sku, qty, cost)
+    lot = await _lot(client, auth, sku, qty, cost, **fields)
     inv = await _invoice(client, auth, [(lot, sku, qty)])
     await _ship(client, auth, inv, lot)
     return lot, inv
@@ -574,3 +576,108 @@ async def test_an_undone_receipt_booked_past_its_sale_names_the_rest_on_its_cred
     for je in await _posted(session, auth):
         assert sum(Decimal(str(e.get("debit") or 0)) for e in je["entries"]) == \
             sum(Decimal(str(e.get("credit") or 0)) for e in je["entries"]), je
+
+
+async def _location_of(session, auth, item_id: str) -> str | None:
+    session.expire_all()
+    row = await session.get(Projection, {"company_id": uuid.UUID(str(auth["company_id"])), "entity_id": item_id})
+    return str(row.location_id) if row.location_id else None
+
+
+async def test_returned_goods_come_back_to_the_location_they_left(client, session, auth):
+    """Part of a lot is sold from a warehouse and comes back on a credit note: the returned
+    lot stands in that warehouse."""
+    sku, place = f"RLOC-{uuid.uuid4().hex[:4]}", await _location(client, auth)
+    lot, inv = await _sold(client, auth, sku, 3, 30.0, location_id=place)
+    cn = await _memo(client, auth, inv, [(sku, 1, 40.0)])
+    r = await _return(client, auth, cn, sku, 1)
+    assert r.status_code == 200, r.text
+    assert await _location_of(session, auth, lot) == place
+    assert await _location_of(session, auth, r.json()["received_items"][0]["item_id"]) == place
+
+
+async def test_an_undone_shipment_leaves_the_goods_at_the_location_they_left(client, session, auth):
+    """Units carved off a lot to ship, then taken back, stand where that lot stands."""
+    sku, place = f"ULOC-{uuid.uuid4().hex[:4]}", await _location(client, auth)
+    lot = await _lot(client, auth, sku, 5, 50.0, location_id=place)
+    inv = await _invoice(client, auth, [(lot, sku, 2)])
+    await _ship(client, auth, inv, lot)
+    line = (await _state(session, auth, inv))["line_items"][0]["line_id"]
+    r = await client.post(f"/docs/{inv}/revert-lines", headers=auth["headers"], json={"line_ids": [line]})
+    assert r.status_code == 200, r.text
+    [back] = r.json()["reverted"]
+    assert (await _state(session, auth, back))["status"] == "available"
+    assert await _location_of(session, auth, back) == place
+
+
+async def test_sold_inventory_leaves_out_the_units_a_customer_returned(client, session, auth):
+    """1 of 3 sold units comes back: Sold Inventory shows the 2 still sold, their cost and
+    their price; undoing the return shows all 3 again."""
+    sku = f"RNET-{uuid.uuid4().hex[:4]}"
+    lot, inv = await _sold(client, auth, sku, 3, 30.0)
+
+    async def sold_view() -> tuple:
+        body = (await client.get("/items", headers=auth["headers"], params={"status": "sold", "sku": sku})).json()
+        [row] = body["items"]
+        assert row["id"] == lot
+        return row["quantity"], float(row["cost_total"]), float(body["sold_total"])
+
+    assert await sold_view() == (3, 30.0, 120.0)
+    cn = await _memo(client, auth, inv, [(sku, 1, 40.0)])
+    assert (await _return(client, auth, cn, sku, 1)).status_code == 200
+    assert await sold_view() == (2, 20.0, 80.0)
+    undone = await client.delete(f"/docs/{cn}/receive-return", headers=auth["headers"])
+    assert undone.status_code == 200, undone.text
+    assert await sold_view() == (3, 30.0, 120.0)
+
+
+async def _sold_rows(client, headers: dict, sku: str, **params) -> tuple[list[dict], dict]:
+    r = await client.get("/items", headers=headers, params={"status": "sold", "sku": sku, **params})
+    assert r.status_code == 200, r.text
+    return r.json()["items"], r.json()
+
+
+async def test_sold_quantity_net_without_document_permission(client, session):
+    """A role that sees inventory but not documents reads the same units still sold as the
+    owner; the price, which comes from the invoice, stays behind its permission."""
+    from test_helpers import perm_setup
+
+    sku = f"RNDP-{uuid.uuid4().hex[:4]}"
+    ctx = await perm_setup(client, session, currency="USD")
+    auth = {"headers": ctx["admin_h"]}
+    _lot_id, inv = await _sold(client, auth, sku, 3, 30.0)
+    cn = await _memo(client, auth, inv, [(sku, 1, 40.0)])
+    assert (await _return(client, auth, cn, sku, 1)).status_code == 200
+    denied = await client.patch("/companies/me/role-permissions", headers=auth["headers"],
+                                json={"perm_key": "view_documents", "role_key": "operator", "granted": False})
+    assert denied.status_code == 200, denied.text
+    [owner_row], owner_body = await _sold_rows(client, auth["headers"], sku)
+    [row], body = await _sold_rows(client, ctx["operator_h"], sku)
+    assert (owner_row["quantity"], row["quantity"]) == (2, 2)
+    assert owner_row["sold_price"] == 40.0 and "sold_total" in owner_body
+    assert "sold_price" not in row and "sold_total" not in body
+    assert "cost_total" not in row
+
+
+async def test_sold_cost_equals_sale_relief_less_booked_returns(client, session, auth):
+    """2 units sold at a cost of 10.01, one comes back at 5.01: the cost left is the 5.00 the
+    books still hold as cost of sales, not half of the lot's cost rounded up."""
+    sku = f"RNCO-{uuid.uuid4().hex[:4]}"
+    lot, inv = await _sold(client, auth, sku, 2, 10.01)
+    cn = await _memo(client, auth, inv, [(sku, 1, 40.0)])
+    assert (await _return(client, auth, cn, sku, 1)).status_code == 200
+    booked = (await returned_from(session, auth["company_id"], [lot]))[lot][1]
+    [row], body = await _sold_rows(client, auth["headers"], sku)
+    assert Decimal(str(row["cost_total"])) == Decimal("10.01") - booked == await _net(session, auth, "cogs")
+    assert Decimal("5.00") in {Decimal(v) for v in body["aggregates"]["price_totals"].values()}
+
+
+async def test_sold_quantity_search_uses_net_quantity(client, session, auth):
+    """A search on quantity in Sold Inventory finds a lot by the quantity it shows."""
+    sku = f"RNSQ-{uuid.uuid4().hex[:4]}"
+    lot, inv = await _sold(client, auth, sku, 3, 30.0)
+    cn = await _memo(client, auth, inv, [(sku, 1, 40.0)])
+    assert (await _return(client, auth, cn, sku, 1)).status_code == 200
+    found, _ = await _sold_rows(client, auth["headers"], sku, q="qty: 2")
+    assert [(r["id"], r["quantity"]) for r in found] == [(lot, 2)]
+    assert (await _sold_rows(client, auth["headers"], sku, q="qty: 3"))[0] == []

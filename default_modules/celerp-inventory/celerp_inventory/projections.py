@@ -28,6 +28,17 @@ _IMAGE_MIME_PREFIXES = ("image/",)
 _ACTIVE_STATUSES: frozenset[str] = frozenset({"available", "active"})
 # The status an item holds until something sets one; state without a status reads as this.
 DEFAULT_ITEM_STATUS = "available"
+# The statuses a lot can be written off from: stock free to use, and an expired lot, which is
+# still on the books until it is written off.
+WRITE_OFF_FROM = frozenset({DEFAULT_ITEM_STATUS, "expired"})
+
+
+def writable_off(state: dict | None) -> bool:
+    """Whether the Write off stock terminal takes a lot: its stock is on the books and its
+    status is one it can be written off from (WRITE_OFF_FROM)."""
+    from celerp.services.lot_origin import in_stock
+    s = state or {}
+    return in_stock(s) and (s.get("status") or DEFAULT_ITEM_STATUS) in WRITE_OFF_FROM
 
 # ── Core vs attribute partition (single source of truth for the WRITE side) ──────────────────────
 # Keys that live at the TOP LEVEL of item state: identity, quantities, cost bases, lifecycle markers,
@@ -47,6 +58,7 @@ CORE_ITEM_KEYS: frozenset[str] = frozenset({
     "id", "entity_id", "company_id", "sku", "name", "barcode", "gtin", "rfid_epc",
     "category", "status",
     "created_at", "updated_at", "location_id", "location_name", "idempotency_key", "external_links",
+    "is_sync_to_shopify",
     # quantities / measures  (NOTE: `pieces` is intentionally NOT core — it lives under attributes)
     "quantity", "sell_by", "unit", "weight", "weight_unit", "gross_weight", "gross_weight_unit",
     "reserved_quantity", "quantity_fulfilled",

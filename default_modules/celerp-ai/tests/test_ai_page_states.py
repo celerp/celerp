@@ -178,6 +178,16 @@ async def test_disconnected_shows_signed_out(ui_client):
     assert "ai-showcase__terminal" not in html and 'id="ai-chat-form"' not in html
 
 
+def test_settings_without_an_account_say_what_the_assistant_needs():
+    """With no account the assistant answers nothing, so its settings say what /ai says and lead there."""
+    from celerp_ai.ui_routes import _quota_section
+
+    card = to_xml(_quota_section({"local": True}))
+    assert t("ai.free_no_account_body") in card
+    assert 'href="/ai"' in card and t("ai.free_create_account") in card
+    assert "no usage limits" not in card
+
+
 @pytest.mark.asyncio
 async def test_buy_more_credits_hidden_for_free(ui_client):
     from celerp_ai.ui_routes import _quota_section

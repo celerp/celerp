@@ -55,7 +55,7 @@ async def _no_access_page(request: Request, error: APIError, title_key: str):
     """A reconciliation page the reader's role may not open: the missing permission and the
     way back, never a form it cannot submit."""
     return await base_shell(page_header(t(title_key)), no_access_banner(error),
-                            title=page_title(title_key), nav_active="accounting", request=request)
+                            title=page_title(title_key), nav_active="reconcile", request=request)
 
 
 
@@ -103,7 +103,7 @@ def setup_routes(app):
             _history_table(shown, bank_id, bank["currency"]) if items else Div(
                 P(t("recon.history_empty"), cls="empty-state"), reconcile, cls="settings-card"),
             title=page_title("recon.history"),
-            nav_active="accounting",
+            nav_active="reconcile",
             request=request,
         )
 

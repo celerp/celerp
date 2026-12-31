@@ -596,8 +596,8 @@ def answer_in_app(page, accept: bool = True) -> str:
 
 
 def release_held_routes(page, glob: str, held: list) -> None:
-    """Aborts the requests a test held with page.route(glob, held.append), then removes
-    the route. Unrouting first would send every held request on to the server."""
+    """Aborts the requests a test held with page.route(glob, lambda route: held.append(route)),
+    then removes the route. Unrouting first would send every held request on to the server."""
     for route in held:
         route.abort()
     page.unroute(glob)

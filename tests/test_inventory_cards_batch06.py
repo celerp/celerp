@@ -28,6 +28,13 @@ def test_recipe_inputs_share_style_and_computed_total_is_an_output():
     assert card.select('.doc-section > .section-header')
 
 
+@pytest.mark.parametrize('stored, shown', [(12345.678, '12345.678'), (1234567, '1234567'), (0.0012345678, '0.0012345678'), (1.0, '1')])
+def test_the_recipe_output_quantity_box_holds_the_whole_number(stored, shown):
+    """The box saves what it shows, so a shortened number would change the recipe."""
+    card = BeautifulSoup(to_xml(_recipe_section('item:test', {'recipe': {'output_qty': stored}}, [], 'THB')), 'html.parser')
+    assert card.select_one('[name=output_qty]')['value'] == shown
+
+
 def test_inventory_history_uses_shared_card_and_permission_redaction():
     from datetime import datetime, timezone
     from celerp.models.ledger import LedgerEntry

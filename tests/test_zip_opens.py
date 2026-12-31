@@ -279,9 +279,12 @@ def test_every_file_the_app_reads_out_of_a_zip_goes_through_the_member_check():
              for f in [p for r in SHIPPED_ROOTS for p in (ROOT / r).rglob("*.py")]
              for func in ast.walk(ast.parse(f.read_text(encoding="utf-8")))
              if isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)) and "load_workbook" in _names(func)]
-    assert loads == ["celerp/importers/tabular.py:_xlsx_lines"]
-    func = next(n for n in ast.walk(ast.parse((ROOT / "celerp/importers/tabular.py").read_text(encoding="utf-8")))
-                if isinstance(n, ast.FunctionDef) and n.name == "_xlsx_lines")
+    # _saved_results opens the same bytes a second time, only from _xlsx_lines once they are checked.
+    assert loads == ["celerp/importers/tabular.py:_saved_results", "celerp/importers/tabular.py:_xlsx_lines"]
+    funcs = {n.name: n for n in ast.walk(ast.parse((ROOT / "celerp/importers/tabular.py").read_text(encoding="utf-8")))
+             if isinstance(n, ast.FunctionDef)}
+    assert [n for n, f in funcs.items() if "_saved_results" in _names(f)] == ["_xlsx_lines"]
+    func = funcs["_xlsx_lines"]
     assert "check_zip_member" in _names(func)
     # Every function opening an uploaded zip reads its files through the check (bulk attachments
     # checks each file up front, then reads it).

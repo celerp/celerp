@@ -29,6 +29,7 @@ from ui.api_client import APIError, error_message
 from ui.components.cloud_gate import upgrade_banner
 from ui.components.disputes import dispute_notes
 from ui.components.module_off import module_off_page
+from ui.routes.settings_general import _section_breadcrumb
 from ui.components.shell import base_shell, page_header, page_title, flash, error_flash
 from ui.components.table import (
     EMPTY, bank_account_labels, display_cell, editable_cell, fmt_money,
@@ -36,7 +37,7 @@ from ui.components.table import (
 from ui.i18n import t
 from ui.routes.settings import _check_permission, _token
 from ui.routes.settings_cloud import (
-    _cloud_tabs, _commercial_state, _has_team_features, _partner_tab_shown, _relay_has_paid_access,
+    _can_claim_partner, _cloud_tabs, _commercial_state, _has_team_features, _relay_has_paid_access,
 )
 from celerp.services.money import CURRENCY
 from celerp.services.payments import ONLINE_DEPOSIT_ACCOUNT_KEY
@@ -292,6 +293,7 @@ def _page(relay_ok: bool, enabled: bool, books: dict,
     else:
         body = _connected_panel(books, bank_accounts)
     return Div(
+        _section_breadcrumb("nav.payments"),
         page_header(t("nav.payments")),
         _cloud_tabs("payments", has_team_features=has_team_features, can_claim=can_claim),
         body,
@@ -337,7 +339,7 @@ async def _page_with_error(request: Request, token: str, error: APIError):
     has_team = _has_team_features(await _commercial_state(request))
     return await base_shell(
         Div(flash(str(error.detail)),
-            _page(relay_ok, enabled, books, banks, has_team, await _partner_tab_shown(request, token), state=state,
+            _page(relay_ok, enabled, books, banks, has_team, _can_claim_partner(request), state=state,
                   unmatched=unmatched)),
         title=page_title("nav.payments"), nav_active="web-access", request=request)
 
@@ -523,7 +525,7 @@ def setup_routes(app):
                                     nav_active="web-access", request=request)
         has_team = _has_team_features(await _commercial_state(request))
         return await base_shell(
-            _page(relay_ok, enabled, books, banks, has_team, await _partner_tab_shown(request, token),
+            _page(relay_ok, enabled, books, banks, has_team, _can_claim_partner(request),
                   state=state,
                   unmatched=unmatched),
             title=page_title("nav.payments"), nav_active="web-access", request=request)

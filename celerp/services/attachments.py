@@ -28,10 +28,12 @@ Backend selection: driven by celerp.config.settings.storage_backend.
 from __future__ import annotations
 
 import asyncio
+import errno
 import io
 import logging
 import mimetypes
 import os
+import re
 import shutil
 import time
 import uuid
@@ -246,6 +248,9 @@ class StorageBackend(Protocol):
         ...
 
 
+LOCAL_URL_PREFIX = "/static/attachments/"
+
+
 # ── LocalBackend ──────────────────────────────────────────────────────────────
 
 class LocalBackend:
@@ -274,7 +279,7 @@ class LocalBackend:
         if dest is None or dest.parent != root:
             raise Refused("error.attachment_not_found")
         dest.write_bytes(content)
-        return f"/static/attachments/{company_id}/{dest_name}"
+        return f"{LOCAL_URL_PREFIX}{company_id}/{dest_name}"
 
     async def read(self, company_id: str, url: str, max_bytes: int) -> bytes | None:
         """Read back a file this backend stored for ``company_id``, by its stored URL.
@@ -407,6 +412,14 @@ def s3_client(endpoint: str, access_key: str, secret_key: str):
     )
 
 
+_COPY_CHUNK_BYTES = 1024 * 1024
+
+
+def _object_gone(exc: Exception) -> bool:
+    """Whether the storage answered that the object does not exist."""
+    return getattr(exc, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404")
+
+
 class S3Backend:
     """Stores files in S3/R2/DO Spaces/MinIO via aiobotocore."""
 
@@ -465,7 +478,7 @@ class S3Backend:
             try:
                 resp = await client.head_object(Bucket=self._bucket, Key=f"attachments/{company_id}/{name}")
             except Exception as exc:
-                if getattr(exc, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+                if _object_gone(exc):
                     return None
                 raise
         return int(resp.get("ContentLength") or 0)
@@ -491,7 +504,7 @@ class S3Backend:
             try:
                 resp = await client.get_object(Bucket=self._bucket, Key=f"attachments/{company_id}/{name}")
             except Exception as exc:
-                if getattr(exc, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404"):
+                if _object_gone(exc):
                     return None
                 raise
             if int(resp.get("ContentLength") or 0) > max_bytes:
@@ -506,6 +519,40 @@ class S3Backend:
             raise Refused("error.attachment_not_found")
         async with s3_client(self._endpoint, self._access_key, self._secret_key) as client:
             await client.delete_object(Bucket=self._bucket, Key=f"attachments/{company_id}/{name}")
+
+    async def copy_missing(self, dest: Path, companies: set[str]) -> None:
+        """Copy the files of *companies* into *dest*, as <company_id>/<name>, except those
+        already there or in the local attachment folder. Raises when any cannot be read."""
+        local = LocalBackend()._root
+        async with s3_client(self._endpoint, self._access_key, self._secret_key) as client:
+            listing = {"Bucket": self._bucket, "Prefix": "attachments/"}
+            while True:
+                page = await client.list_objects_v2(**listing)
+                for key in (obj["Key"] for obj in page.get("Contents", [])):
+                    parts = key.split("/")[1:]
+                    if len(parts) != 2 or not all(map(is_plain_name, parts)):
+                        continue  # not a file this backend stored
+                    if parts[0] not in companies:
+                        continue
+                    target = dest.joinpath(*parts)
+                    if target.exists() or local.joinpath(*parts).exists():
+                        continue
+                    try:
+                        resp = await client.get_object(Bucket=self._bucket, Key=key)
+                    except Exception as exc:
+                        if _object_gone(exc):
+                            continue  # deleted since it was listed
+                        raise
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    partial = target.with_name("partial")
+                    with partial.open("wb") as fh:
+                        async with resp["Body"] as stream:
+                            while chunk := await stream.read(_COPY_CHUNK_BYTES):
+                                await asyncio.to_thread(fh.write, chunk)
+                    partial.replace(target)
+                if not page.get("IsTruncated"):
+                    return
+                listing["ContinuationToken"] = page["NextContinuationToken"]
 
     async def delete_company(self, company_id: str) -> None:
         if not is_plain_name(str(company_id)):
@@ -550,6 +597,76 @@ def get_backend() -> StorageBackend:
 
 # ── Public API ────────────────────────────────────────────────────────────────
 
+def files_in_cloud() -> bool:
+    """Whether new files are kept in cloud storage."""
+    return isinstance(get_backend(), S3Backend)
+
+
+class CloudFilesUnreadable(RuntimeError):
+    """The files kept in cloud storage could not be copied for a backup."""
+
+
+async def _companies_here() -> set[str]:
+    """The ids of the companies in this database."""
+    from sqlalchemy import select
+
+    from celerp.db import get_session_ctx
+    from celerp.models.company import Company
+    async with get_session_ctx() as session:
+        return {str(cid) for cid in await session.scalars(select(Company.id))}
+
+
+async def copy_cloud_files(dest: Path) -> str | None:
+    """Copy the files kept in cloud storage that *dest* does not hold yet, for a backup:
+    those of the companies in this database, as other installations may share the storage.
+    Returns the start of the URLs records keep for them (restored files are local:
+    ``LOCAL_URL_PREFIX``), or None when files are only stored locally."""
+    if not files_in_cloud():
+        return None
+    backend, companies = get_backend(), await _companies_here()
+    try:
+        await backend.copy_missing(dest, companies)
+    except Exception as exc:
+        if getattr(exc, "errno", None) == errno.ENOSPC:
+            raise
+        logger.warning("Files in cloud storage could not be copied for the backup", exc_info=True)
+        raise CloudFilesUnreadable(t("error.backup_cloud_files_unreadable")) from exc
+    return backend._public_url("attachments/")
+
+
+async def text_columns(session) -> list:
+    """(table, column, type) of every column that can hold the address of an attachment."""
+    import sqlalchemy as sa
+
+    return (await session.execute(sa.text(
+        "SELECT c.table_name, c.column_name, c.data_type FROM information_schema.columns c "
+        "JOIN information_schema.tables t USING (table_schema, table_name) "
+        "WHERE c.table_schema = current_schema() AND t.table_type = 'BASE TABLE' "
+        "AND c.is_generated = 'NEVER' "
+        "AND c.data_type IN ('json', 'jsonb', 'text', 'character varying')"))).all()
+
+
+async def cloud_files_left_out(copied: str | None) -> bool:
+    """Whether a record leads to an attachment of a company in this database that is neither on
+    this computer nor among the files copied for a backup. *copied* is what ``copy_cloud_files``
+    returned: the records are asked, as files stay in cloud storage when new ones are kept elsewhere."""
+    import sqlalchemy as sa
+
+    from celerp.db import get_session_ctx
+
+    here = [LOCAL_URL_PREFIX, *([copied] if copied else [])]
+    reached = "".join(f"(?<!{re.escape(start.removesuffix('/attachments/'))})" for start in here)
+    address = f"{reached}/attachments/({'|'.join(sorted(await _companies_here()))})/"
+    async with get_session_ctx() as session:
+        quote = session.get_bind().dialect.identifier_preparer.quote
+        for table, column, _kind in await text_columns(session):
+            if await session.scalar(
+                    sa.text(f"SELECT EXISTS (SELECT 1 FROM {quote(table)} "
+                            f"WHERE CAST({quote(column)} AS text) ~ :address)"), {"address": address}):
+                return True
+    return False
+
+
 async def delete_company_files(company_id: str) -> None:
     """Delete every attachment file stored for a company, wherever it was stored:
     the configured backend and, when that is a cloud backend, the local attachment
@@ -563,11 +680,12 @@ async def delete_company_files(company_id: str) -> None:
 
 
 async def delete_stored_file(company_id: str, stored_id: str, mime: str) -> None:
-    """Delete one stored file and its list thumbnail from the configured backend; files
-    already gone count as deleted. Raises when the backend cannot delete."""
-    backend = get_backend()
-    await backend.delete(company_id, stored_id, mime)
-    await backend.delete(company_id, thumbnail_id(stored_id), _THUMB_MIME)
+    """Delete one stored file and its list thumbnail, from the configured backend and from the
+    local folder, which holds restored files and those kept before cloud storage was set up.
+    Files already gone count as deleted. Raises when a backend cannot delete."""
+    for backend in (get_backend(), LocalBackend()):
+        await backend.delete(company_id, stored_id, mime)
+        await backend.delete(company_id, thumbnail_id(stored_id), _THUMB_MIME)
 
 
 async def store_upload(
@@ -924,6 +1042,20 @@ async def store_company_file(company_id, name: str, content: bytes) -> str:
     if mime is None:
         raise Refused("error.file_type_unsupported", mime=name)
     return await get_backend().store(str(company_id), name.rpartition(".")[0], content, mime)
+
+
+_MISSING_PREFIX = "missing-"
+
+
+def missing_file_url(company_id) -> str:
+    """The URL recorded for a file whose contents did not come with the company's records.
+    It names no stored file, so opening it says the file is missing."""
+    return f"{LOCAL_URL_PREFIX}{company_id}/{_MISSING_PREFIX}{uuid.uuid4().hex}"
+
+
+def is_missing_file(url) -> bool:
+    return (isinstance(url, str) and url.startswith(LOCAL_URL_PREFIX)
+            and url.rpartition("/")[2].startswith(_MISSING_PREFIX))
 
 
 async def get_or_create_thumbnail(session: AsyncSession, company_id: str, attachment: dict) -> bytes | None:

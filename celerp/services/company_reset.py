@@ -25,7 +25,7 @@ from sqlalchemy.exc import DBAPIError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from celerp import db_catalog
-from celerp.accounting_roles import Refused, refusal
+from celerp.accounting_roles import Refused, catalog_refusal, refusal
 from celerp.db import sqlstate
 
 from celerp.models.accounting import UserCompany
@@ -333,6 +333,14 @@ async def hold_member_sessions(session: AsyncSession, company_id) -> list[uuid.U
     return members
 
 
+async def connected_services(session: AsyncSession, company_id) -> list[str]:
+    """The services the company is connected to, as a person knows them: they are disconnected
+    before it is reset or replaced."""
+    from celerp.connectors.registry import service_name
+    return sorted({service_name(name) for name in await session.scalars(
+        select(ConnectorConfig.connector).where(ConnectorConfig.company_id == str(company_id)))})
+
+
 async def reset(session: AsyncSession, company: Company, typed_name: str,
                 next_session: Callable[[], Awaitable[dict | None]] | None = None) -> Reset:
     """Delete *company* and every row it owns in the session's transaction, and record its
@@ -360,12 +368,8 @@ async def reset(session: AsyncSession, company: Company, typed_name: str,
         if sqlstate(exc) not in BUSY:
             raise
         raise _busy() from exc
-    connected = sorted(set((await session.scalars(
-        select(ConnectorConfig.connector).where(ConnectorConfig.company_id == cid))).all()))
-    if connected:
-        raise ResetRefused(409, refusal(
-            "company_reset.connected", f"Disconnect {', '.join(connected)} before resetting this company. "
-            "Nothing was deleted.", connectors=", ".join(connected)))
+    if connected := await connected_services(session, cid):
+        raise ResetRefused(409, catalog_refusal("company_reset.connected", connectors=", ".join(connected)))
     # What the company sent to the tax authority is kept for the authority's record, and no
     # backup carries it (company_backup.EXCLUDED_TABLES), so nothing may delete it.
     from celerp.models.compliance import StatutoryOperationRow

@@ -41,7 +41,8 @@ def _refused(r, *words: str) -> None:
 
 async def test_subdivision_validated_per_country(client, session):
     auth = await zz_company(client, session, "zzES", "EUR")
-    cid = await contact(client, auth, "Buyer ES", "customer")
+    cid = ok(await client.post("/crm/contacts", headers=auth["headers"],
+                               json={"name": "Buyer ES", "contact_type": "customer"}))["id"]
 
     r = await _address(client, auth, cid, country="ES", subdivision="ES-CN")
     assert r.status_code == 200, r.text
@@ -187,7 +188,8 @@ async def test_address_added_and_changed_on_the_contact_page(client, session):
     """An address added and then changed from the contact page keeps every field the form sends,
     the subdivision included, and the redrawn address book shows it."""
     auth = await zz_company(client, session, "zzES", "EUR")
-    cid = await contact(client, auth, "Buyer ES", "customer")
+    cid = ok(await client.post("/crm/contacts", headers=auth["headers"],
+                               json={"name": "Buyer ES", "contact_type": "customer"}))["id"]
     form = {"address_type": "billing", "line1": "1 Calle Mayor", "line2": "Piso 2", "city": "Las Palmas",
             "state": "Gran Canaria", "postal_code": "35001", "country": "ES", "subdivision": "ES-CN",
             "attn": "Accounts", "is_default": "on"}

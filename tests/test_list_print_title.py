@@ -81,11 +81,28 @@ def test_the_print_party_label_is_the_detail_pages_label_in_the_document_languag
     assert _party_labels(html) == [t("documents.party_quote_to", lang="es")]
 
 
-@pytest.mark.parametrize("list_type", ["transfer", "audit", "writeoff"])
-def test_a_list_type_without_a_customer_prints_no_customer_block(list_type):
+@pytest.mark.parametrize("list_type, places", [
+    ("transfer", ["From location", "To location"]), ("audit", []), ("writeoff", [])])
+def test_a_list_type_without_a_customer_prints_no_customer_block(list_type, places):
     html = render_doc_print_html(_list(list_type))
-    assert _party_labels(html) == []
+    assert _party_labels(html) == places
     assert "Acme Trading" not in html and "Bill To" not in html
+
+
+def test_a_transfer_prints_where_the_goods_come_from_and_go_to_and_no_money():
+    lines = [{"sku": "TR-1", "description": "Ruby", "quantity": 7, "unit_price": 1234.5, "discount_pct": 10}]
+    html = render_doc_print_html(_list("transfer", from_location="Vault, Showroom", to_location="Warehouse",
+                                       line_items=lines, subtotal=8641.5, total=8641.5))
+    assert re.findall(r'<p class="dp-party-name">([^<]*)</p>', html) == ["Vault, Showroom", "Warehouse"]
+    assert re.findall(r"<th[^>]*>([^<]*)</th>", html) == ["SKU", "Description", "Qty"]
+    assert "Ruby" in html and "TR-1" in html and '<td class="r">7' in html
+    assert 'class="dp-totals"' not in html and not re.search(r"1,?234|8,?641|1,?111", html)
+
+
+@pytest.mark.parametrize("list_type", ["quotation", "audit", "writeoff"])
+def test_the_other_lists_print_their_prices_and_total(list_type):
+    html = render_doc_print_html(_list(list_type))
+    assert "Unit Price" in html and 'class="dp-totals"' in html
 
 
 def test_the_old_quote_type_prints_as_a_quotation():

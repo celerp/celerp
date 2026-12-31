@@ -39,6 +39,21 @@ JOURNAL_FILTER_KEYS = ("q",)
 JOURNAL_TABLE_ID = "journal-table"
 
 
+def journal_url(d_from: str = "", d_to: str = "") -> str:
+    """The journal tab over ``d_from`` to ``d_to`` (all of it when both are empty)."""
+    return href("/accounting", {"tab": "journal", "from": d_from, "to": d_to})
+
+
+def entry_anchor(je_id: str) -> str:
+    """The element id of an entry's heading row, so a link can open the journal at it."""
+    return f"je-{je_id}"
+
+
+def entry_url(je_id: str, d_from: str = "", d_to: str = "") -> str:
+    """The journal over the period, opened at the entry ``je_id``."""
+    return f"{journal_url(d_from, d_to)}#{quote_plus(entry_anchor(je_id), safe=':')}"
+
+
 def journal_filters(request) -> dict:
     """The filters a request is asking for, blanks dropped.
 
@@ -155,6 +170,9 @@ def journal_rows(data: dict, *, items: bool, newest_first: bool = True) -> list[
     for entry in reversed(entries) if newest_first else entries:
         source = entry.get("source_doc") or {}
         module = entry.get("module_source") or {}
+        reason = str(entry.get("void_reason") or entry.get("reason") or "").strip()
+        if source.get("doc_id") and source.get("doc_ref"):
+            reason = reason.replace(source["doc_id"], source["doc_ref"])
         shared = {
             "ts": str(entry.get("ts") or "")[:10],
             "je_id": entry.get("je_id", ""),
@@ -168,12 +186,13 @@ def journal_rows(data: dict, *, items: bool, newest_first: bool = True) -> list[
             "status": entry.get("status"),
             "items_status": entry.get("items_status"),
             "origin": entry.get("origin"),
+            "reversed_by": entry.get("reversed_by"),
         }
         if not items:
             out.append({
                 **shared,
                 "kind": "entry",
-                "void_reason": str(entry.get("void_reason") or entry.get("reason") or "").strip(),
+                "void_reason": reason,
             })
         for line in entry.get("lines", []):
             out.append({**line, **shared, "kind": "line"})
@@ -184,16 +203,18 @@ def _voided(row: dict) -> bool:
     return row.get("status") == "void"
 
 
-def _row(cells: list, row: dict, *, data_row: bool = False) -> FT:
+def _row(cells: list, row: dict, *, data_row: bool = False, anchor: bool = False) -> FT:
     """A table row, dimmed when the entry behind it was voided.
 
     The class attribute is written only when there is a class, so an ordinary row
     renders exactly as it did before this was shared. `data_row` marks the rows a
-    selection counts: one per entry, never one per posting.
+    selection counts: one per entry, never one per posting. `anchor` gives an entry's
+    heading row its entry_anchor id.
     """
+    attrs = {"id": entry_anchor(row["je_id"])} if anchor and row.get("je_id") else {}
     classes = " ".join(c for c in ("data-row" if data_row else "",
                                    "payment-voided" if _voided(row) else "") if c)
-    return Tr(*cells, cls=classes) if classes else Tr(*cells)
+    return Tr(*cells, cls=classes, **attrs) if classes else Tr(*cells, **attrs)
 
 
 def _source_cell(row: dict):
@@ -314,15 +335,27 @@ def journal_void_toast(result: dict) -> dict:
 FUND_CHANGE_PATH = "/accounting/journal/fund-change"
 
 
+def _void_badge(row: dict) -> FT | None:
+    """The Voided mark on an entry's heading: the entry was voided (with its reason), or it
+    is a payment's entry a dated counter-entry reversed (``reversed_by``), linked to that
+    entry. None while the entry stands."""
+    if _voided(row):
+        reason = row.get("void_reason") or ""
+        return Span(f"{t('doc.voided')}: {reason}" if reason else t("doc.voided"), cls="badge badge--void")
+    if reversal := row.get("reversed_by"):
+        target = entry_url(reversal["je_id"], reversal["ts"], reversal["ts"])
+        return Span(f"{t('doc.voided')}: ", A(t("acct.reversed_by_entry", date=reversal["ts"]), href=safe_url(target)),
+                    cls="badge badge--void")
+    return None
+
+
 def _entry_cells(row: dict, has_fx: bool, change_fund: dict | None = None) -> list:
     """The heading row of an entry: what it is, with the figures left to its lines.
     ``change_fund`` (the view's params) offers Change fund on a posted entry from outside,
     opening its panel under the row."""
     memo_bits: list = [Span(row.get("memo", ""))] if row.get("memo") else []
-    if _voided(row):
-        reason = row.get("void_reason") or ""
-        memo_bits.append(Span(f"{t('doc.voided')}: {reason}" if reason else t("doc.voided"),
-                              cls="badge badge--void"))
+    if badge := _void_badge(row):
+        memo_bits.append(badge)
     elif change_fund is not None and row.get("origin") and row.get("status") == "posted":
         memo_bits.append(Button(t("fund.change"), type="button", cls="btn btn--ghost btn--xs",
                                 hx_get=href(FUND_CHANGE_PATH, {"je": row["je_id"], **change_fund}),
@@ -330,7 +363,7 @@ def _entry_cells(row: dict, has_fx: bool, change_fund: dict | None = None) -> li
     cells = [
         Td(row["ts"], cls="cell--mono"),
         Td(_source_cell(row)),
-        Td(*memo_bits, cls="cell--muted"),
+        Td(*[part for bit in memo_bits for part in (bit, " ")], cls="cell--muted cell--note"),
         Td("", cls="cell--number"),
         Td("", cls="cell--number"),
     ]
@@ -354,7 +387,7 @@ def _line_cells(row: dict, currency: str | None, has_fx: bool) -> list:
         Td(""),
         Td(""),
         Td(f"{row.get('account', '')} {row.get('name', '')}".strip(),
-           style="padding-left:2rem"),
+           cls="cell--note", style="padding-left:2rem"),
         Td(posting_money(debit, currency), cls="cell--number"),
         Td(posting_money(credit, currency), cls="cell--number"),
     ]
@@ -414,7 +447,7 @@ def _item_cells(row: dict, currency: str | None, has_fx: bool) -> list:
         Td(_source_cell(row)),
         Td(_item_or_note(row)),
         Td(f"{row.get('account', '')} {row.get('name', '')}".strip()),
-        Td(row.get("memo", ""), cls="cell--muted"),
+        Td(row.get("memo", ""), cls="cell--muted cell--note"),
         Td(fx_currency or currency or EMPTY, cls="cell--mono"),
         Td(f"{qty.normalize():f}" if qty else EMPTY, cls="cell--number"),
         Td(money_or_empty(row.get("unit_price"), fx_currency or currency), cls="cell--number"),
@@ -509,7 +542,7 @@ def journal_table(rows: list[dict], *, items: bool, currency: str | None = None,
             cells = _entry_cells(row, has_fx, params if change_fund else None)
             if select:
                 cells.insert(0, _select_cell(row, True))
-            body.append(_row(cells, row, data_row=select))
+            body.append(_row(cells, row, data_row=select, anchor=True))
             continue
         cells = _line_cells(row, currency, has_fx)
         if select:

@@ -78,6 +78,26 @@ class TestSetupRender:
             r = await ui_client.get("/setup/company")
         assert r.status_code == 302 and r.headers["location"] == "/dashboard"
 
+    @pytest.mark.asyncio
+    async def test_only_a_failed_first_setup_carries_the_update_notice(self, ui_client):
+        """The retry of a first setup that failed offers a waiting update, and still does after
+        it is sent and refused; the same page for another company does not."""
+        company = {"name": "Co", "settings": {}}
+        ui_client.cookies.update(_authed())
+        with patch("ui.api_client.get_company", new=AsyncMock(return_value=company)):
+            plain = await ui_client.get("/setup/company")
+            failed = await ui_client.get("/setup/company?failed=1")
+            action = re.search(r'<form[^>]*action="([^"]*)"', failed.text).group(1)
+            refused = await ui_client.post(action, data={**_FULL_FORM, "currency": "XXX"})
+        assert 'id="update-status-card"' not in plain.text
+        assert re.search(r'<form[^>]*action="([^"]*)"', plain.text).group(1) == "/setup/company"
+        for page in (failed, refused):
+            assert page.status_code == 200
+            assert page.text.count('id="update-status-card"') == 1
+            # hidden until the desktop app reports an update that is ready
+            assert re.search(r'<div[^>]*hidden[^>]*class="update-notice[^>]*>|'
+                             r'<div[^>]*class="update-notice[^>]*hidden[^>]*>', page.text)
+
     def test_hidden_presets_not_offered(self):
         from ui.routes.setup import business_type_options
         values = [v for v, _ in business_type_options()]

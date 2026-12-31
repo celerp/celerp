@@ -37,6 +37,8 @@ RECEIPT_TTL_SECONDS = 90 * 24 * 3600
 UPLOADS = "uploads"
 KEPT = "kept"
 EXPORT_REQUESTS = "export-requests"
+# Refusal code: a temporary problem, the upload is kept and the same request works later.
+TRY_AGAIN = "try_again"
 UPLOAD_SUFFIX, EXPORT_SUFFIX, META_SUFFIX, KEPT_SUFFIX = ".upload", ".export", ".json", ".celerp-company"
 _CHUNK = 1024 * 1024
 

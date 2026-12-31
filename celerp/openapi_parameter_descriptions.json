@@ -230,6 +230,9 @@
     "query:q": "Optional search text used to filter companies in the firm's view.",
     "query:sync": "Optional accountant synchronization status used to filter companies."
   },
+  "GET /backup/export": {
+    "query:cloud_files": "Whether to include the attachments kept in cloud storage. When false, the backup is made without them, and its file name and contents say so."
+  },
   "GET /backup/export/{backup_id}": {
     "path:backup_id": "Identifier of the backup snapshot."
   },
@@ -250,7 +253,8 @@
     "query:upload_token": "Token returned when the backup file was uploaded, used to read back the staged file."
   },
   "GET /company-backups/download": {
-    "query:run_id": "Identifier of the migration run whose provenance is recorded in the backup. Omit it for a plain backup."
+    "query:run_id": "Identifier of the migration run whose provenance is recorded in the backup. Omit it for a plain backup.",
+    "query:without_files": "Set to true to make the backup without the attached files that cannot be read. When false, a backup with unreadable files is refused and those files are listed."
   },
   "GET /company-backups/kept/{kept_id}/download": {
     "path:kept_id": "Identifier of the retained company backup to download."
@@ -1346,6 +1350,12 @@
   },
   "POST /items/import/batches/{batch_id}/undo": {
     "path:batch_id": "Identifier of the import batch."
+  },
+  "GET /items/import/rows/progress": {
+    "query:idempotency_key": "Key the running item import was sent with."
+  },
+  "POST /items/import/rows/stop": {
+    "query:idempotency_key": "Key the running item import was sent with."
   },
   "POST /lists/{entity_id}/adjust": {
     "path:entity_id": "Identifier of the requested Celerp record."

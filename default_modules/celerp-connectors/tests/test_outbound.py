@@ -163,16 +163,26 @@ def ctx_quickbooks():
     )
 
 
+def _quickbooks_query(request):
+    """QuickBooks' answer to a query: the Services item, and nothing for any other entity."""
+    found = {"Item": [{"Id": "7"}]} if " FROM Item " in request.url.params["query"] else {}
+    return httpx.Response(200, json={"QueryResponse": found})
+
+
 @pytest.mark.usefixtures("inside_execution")
 @pytest.mark.asyncio
 async def test_quickbooks_sync_invoices_out_success(qb, ctx_quickbooks):
     invoices = [
-        {"ref_id": "INV-001", "customer_external_id": "cust-1", "line_items": [
-            {"description": "Widget", "quantity": 2, "unit_price": 10.0, "total": 20.0}
+        {"entity_id": "doc:1", "currency": "USD", "ref_id": "INV-001", "customer_external_id": "cust-1", "line_items": [
+            {"description": "Widget", "quantity": 2, "unit_price": 10.0, "line_total": 20.0}
         ]},
     ]
-    with patch("celerp.connectors.upsert.list_unsynced_invoices", new=AsyncMock(return_value=invoices)):
+    with patch("celerp.connectors.upsert.list_unsynced_invoices", new=AsyncMock(return_value=invoices)), \
+         patch("celerp.connectors.upsert.mark_doc_pushed", new=AsyncMock()):
         with respx.mock:
+            respx.get("https://quickbooks.api.intuit.com/v3/company/1234567890/query").mock(
+                side_effect=_quickbooks_query
+            )
             respx.post("https://quickbooks.api.intuit.com/v3/company/1234567890/invoice").mock(
                 return_value=httpx.Response(200, json={"Invoice": {"Id": "qb-inv-1"}})
             )
@@ -188,8 +198,8 @@ async def test_quickbooks_sync_invoices_out_success(qb, ctx_quickbooks):
 @pytest.mark.asyncio
 async def test_quickbooks_sync_invoices_out_error_accumulation(qb, ctx_quickbooks):
     invoices = [
-        {"ref_id": "INV-001", "customer_external_id": "c1", "line_items": []},
-        {"ref_id": "INV-002", "customer_external_id": "c2", "line_items": []},
+        {"entity_id": "doc:1", "currency": "USD", "ref_id": "INV-001", "customer_external_id": "c1", "line_items": []},
+        {"entity_id": "doc:2", "currency": "USD", "ref_id": "INV-002", "customer_external_id": "c2", "line_items": []},
     ]
     call_count = 0
 
@@ -200,8 +210,12 @@ async def test_quickbooks_sync_invoices_out_error_accumulation(qb, ctx_quickbook
             raise httpx.HTTPStatusError("500", request=None, response=httpx.Response(500))
         return httpx.Response(200, json={"Invoice": {"Id": "ok"}})
 
-    with patch("celerp.connectors.upsert.list_unsynced_invoices", new=AsyncMock(return_value=invoices)):
+    with patch("celerp.connectors.upsert.list_unsynced_invoices", new=AsyncMock(return_value=invoices)), \
+         patch("celerp.connectors.upsert.mark_doc_pushed", new=AsyncMock()):
         with respx.mock:
+            respx.get("https://quickbooks.api.intuit.com/v3/company/1234567890/query").mock(
+                side_effect=_quickbooks_query
+            )
             respx.post("https://quickbooks.api.intuit.com/v3/company/1234567890/invoice").mock(
                 side_effect=side_effect
             )

@@ -3,8 +3,8 @@
 
 """Export a full local backup as .celerp-backup (unencrypted tar.gz).
 
-``export_full()`` bundles a local pg_dump + the restore-owned file roots + meta.json. Cloud snapshots
-are rebuilt into the same format by ``backup_repo.reassemble_snapshot``.
+``export_full()`` bundles a local pg_dump + the restore-owned file roots + the attachments kept in
+cloud storage + meta.json. Cloud snapshots are rebuilt into the same format by ``backup_repo.reassemble_snapshot``.
 """
 
 from __future__ import annotations
@@ -16,6 +16,9 @@ import tempfile
 from pathlib import Path
 
 log = logging.getLogger(__name__)
+
+# In the name of a backup file that lacks attachments its records keep in cloud storage.
+WITHOUT_S3 = "-without-s3-attachments"
 
 
 def _pg_version() -> str:
@@ -31,7 +34,8 @@ def _pg_version() -> str:
 
 def archive_members(dirs) -> list[tuple[str, Path]]:
     """(arcname, path) for every file under *dirs*, arcname relative to the dir's parent
-    so local exports and cloud snapshots share one ``.celerp-backup`` layout."""
+    and with forward slashes on every operating system, so local exports and cloud
+    snapshots share one ``.celerp-backup`` layout that restores anywhere."""
     out: list[tuple[str, Path]] = []
     for d in dirs:
         if not d.exists():
@@ -43,8 +47,13 @@ def archive_members(dirs) -> list[tuple[str, Path]]:
             if "__pycache__" in p.parts or p.suffix == ".pyc":
                 continue
             if p.is_file():
-                out.append((str(p.relative_to(d.parent)), p))
+                out.append((p.relative_to(d.parent).as_posix(), p))
     return out
+
+
+def archive_suffix(meta: dict) -> str:
+    """How the name of a backup file with this meta.json ends."""
+    return (WITHOUT_S3 if meta.get("cloud_attachments_missing") else "") + ".celerp-backup"
 
 
 def _build_archive(dump: Path, dirs: list[Path], meta: dict) -> Path:
@@ -52,7 +61,7 @@ def _build_archive(dump: Path, dirs: list[Path], meta: dict) -> Path:
     temp file; a failure removes it."""
     from celerp.services.backup import add_bytes_member, add_file_member, disk_full_as_error
 
-    tmp = tempfile.NamedTemporaryFile(suffix=".celerp-backup", delete=False)
+    tmp = tempfile.NamedTemporaryFile(suffix=archive_suffix(meta), delete=False)
     tmp.close()
     try:
         with disk_full_as_error(), tarfile.open(tmp.name, "w:gz") as tar:
@@ -82,22 +91,27 @@ def restore_roots() -> dict[str, Path]:
     }
 
 
-async def export_full() -> Path:
+async def export_full(*, cloud_files: bool = True) -> Path:
     """Export pg_dump + all restore-owned files + meta.json as .celerp-backup.
 
-    Works without Cloud subscription - pure local operation.
+    Works without Cloud subscription. Attachments kept in cloud storage are copied into the
+    file; CloudFilesUnreadable when they cannot be. With ``cloud_files=False`` they stay out.
+    meta.json and the file's name record when any that records lead to are left out.
     Returns path to temp file.
     """
     import asyncio
 
     from celerp.config import settings
-    from celerp.services import backup
+    from celerp.services import attachments, backup
 
-    with tempfile.TemporaryDirectory() as work:
+    with backup.disk_full_as_error(), tempfile.TemporaryDirectory() as work:
         dump = Path(work) / "database.dump"
         await asyncio.to_thread(backup.dump_database, settings.database_url, dump)
         meta = await archive_meta()
-        return await asyncio.to_thread(_build_archive, dump, list(restore_roots().values()), meta)
+        copied = Path(work) / "attachments"
+        url = await attachments.copy_cloud_files(copied) if cloud_files else None
+        meta |= {"cloud_attachments_url": url, "cloud_attachments_missing": await attachments.cloud_files_left_out(url)}
+        return await asyncio.to_thread(_build_archive, dump, [*restore_roots().values(), copied], meta)
 
 
 async def archive_meta() -> dict:

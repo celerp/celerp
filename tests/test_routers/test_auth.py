@@ -333,28 +333,31 @@ async def test_logout_endpoint_invalidates_existing_tokens(client):
 
 
 @pytest.mark.asyncio
-async def test_force_login_invalidates_other_user_tokens(client, session):
-    """login-force must rotate the nonce so any previously-active user's token returns 401."""
+@pytest.mark.parametrize("connected, others", [("relay-session", 200), ("", 401)], ids=["connected", "direct"])
+async def test_a_takeover_signs_others_out_only_without_connect(client, session, connected, others):
+    """A sign-in page left open since Celerp Connect was away still offers the takeover.
+    Sent once Connect is back, it signs its user in and leaves everyone else signed in."""
     from unittest.mock import patch
     from test_helpers import clear_sessions as _clear_tracker
 
-    await client.post(
-        "/auth/register",
-        json={"company_name": "ForceCo", "email": "owner@force.example", "name": "Owner", "password": "longpass123"},
-    )
+    r = await client.post("/auth/register", json={
+        "company_name": "TeamCo", "email": "owner@team.example", "name": "Owner", "password": "longpass123"})
+    owner = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    r = await client.post("/companies/me/users", headers=owner, json={
+        "email": "clerk@team.example", "name": "Clerk", "password": "longpass123", "role": "operator"})
+    assert r.status_code == 200, r.text
     await _clear_tracker(session)
-    r_owner = await client.post("/auth/login", json={"email": "owner@force.example", "password": "longpass123"})
-    assert r_owner.status_code == 200
-    owner_token = r_owner.json()["access_token"]
+    with patch("celerp.gateway.state.get_session_token", return_value="relay-session"):
+        r = await client.post("/auth/login", json={"email": "clerk@team.example", "password": "longpass123"})
+    clerk = {"Authorization": f"Bearer {r.json()['access_token']}"}
 
-    with patch("celerp.gateway.state.get_session_token", return_value=""):
-        r_force = await client.post(
-            "/auth/login-force", json={"email": "owner@force.example", "password": "longpass123"}
-        )
-    assert r_force.status_code == 200
+    with patch("celerp.gateway.state.get_session_token", return_value=connected):
+        r = await client.post("/auth/login-force", json={"email": "owner@team.example", "password": "longpass123"})
+    assert r.status_code == 200, r.text
+    taker = {"Authorization": f"Bearer {r.json()['access_token']}"}
 
-    r_old = await client.get("/auth/my-companies", headers={"Authorization": f"Bearer {owner_token}"})
-    assert r_old.status_code == 401, f"Old token should be rejected after force-login, got {r_old.status_code}"
+    assert (await client.get("/auth/my-companies", headers=taker)).status_code == 200
+    assert (await client.get("/auth/my-companies", headers=clerk)).status_code == others
 
 
 @pytest.mark.asyncio
@@ -399,39 +402,31 @@ async def test_login_possible_after_force_login_and_logout(client, session):
 
 
 @pytest.mark.asyncio
-async def test_force_login_stores_evicting_ip(client, session):
-    """login-force stores the requesting IP so evicted user sees it on next 401."""
+@pytest.mark.parametrize("caller, named", [("192.0.2.7", "192.0.2.7"), ("2001:db8:1:2::9", "2001:db8:1:2::")])
+async def test_force_login_tells_the_same_persons_other_computer_who_ended_its_session(client, session, caller, named):
+    """Signing in elsewhere with one's own login ends the first session, and its next request
+    says so once, with the address the person signed in from, not the UI server's."""
     from unittest.mock import patch
     from test_helpers import clear_sessions as _clear_tracker
-    from celerp.services.session_tracker import pop_evicted_by_ip as _pop_ip
-    import base64, json as _json
 
-    await client.post(
-        "/auth/register",
-        json={"company_name": "IpCo", "email": "iptest@test.example", "name": "Admin", "password": "pw123456"},
-    )
+    login = {"email": "iptest@test.example", "password": "pw123456"}
+    await client.post("/auth/register", json={"company_name": "IpCo", "name": "Admin", **login})
     await _clear_tracker(session)
 
     with patch("celerp.gateway.state.get_session_token", return_value=""):
-        r1 = await client.post("/auth/login", json={"email": "iptest@test.example", "password": "pw123456"})
-    assert r1.status_code == 200
-    token_a = r1.json()["access_token"]
-    payload_b64 = token_a.split(".")[1] + "=="
-    user_id = _json.loads(base64.b64decode(payload_b64))["sub"]
+        first = (await client.post("/auth/login", json=login)).json()["access_token"]
+        second = (await client.post("/auth/login-force", json=login,
+                                    headers={"X-Celerp-Caller": caller})).json()["access_token"]
 
-    # force-login: evicting IP stored
-    with patch("celerp.gateway.state.get_session_token", return_value=""):
-        r2 = await client.post("/auth/login-force", json={"email": "iptest@test.example", "password": "pw123456"})
-    assert r2.status_code == 200
+    async def companies(token):
+        return await client.get("/auth/my-companies", headers={"Authorization": f"Bearer {token}"})
 
-    # Self-force-login: evicting user IS the displaced user, so no eviction IP stored.
-    # (Eviction IP is only stored for OTHER users displaced by the force-login.)
-    ip = await _pop_ip(session, user_id)
-    assert ip is None, "Self-force-login must NOT store eviction IP on own account"
-
-    # Old token returns 401 (nonce was rotated)
-    r_dead = await client.get("/auth/my-companies", headers={"Authorization": f"Bearer {token_a}"})
-    assert r_dead.status_code == 401
+    assert (await companies(second)).status_code == 200
+    ended = await companies(first)
+    assert ended.status_code == 401
+    assert ended.json()["detail"] == f"Session expired|{named}"
+    assert (await companies(first)).json()["detail"] == "Session expired"
+    assert (await companies(second)).status_code == 200
 
 
 # ── _401_redirect helper unit tests ─────────────────────────────────────────

@@ -133,6 +133,9 @@ def apply_manufacturing_event(state: dict, event_type: str, data: dict) -> dict:
                 if not inp["issued_qty"]:
                     inp.pop(GOODS_COST_UNKNOWN, None)
         _add(current, "wip_issued", -to_decimal(data["value"]))
+        if data.get("status"):
+            current["status"] = data["status"]
+            current["is_in_production"] = False
     elif event_type == "mfg.order.received":
         # An extra's receipt names its item; received_qty counts the product only.
         if not data.get("output_item_id"):

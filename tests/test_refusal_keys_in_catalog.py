@@ -310,6 +310,10 @@ _DYNAMIC_KEY_SITES = {
         "tax_id.err_row_date", "tax_id.err_row_scheme", "tax_id.err_row_label",
         "tax_id.err_row_number", "tax_id.err_row_duplicate",
     ],
+    # doc_service.py: _figure(value, service, name) names the figure an invoice lacks
+    "default_modules/celerp-docs/celerp_docs/doc_service.py": [
+        "connectors.figure_line", "connectors.figure_total", "connectors.figure_balance",
+    ],
     # statement_reader.py: _too_long names each over-long field by its label key from _LINE_LIMITS
     # and _HEADER_LIMITS
     "default_modules/celerp-accounting/celerp_accounting/statement_reader.py": [
@@ -326,6 +330,11 @@ _DYNAMIC_KEY_SITES = {
         "older_stock.correct.unbalanced", "older_stock.undo.done", "older_stock.undo.moved_since",
         "older_stock.undo.no_move", "posting.older_stock.never_inventory", "posting.older_stock.no_item",
         "posting.older_stock.not_in_chart",
+    ],
+    # celerp_backup/routes.py: export_local repeats the export's own reason, with a link to the
+    # download without the cloud attachments
+    "default_modules/celerp-backup/celerp_backup/routes.py": [
+        "error.backup_cloud_files_unreadable", "error.backup_disk_full",
     ],
     # celerp/services/module_journals.py: _refuse(status, key, message) wraps refusal(key, ...)
     "celerp/services/module_journals.py": [

@@ -15,6 +15,7 @@ from starlette.responses import RedirectResponse, Response
 import ui.api_client as api
 from ui.security import attachment_sender
 from ui.api_client import APIError
+from ui.components.files import files_error, files_session_expired, upload_control
 from ui.components.shell import page_header, toast_header
 from ui.components.table import breadcrumbs, display_cell, editable_cell, empty_state_cta
 from ui.i18n import t
@@ -23,7 +24,7 @@ from celerp_fixed_assets.operations import RESPONSIBLE
 from celerp_fixed_assets.sales import asset_href
 from celerp_fixed_assets.upkeep import KINDS, MAINT_EDITABLE, REMINDERS_URL
 from celerp_fixed_assets.ui_routes import (
-    _STACK, _context, _error_text, _field, _hx_write, _input, _members, _money_td, _money_th, _page, _picker, _refused,
+    _STACK, _context, _error_box, _error_text, _field, _hx_write, _input, _members, _money_td, _money_th, _page, _picker, _refused,
     _send, _send_form, _subhead, _text, _token)
 from ui.components.encode import safe_url
 
@@ -154,10 +155,7 @@ def _files_cell(asset_id: str, entry: dict) -> FT:
     links = [Div(A(f["filename"], href=f"/fixed-assets/assets/{_rid(asset_id)}/files/{quote(f['id'], safe='')}/download",
                    target="_blank")) for f in entry.get("files") or []]
     attach = (Details(Summary(t("fixed_assets.attach_file")),
-                      Form(Input(type="file", name="file", cls="form-input", aria_label=t("fixed_assets.attach_file")),
-                           Button(t("fixed_assets.attach_file"), type="submit", cls="btn btn--sm btn--secondary"),
-                           hx_post=f"/fixed-assets/maintenance/{_rid(entry['id'])}/files",
-                           hx_encoding="multipart/form-data", hx_swap="none", cls="inline-form"))
+                      upload_control(entry["id"], f"/fixed-assets/maintenance/{_rid(entry['id'])}/files"))
               if entry["status"] == "active" else "")
     return Td(*links, attach)
 
@@ -348,16 +346,16 @@ def setup_upkeep_routes(app) -> None:
     async def entry_file(request: Request, maint_id: str):
         token = _token(request)
         if not token:
-            return Response(status_code=401)
+            return files_session_expired()
         form = await request.form()
         file = form.get("file")
         if not hasattr(file, "read"):
-            return Response(headers=toast_header(t("msg.upload_failed"), "error", persist=True))
+            return files_error(t("msg.upload_failed"))
         payload = {"file": (file.filename or "upload", await file.read(), file.content_type or "application/octet-stream")}
         try:
             entry = await _send_form(token, "POST", f"/maintenance/{_rid(maint_id)}/files", {}, files=payload)
         except APIError as e:
-            return Response(headers=_toast_error(e))
+            return files_error(await _error_box(request, e), e.status)
         return Response(headers={"HX-Redirect": asset_href(entry["asset_id"]), **toast_header(t("fixed_assets.toast.file_attached"))})
 
     @app.get("/fixed-assets/maintenance/{maint_id}/field/{field}/edit")

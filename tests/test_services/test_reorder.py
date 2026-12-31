@@ -270,7 +270,7 @@ async def test_expiring_alert_and_rearm(session):
     await ProjectionEngine.rebuild(session)
 
     n = await run_all_alerts(session, co.id)
-    assert n is not None and "Expiring soon" in n.body and "Milk" in n.body
+    assert n is not None and "Expired or expiring soon" in n.body and "Milk" in n.body
     assert await run_all_alerts(session, co.id) is None  # idempotent
 
     await _emit(session, co.id, "item:e", "item.quantity.adjusted", {"new_qty": 0})
@@ -313,7 +313,7 @@ async def test_combined_digest_is_one_notification(session):
     n = await run_all_alerts(session, co.id)
     assert n is not None
     assert await _notif_count(session, co.id) == 1  # ONE combined digest
-    assert "Low stock" in n.body and "Expiring soon" in n.body and "Overdue invoices" in n.body
+    assert "Low stock" in n.body and "Expired or expiring soon" in n.body and "Overdue invoices" in n.body
 
 
 @pytest.mark.asyncio

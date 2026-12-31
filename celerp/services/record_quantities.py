@@ -44,6 +44,21 @@ RECEIVABLE_STATUSES: dict[str, frozenset[str]] = {
     "purchase_order": _RECEIVING_STATUSES | {"draft"},
 }
 
+
+def bill_not_issued(state: dict) -> bool:
+    """A bill still a draft, also one an earlier release received goods on before it was issued:
+    its status then names the receipt."""
+    return state.get("doc_type") == "bill" and (
+        state.get("status") == "draft"
+        or (state.get("pre_receipt_status") == "draft" and not state.get("finalized")))
+
+
+def receivable(state: dict) -> bool:
+    """Whether goods can be received on the document as it stands."""
+    return (state.get("status") in RECEIVABLE_STATUSES.get(state.get("doc_type"), frozenset())
+            and not bill_not_issued(state))
+
+
 # A quotation converts in every status but these.
 QUOTATION_SPENT_STATUSES = frozenset({"void", "converted"})
 

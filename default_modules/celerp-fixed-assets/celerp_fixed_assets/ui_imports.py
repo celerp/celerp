@@ -25,9 +25,10 @@ from starlette.responses import PlainTextResponse, RedirectResponse, Response
 import ui.api_client as api
 from ui.api_client import APIError
 from ui.components.shell import page_header, toast_header
-from celerp.importers.tabular import known_headers
+from celerp.importers.tabular import form_mapping, known_headers, suggest_mapping
 from ui.components.table import breadcrumbs
 from ui.i18n import t
+from ui.import_runs import report, stopping
 from ui.routes.csv_import import (
     _rows_to_csv,
     apply_column_mapping,
@@ -36,14 +37,19 @@ from ui.routes.csv_import import (
     load_import_draft,
     plan_error_report_response,
     plan_review_panel,
+    read_notes,
+    reviewed_exclusions,
     save_import_draft,
     stage_tabular_upload,
     stash_import_csv,
+    running_import_note,
     upload_form,
     validate_column_mapping,
 )
 
-from celerp_fixed_assets.imports import COLUMNS, ROW_STATUSES
+from ui.routes.import_progress import background_import
+
+from celerp_fixed_assets.imports import COLUMNS, MAX_ROWS, ROW_STATUSES
 from celerp_fixed_assets.ui_routes import (_context, _detail_table, _error_text, _first_period_card, _input, _op_form,
                                            _opening_table, _page, _refused, _send, _start_panel, _text, _token)
 
@@ -81,7 +87,8 @@ def _batch_href(batch_id: str) -> str:
 
 def _upload(cutover: str, error: str | None = None) -> FT:
     return upload_form(cols=list(COLUMNS), template_href=f"{_HOME}/template", preview_action=f"{_HOME}/preview",
-                       has_mapping=True, hint=t("fixed_assets.import_hint", cutover=cutover), error=error)
+                       has_mapping=True, hint=t("fixed_assets.import_hint", cutover=cutover), error=error,
+                       max_rows=MAX_ROWS)
 
 
 async def _upload_page(request: Request, token: str, error: str | None = None):
@@ -96,7 +103,7 @@ async def _upload_page(request: Request, token: str, error: str | None = None):
         return await _refused(request, e, _TITLE)
     body = _upload(cutover, error) if cutover else _first_period_card(setup["first_period"], back=_HOME)
     return await _page(request, breadcrumbs([(t("fixed_assets.title"), "/fixed-assets"), (t(_TITLE), None)]),
-                       page_header(t(_TITLE)), body, Div(_earlier_card(earlier), cls="mt-md") if earlier else "",
+                       page_header(t(_TITLE)), await running_import_note(request, _HOME), body, Div(_earlier_card(earlier), cls="mt-md") if earlier else "",
                        title_key=_TITLE)
 
 
@@ -113,12 +120,20 @@ def _earlier_card(items: list[dict]) -> FT:
                        Tbody(*rows), cls="data-table", id="fa-imports"))
 
 
+def _required(mapping: dict[str, str]) -> set[str]:
+    """The fields that need a column. A register that holds one date usually calls it the
+    acquired date, which stands in for the other."""
+    return _REQUIRED - ({"available_date"} if "acquired_date" in mapping.values() else set())
+
+
 def _mapping(form, csv_text: str, csv_ref: str, errors: list[str] | None = None) -> FT:
     reader = csv.DictReader(io.StringIO(csv_text))
-    return column_mapping_form(csv_cols=list(reader.fieldnames or []), target_cols=list(COLUMNS), csv_ref=csv_ref,
+    cols = list(reader.fieldnames or [])
+    chosen = form_mapping(form, cols) if errors else suggest_mapping(cols, list(COLUMNS), aliases=_headers())
+    return column_mapping_form(csv_cols=cols, target_cols=list(COLUMNS), csv_ref=csv_ref,
                                sample_rows=list(reader), confirm_action=f"{_HOME}/mapped", back_href=_HOME,
-                               required_targets=_REQUIRED, errors=errors, form_values=dict(form) if errors else None,
-                               col_labels=_labels(), custom_fields=False, aliases=_headers())
+                               required_targets=_required(chosen), errors=errors, form_values=dict(form) if errors else None,
+                               col_labels=_labels(), aliases=_headers())
 
 
 def _draft_rows(loaded: tuple[str, dict, int]) -> tuple[list[dict], list[str], dict, int]:
@@ -180,7 +195,8 @@ async def _review(token: str, ref: str, *, notice: str = "") -> FT:
         rows=rows, cols=cols, col_labels=_labels(), csv_ref=ref, revision=revision,
         plan={**plan, "preview_hash": plan["fingerprint"], "decisions": {"exclude": _excluded(draft)}},
         review_action=f"{_HOME}/review", confirm_action=f"{_HOME}/confirm", error_report_action=f"{_HOME}/errors",
-        cancel_action=f"{_HOME}/cancel", upload_href=_HOME, notice=notice, extra=_review_extra(plan, currency),
+        cancel_action=f"{_HOME}/cancel", upload_href=_HOME, notice=notice,
+        extra=Div(read_notes(draft.get("notes") or []), _review_extra(plan, currency)),
         money_cols=_MONEY, currency=currency)
 
 
@@ -294,14 +310,16 @@ def setup_import_routes(app) -> None:
             return await _upload_page(request, token, t("import.csv_expired"))
         csv_text, uploaded, _ = loaded
         original = list(csv.DictReader(io.StringIO(csv_text)).fieldnames or [])
-        errors = validate_column_mapping(form, original, core_fields=set(COLUMNS), required_targets=_REQUIRED)
+        errors = validate_column_mapping(form, original, core_fields=set(COLUMNS),
+                                         required_targets=_required(form_mapping(form, original)))
         if not errors:
             mapped_csv, mapped_cols = apply_column_mapping(form, csv_text)
             errors = [t("fixed_assets.import_unknown_column", col=c) for c in mapped_cols if c not in COLUMNS]
         if errors:
             return await _page(request, page_header(t(_TITLE)), _mapping(form, csv_text, ref, errors),
                                title_key=_TITLE)
-        draft = {"filename": (uploaded.get("source") or {}).get("filename") or "", "exclude": []}
+        draft = {"filename": (uploaded.get("source") or {}).get("filename") or "", "exclude": [],
+                 "notes": uploaded.get("notes") or []}
         draft_ref = await stash_import_csv(token, mapped_csv, draft)
         return RedirectResponse(f"{_HOME}/draft/{draft_ref}", status_code=303)
 
@@ -326,16 +344,19 @@ def setup_import_routes(app) -> None:
         loaded = await load_import_draft(token, ref)
         if loaded is None:
             return P(t("import.csv_expired"), cls="flash flash--error")
+        saved = await _save_review(token, form, ref, loaded)
+        return await _review(token, ref, notice="" if saved is not None else t("fixed_assets.import_draft_changed"))
+
+    async def _save_review(token: str, form, ref: str, loaded: tuple[str, dict, int]) -> int | None:
+        """Save what the submitted review changed; None when the draft changed since it was shown."""
         rows, cols, draft, _ = _draft_rows(loaded)
         rows = apply_fixes_to_rows(form, rows, cols)
-        exclude = sorted({int(v) for v in form.getlist("exclude") if str(v).isdigit()})
+        exclude = reviewed_exclusions(form, _excluded(draft))
         try:
             submitted = int(str(form.get("revision") or ""))
         except ValueError:
             submitted = -1
-        saved = await save_import_draft(token, ref, _rows_to_csv(rows, cols), {**draft, "exclude": exclude},
-                                        submitted)
-        return await _review(token, ref, notice="" if saved is not None else t("fixed_assets.import_draft_changed"))
+        return await save_import_draft(token, ref, _rows_to_csv(rows, cols), {**draft, "exclude": exclude}, submitted)
 
     @app.post(f"{_HOME}/errors")
     async def import_errors(request: Request):
@@ -367,6 +388,7 @@ def setup_import_routes(app) -> None:
         return Response("", headers={"HX-Redirect": _HOME})
 
     @app.post(f"{_HOME}/confirm")
+    @background_import(home="/fixed-assets", base=_HOME, title_key=_TITLE, nav_active="fixed_assets")
     async def import_confirm(request: Request):
         """Import exactly the reviewed draft: the API refuses when its preview no longer matches."""
         from celerp.services import import_stage
@@ -379,12 +401,25 @@ def setup_import_routes(app) -> None:
         loaded = await load_import_draft(token, ref)
         if loaded is None:
             return P(t("import.csv_expired"), cls="flash flash--error")
+        fingerprint = str(form.get("preview_hash") or "")
+        if form.get("exclude_blocked"):
+            if await _save_review(token, form, ref, loaded) is None:
+                return await _review(token, ref, notice=t("fixed_assets.import_draft_changed"))
+            loaded = await load_import_draft(token, ref) or loaded
         rows, _, draft, _ = _draft_rows(loaded)
         try:
-            result = await _send_rows(token, ref, rows, draft, fingerprint=str(form.get("preview_hash") or ""))
+            if form.get("exclude_blocked"):
+                plan = await _send_rows(token, ref, rows, draft, preview=True)
+                if plan["errors"]:
+                    return await _review(token, ref)
+                fingerprint = plan["fingerprint"]
+            if stopping():
+                return await _review(token, ref, notice=t("import.stopped_early"))
+            report("sending", 0, len(rows) - len(_excluded(draft)))
+            result = await _send_rows(token, ref, rows, draft, fingerprint=fingerprint)
         except APIError as e:
             return await _review(token, ref, notice=_error_text(e))
-        import_stage.delete_ref(ref)
+        import_stage.discard_rows(ref)
         return Response("", headers={"HX-Redirect": _batch_href(result["batch"]["id"]),
                                      **toast_header(t("fixed_assets.toast.imported"))})
 
@@ -401,7 +436,7 @@ def setup_import_routes(app) -> None:
             return await _refused(request, e, _TITLE)
         by_status = {s: [r for r in batch["rows"] if r["status"] == s] for s in ROW_STATUSES}
         live = batch["state"] == "imported"
-        cards = [_card("fixed_assets.details", _batch_details(batch)),
+        cards = [read_notes(batch["notes"]), _card("fixed_assets.details", _batch_details(batch)),
                  _card("fixed_assets.opening_title", _opening_table(batch["accounts"], currency))]
         if by_status["imported"]:
             cards.append(_card("fixed_assets.import_rows.imported", _imported_table(by_status["imported"])))

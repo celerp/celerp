@@ -19,7 +19,7 @@ PREVIEW = {
     "matches": [{"key": "1", "sku": "MATCH-1", "name": "Store shirt", "celerp_name": "Celerp shirt",
                  "modified": "2026-09-02T10:00:00+00:00", "entity_id": "item:m",
                  "differences": {"sale_price": [25.0, 30.0]},
-                 "stock": 7.0, "celerp_stock": 3.0, "stock_change": {"store": 7.0, "celerp": 3.0}}],
+                 "stock": 7.0, "celerp_stock": 3.0, "stock_change": {"store": 7.0, "celerp": 3.0}, "sends_stock": True}],
     "stock_changes": 1,
     "new": [{"key": "2", "sku": "NEW-1", "name": None, "price": 8.0, "modified": None}],
     "no_sku": [{"key": "3", "sku": None, "name": "Untitled", "modified": None}],
@@ -55,7 +55,8 @@ async def _client_get(path: str, **patches):
             stack.enter_context(p)
         async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui") as client:
             client.cookies.update({"celerp_token": make_test_token(role="owner")})
-            return await client.get(path)
+            # The preview is the part the page fetches once it is shown.
+            return await client.get(path + ("&" if "?" in path else "?") + "fragment=1")
 
 
 @pytest.mark.asyncio
@@ -87,6 +88,15 @@ async def test_matches_show_the_store_stock_and_what_the_stock_push_sets():
     assert t("connectors.preview_stock") in html
     assert "7 \u2192 3" in html
     assert t("connectors.preview_stock_changes", n=1, service="WooCommerce") in html
+
+
+@pytest.mark.asyncio
+async def test_a_match_that_waits_for_a_person_shows_both_counts_and_no_change():
+    waiting = {**PREVIEW["matches"][0], "sends_stock": False}
+    r = await _client_get("/settings/connectors/woocommerce/first-sync?show=matches", preview=AsyncMock(
+        return_value={**PREVIEW, "matches": [waiting], "stock_changes": 0}))
+    assert "7 \u2192 3" not in r.text
+    assert t("connectors.preview_difference", field=t("connectors.preview_stock"), celerp="3", remote="7") in r.text
 
 
 STRIPE = {"subscriptions": "inbound", "invoices": "inbound", "payouts": "inbound"}
@@ -152,6 +162,18 @@ async def test_a_price_difference_shows_through_the_price_formatter():
 
 
 @pytest.mark.asyncio
+async def test_a_value_the_store_has_none_for_shows_as_not_compared():
+    from ui.components.activity import fmt_price
+
+    match = {**PREVIEW["matches"][0], "differences": {"sale_price": [99.0, None], "images": ["mug.png", None]}}
+    html = (await _client_get("/settings/connectors/woocommerce/first-sync?show=matches", preview=AsyncMock(
+        return_value={**PREVIEW, "matches": [match]}))).text
+    assert t("connectors.preview_difference_uncompared", field=t("connectors.conflict_field_sale_price"),
+             celerp=fmt_price(99.0, "sale_price")) in html
+    assert t("connectors.preview_difference_uncompared", field=t("file_tag.product_images"), celerp="mug.png") in html
+
+
+@pytest.mark.asyncio
 async def test_a_problem_row_refused_keyed_shows_its_reason_never_its_dict():
     """A product the preview could not match because a check refused it keeps the keyed
     refusal (stored_refusal); the table shows its words, never the stored dict."""
@@ -165,6 +187,18 @@ async def test_a_problem_row_refused_keyed_shows_its_reason_never_its_dict():
     html = (await _client_get("/settings/connectors/woocommerce/first-sync?show=problems",
                               preview=AsyncMock(return_value=preview))).text
     assert t("connectors.fail_store_unchecked", service="WooCommerce") in html
+    assert "message_key" not in html
+
+
+@pytest.mark.asyncio
+async def test_records_the_preview_leaves_out_are_named_with_their_reason_and_what_to_do():
+    from celerp.connectors.upsert import UnreadRecord
+
+    preview = PREVIEW | {"unread": [UnreadRecord("7", "Mug", "WooCommerce").entry]}
+    html = (await _client_get("/settings/connectors/woocommerce/first-sync",
+                              preview=AsyncMock(return_value=preview))).text
+    assert t("connectors.preview_unread", service="WooCommerce", n=1) in html
+    assert "Mug" in html and t("connectors.record_unreadable", service="WooCommerce") in html
     assert "message_key" not in html
 
 
@@ -213,6 +247,18 @@ def test_the_order_effect_counts_one_order_in_the_singular(posting, total, key, 
     from celerp.connectors.first_sync import order_effect
 
     assert order_effect(posting, total, "WooCommerce") == t(key, n=n, service="WooCommerce")
+
+
+@pytest.mark.asyncio
+async def test_a_preview_that_cannot_be_read_gives_its_reason_a_way_to_try_again_and_no_start():
+    from ui.api_client import APIError
+
+    html = (await _client_get("/settings/connectors/woocommerce/first-sync?show=new&orders_from=2026-09-01",
+                              preview=AsyncMock(side_effect=APIError(502, "The store did not answer")))).text
+    assert "The store did not answer" in html
+    assert 'href="/settings/connectors/woocommerce/first-sync?show=new&amp;orders_from=2026-09-01"' in html
+    assert t("btn.try_again") in html
+    assert 'id="first-sync-start-woocommerce"' in html and "hx-post=" not in html
 
 
 @pytest.mark.asyncio

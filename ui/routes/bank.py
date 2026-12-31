@@ -15,12 +15,13 @@ from starlette.responses import RedirectResponse, Response
 
 import ui.api_client as api
 from ui.api_client import APIError
+from ui.assets import static_url
 from ui.components.attrs import hx_vals
 from ui.components import bank_groups as BG
 from ui.components.bank_groups import bank_url
 from ui.components.encode import safe_url
 from ui.components.funds import chosen_fund, funds_in_use
-from ui.components.shell import base_shell, flash, no_access_banner, page_header, page_title, error_flash, refusal_line
+from ui.components.shell import base_shell, flash, load_error, no_access_banner, page_header, page_title, error_flash, refusal_line
 from ui.components.table import EMPTY
 from ui.config import get_token as _token
 from ui.i18n import refusal_text, t
@@ -38,7 +39,7 @@ def _login() -> Response:
 
 async def _no_access(request: Request, e: APIError, title: str) -> FT:
     return await base_shell(page_header(title), no_access_banner(e), title=page_title("nav.reconcile"),
-                            nav_active="accounting", request=request)
+                            nav_active="reconcile", request=request)
 
 
 def _view(value: str | None) -> str:
@@ -106,7 +107,8 @@ def setup_routes(app):
                 return _login()
             if e.status == 403:
                 return await _no_access(request, e, t("bank.list_title"))
-            banks = []
+            return await base_shell(page_header(t("bank.list_title")), load_error(api.error_message(e)),
+                                    title=page_title("bank.list_title"), nav_active="reconcile", request=request)
         rows = [Div(A(f"{b['bank_name']} {b.get('account_number') or ''}".strip(), href=bank_url(b["id"]),
                       cls="bank-list__name"),
                     Span(b.get("currency") or EMPTY, cls="text-muted"),
@@ -120,7 +122,7 @@ def setup_routes(app):
             *BG.page_flashes(request.query_params),
             P(t("bank.list_intro"), cls="text-muted") if banks else P(t("acct.no_bank_accounts_configured"), cls="empty-state"),
             Div(*rows, cls="bank-list settings-card") if rows else None,
-            title=page_title("bank.list_title"), nav_active="accounting", request=request)
+            title=page_title("bank.list_title"), nav_active="reconcile", request=request)
 
     @app.get("/accounting/reconcile/bank/{bank_id}")
     async def bank_page(request: Request, bank_id: str):
@@ -152,8 +154,8 @@ def setup_routes(app):
             *BG.page_flashes(request.query_params),
             BG.relabel_notice(bank, bank_url(bank_id)),
             body,
-            Script(src="/static/bank-page.js"),
-            title=page_title("nav.reconcile"), nav_active="accounting", request=request)
+            Script(src=static_url("bank-page.js")),
+            title=page_title("nav.reconcile"), nav_active="reconcile", request=request)
 
     @app.post("/accounting/reconcile/bank/{bank_id}/drop")
     async def drop(request: Request, bank_id: str):
@@ -200,20 +202,20 @@ def setup_routes(app):
         if field not in dict(BG.PREVIEW_FIELDS):
             return Response(status_code=400)
         return BG.header_cell(bank_id, job_id, int(p.get("idx", "0") or 0), field, p.get("value") or None,
-                              p.get("state") or BG.preview_state([], None))
+                              p.get("state") or BG.preview_state([], None, None))
 
-    def _state(form) -> tuple[list[dict], dict | None] | None:
-        """The headers and column map the preview carried; None when the form's state is
+    def _state(form) -> tuple[list[dict], dict | None, dict | None] | None:
+        """The headers, column map and answers the preview carried; None when the form's state is
         not one the preview rendered."""
         try:
             state = json.loads(str(form.get("state") or "{}"))
-            headers, column_map = state.get("headers") or [], state.get("column_map")
+            headers, column_map, reading = state.get("headers") or [], state.get("column_map"), state.get("reading")
         except (ValueError, AttributeError):
             return None
         if not (isinstance(headers, list) and all(isinstance(h, dict) for h in headers)
-                and (column_map is None or isinstance(column_map, dict))):
+                and all(v is None or isinstance(v, dict) for v in (column_map, reading))):
             return None
-        return headers, column_map
+        return headers, column_map, reading
 
     @app.post("/accounting/reconcile/bank/{bank_id}/preview/{job_id}")
     async def preview_edit(request: Request, bank_id: str, job_id: str):
@@ -226,14 +228,18 @@ def setup_routes(app):
         state, idx = _state(form), str(form.get("idx", "0")) or "0"
         if state is None or not idx.isdigit():
             return Response(status_code=400)
-        (headers, column_map), field, idx = state, str(form.get("field", "")), int(idx)
+        (headers, column_map, reading), field, idx = state, str(form.get("field", "")), int(idx)
         if field in dict(BG.PREVIEW_FIELDS) and 0 <= idx < len(headers):
             headers[idx][field] = str(form.get("value", "")).strip() or None
         named = {str(v): k[4:] for k, v in form.multi_items() if k.startswith("map_") and v != "ignore"}
         if named:
             column_map = named
+        if answers := {k: str(form[k]) for k in BG.READING_FIELDS if form.get(k)}:
+            file_id = str(form.get("file_id", ""))
+            reading = {**(reading or {}), file_id: {**((reading or {}).get(file_id) or {}), **answers}}
         try:
-            found = await api.statement_preview(token, job_id, [{"header": h} for h in headers], column_map)
+            found = await api.statement_preview(token, job_id, [{"header": h} for h in headers], column_map,
+                                                reading)
         except APIError as e:
             return error_flash(e)
         return BG.statement_preview(bank_id, job_id, found)
@@ -246,29 +252,32 @@ def setup_routes(app):
         form = await request.form()
         if (state := _state(form)) is None:
             return Response(status_code=400)
-        headers, column_map = state
+        headers, column_map, reading = state
         statements = [{"header": h} for h in headers]
         ticks = {tuple(v.split(":")) for v in form.getlist("tick")}
         try:
             if ticks:
                 # Lines left out as possible repeats and ticked in: send the statements' lines as
                 # read with those ticked; every other line keeps the review's choice.
-                found = await api.statement_preview(token, job_id, statements, column_map)
+                found = await api.statement_preview(token, job_id, statements, column_map, reading)
                 for i, (st, read) in enumerate(zip(statements, found["statements"])):
                     st["lines"] = [{**{k: l.get(k) for k in _LINE_FIELDS},
                                     **({"ticked": True} if (str(i), str(j)) in ticks else {})}
                                    for j, l in enumerate(read["lines"])]
-            await api.import_statement(token, {"job_id": job_id, "bank_id": bank_id, "statements": statements,
-                                               "column_map": column_map,
-                                               "idempotency_key": str(form.get("idempotency_key"))})
+            out = await api.import_statement(token, {"job_id": job_id, "bank_id": bank_id, "statements": statements,
+                                                     "column_map": column_map, "reading": reading,
+                                                     "idempotency_key": str(form.get("idempotency_key"))})
+            outcome = BG.partial_import(out)
         except APIError as e:
-            # The refusal stays on screen with the review re-read; when that read is refused
+            outcome = error_flash(e)
+        if outcome is not None:
+            # What was refused stays on screen with the review re-read; when that read is refused
             # too, the refusal alone (as the preview edit answers one).
             try:
-                return Div(error_flash(e), BG.statement_preview(
-                    bank_id, job_id, await api.statement_preview(token, job_id, statements, column_map)))
+                return Div(outcome, BG.statement_preview(
+                    bank_id, job_id, await api.statement_preview(token, job_id, statements, column_map, reading)))
             except APIError:
-                return error_flash(e)
+                return outcome
         return Response(status_code=204, headers={"HX-Redirect": bank_url(bank_id) + "?view=all"})
 
     async def _page_action(request: Request, bank_id: str, action: str) -> FT | Response:

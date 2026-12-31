@@ -71,7 +71,7 @@ def test_ram_critical():
 def test_cpu_warning():
     result = _call(*_OK_MEM, 95.0, *_OK_DISK)
     assert result["cpu"]["status"] == "warning"
-    assert "processor" in result["cpu"]["message"].lower()
+    assert "computer celerp runs on is busy" in result["cpu"]["message"].lower()
 
 
 def test_disk_warning():

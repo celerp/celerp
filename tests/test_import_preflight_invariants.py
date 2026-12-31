@@ -27,7 +27,7 @@ import pytest
 from celerp.services import import_stage
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select
-from test_helpers import as_another_client
+from test_helpers import as_another_client, register_admin
 
 pytestmark = pytest.mark.asyncio
 
@@ -68,6 +68,38 @@ def _fc(errors: list[dict]) -> list[tuple]:
 
 def _rfc(errors: list[dict]) -> list[tuple]:
     return sorted((e["row"], e["field"], e.get("code")) for e in errors)
+
+
+async def test_rows_over_the_one_body_limit_are_checked_like_any_other(client):
+    """The rows of a large file pass 10 MB as a request; a body that is not rows is a 422."""
+    from celerp.middleware import MAX_BODY_BYTES
+    h = {"Authorization": f"Bearer {await register_admin(client)}"}
+    rows = [{"sku": f"BIG-{i}", "name": "x" * 6_000_000, "quantity": "1", "sell_by": "piece"} for i in range(2)]
+    assert sum(len(r["name"]) for r in rows) > MAX_BODY_BYTES
+    for path in ("/items/import/rows/preview", "/items/import/rows"):
+        r = await client.post(path, json={"rows": rows, "idempotency_key": "big", "preview_hash": "0" * 64}, headers=h)
+        assert r.status_code in (200, 409), r.text[:300]
+        for body in (b"{", b"{}", b""):
+            r = await client.post(path, content=body, headers={**h, "Content-Type": "application/json"})
+            assert r.status_code == 422, r.text[:300]
+
+
+async def test_a_file_with_a_problem_on_every_row_is_checked_in_time_with_its_rows(client):
+    """Every row holds a cell both checks refuse: naming each once does not compare every
+    problem with every other."""
+    import time
+    h = {"Authorization": f"Bearer {await register_admin(client)}"}
+    rows = [{"sku": f"P-{i}", "name": f"Widget {i}", "quantity": "1", "sell_by": "piece", "barcode": f"b{i}"}
+            for i in range(30_000)]
+    took = dict.fromkeys((3_000, 30_000), float("inf"))
+    for n in (*took, *took):  # in turn, so a load that comes and goes falls on both sizes
+        began = time.process_time()  # the check runs in this process
+        plan = await _rows_preview(client, h, rows[:n])
+        took[n] = min(took[n], time.process_time() - began)
+        cells = [(e["row"], e["field"], e["code"], e["message"]) for e in plan["errors"]]
+        assert len(cells) == len(set(cells)) >= n
+    # Ten times the rows: about ten times the time, where comparing all with all takes a hundred.
+    assert took[30_000] < 30 * took[3_000], took
 
 
 def _rejected_errors(r) -> list[dict]:
@@ -792,21 +824,23 @@ async def test_semantic_fingerprint_changes_when_default_location_changes(client
 
 
 async def test_semantic_fingerprint_changes_when_category_default_changes(client, session, perm, monkeypatch):
+    import copy
+
     from celerp.services import vertical_presets
     rows = [{"name": "Stone", "category": "diamond", "quantity": "1"}]
     before = await _plan(session, perm["company_id"], rows, upsert=False)
 
-    real_read_all = vertical_presets._read_all
+    real_library = vertical_presets._library
 
-    def _read_all(kind):
-        items = real_read_all(kind)
+    def _library(kind):
+        items = copy.deepcopy(real_library(kind))
         if kind == "categories":
             for c in items:
                 if c.get("name") == "diamond":
                     c["default_sell_by"] = "carat"
         return items
 
-    monkeypatch.setattr(vertical_presets, "_read_all", _read_all)
+    monkeypatch.setattr(vertical_presets, "_library", _library)
     after = await _plan(session, perm["company_id"], rows, upsert=False)
     assert before.semantic_fingerprint != after.semantic_fingerprint
 

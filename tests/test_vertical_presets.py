@@ -5,11 +5,14 @@ loader, and the pure merge/reconcile rules business type and Apply preset share.
 from __future__ import annotations
 
 import json
+import shutil
 import uuid
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from celerp.modules import loader
 from celerp.services import vertical_presets as vp
 
 
@@ -27,6 +30,27 @@ def test_library_resolves_through_module_loader_when_not_enabled():
     names = {p["name"] for p in vp.list_presets()}
     assert {"gemstones", "agricultural", "blank"} <= names
     assert vp.load_category("diamond") is not None
+
+
+@pytest.mark.parametrize("user_folder", ["García Ana", "García, Ana"])
+def test_the_shipped_catalog_is_found_under_any_user_folder(tmp_path, monkeypatch, user_folder):
+    """The desktop app's folders, as it names them to the servers: the modules it copied
+    into the person's data folder and the ones it was installed with. A comma in the path
+    does not end it, also when the part before the comma is another person's folder."""
+    (tmp_path / "García").mkdir()
+    seeded = tmp_path / user_folder / "celerp-data" / "modules"
+    installed = tmp_path / user_folder / "resources" / "app" / "default_modules"
+    shipped = Path(loader.BUNDLED_SOURCE_DIR) / "celerp-verticals"
+    for modules in (seeded, installed):
+        shutil.copytree(shipped, modules / "celerp-verticals")
+    monkeypatch.setenv("MODULE_DIR", str(seeded))
+    monkeypatch.setenv("CELERP_TRUSTED_MODULE_DIRS", str(installed))
+    # Only what the two lists name: the checkout's own copy would hide a list read wrong.
+    monkeypatch.setattr(loader, "BUNDLED_SOURCE_DIR", tmp_path / "none")
+    monkeypatch.setattr(loader, "_BUNDLED_MODULES_DIRS", loader._resolve_bundled_dirs())
+    assert vp._data_dir() == seeded / "celerp-verticals" / "celerp_verticals"
+    assert "retail" in {p["name"] for p in vp.list_presets()}
+    assert loader.is_bundled_dir(installed)
 
 
 def test_presets_enable_fixed_assets():
@@ -118,6 +142,16 @@ def test_catalog_is_read_once_per_process():
         read_catalog()
     assert resolve.call_count == 0
     assert parse.call_count == 0
+
+
+def test_a_category_is_looked_up_without_copying_the_library():
+    """An item import looks a category up for every row, on the thread that serves every other page."""
+    with patch.object(vp, "deepcopy", wraps=vp.deepcopy) as copied:
+        found = vp.load_category("diamond")
+        assert vp.load_category("not a category") is None
+    assert [call.args[0] for call in copied.call_args_list] == [found, None]
+    found["name"] = "changed"
+    assert vp.load_category("diamond")["name"] == "diamond"
 
 
 def test_cached_catalog_cannot_be_mutated_by_callers():

@@ -26,7 +26,7 @@ from celerp.output.document_context import prepare_document_output
 from celerp.output.layout import doc_title, document_layout, legal_notes, printed
 from celerp.services.doc_balance import doc_tax, doc_value, is_awaiting_payment, outstanding_balance
 from celerp.services.line_measures import line_identifier as _line_identifier, measure_sublines, qty_label, shared_unit_total
-from celerp.services.list_behavior import DEFAULT_LIST_TYPE, SUPPLIER_DOC_TYPES
+from celerp.services.list_behavior import DEFAULT_LIST_TYPE, LIST_TYPES_WITHOUT_CUSTOMER, SUPPLIER_DOC_TYPES
 from celerp.services.money import document_discount_amount, document_line_amount, money_display, money_text, to_decimal, to_float, money_total
 from celerp.services.shipping import REASON_EXPORT_LABELS, SHIPPING_LIST_TYPE
 from celerp.services.units import DEFAULT_UNITS, build_unit_map
@@ -40,8 +40,6 @@ EMPTY = "--"
 INVOICE_LAYOUT_DOC_TYPES: frozenset[str] = frozenset({"invoice", "memo", "list"})
 # What a list's contact is on paper; any other list type keeps "Bill To".
 LIST_PARTY_LABEL_KEYS: dict[str, str] = {"quotation": "documents.party_quote_to"}
-# Stock lists with no customer: they print no customer block.
-LIST_TYPES_WITHOUT_CUSTOMER: frozenset[str] = frozenset({"transfer", "audit", "writeoff"})
 
 # The celerp.com page a recipient lands on to import a shared document. It is
 # handed the share page's own address as `link`.
@@ -270,6 +268,13 @@ def _pay_bar(tr, pay_url: str | None, doc: dict, currency: str):
     )
 
 
+def source_doc_refs(doc: dict) -> list[tuple[str, str]]:
+    """The id and number of each document a shipment ships: its current number, or the one in
+    its id when the document can no longer be read."""
+    numbers = doc.get("source_doc_numbers") or {}
+    return [(s, numbers.get(s) or s.split(":", 1)[-1]) for s in map(str, doc.get("source_docs") or []) if s]
+
+
 def render_doc_print_html(doc: dict, *, import_url: str | None = None,
                           import_from_page: bool = False,
                           pay_url: str | None = None, auto_print: bool = False,
@@ -303,8 +308,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
         raise ValueError(t("documents.err_print_layout"))
     ship_layout = (layout or "delivery_note") if is_shipping else None
     doc_number = doc.get("doc_number") or doc.get("ref_id") or entity_id
-    source_doc_refs = [s.split(":", 1)[1] if ":" in s else s
-                       for s in (doc.get("source_docs") or []) if s]
+    source_refs = [number for _, number in source_doc_refs(doc)]
     if ship_layout:
         title = tr("settings_sales.doc_type_shipping_doc" if ship_layout == "delivery_note" else "print.commercial_invoice")
     else:
@@ -313,6 +317,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
     due_date = (doc.get("due_date") or "")[:10]
     reference = str(doc.get("reference") or "")
     valid_until = str(doc.get("valid_until") or "")[:10]
+    is_transfer = list_type == "transfer"  # moves goods between the company's own places: no money
     is_quotation = doc_type == "quotation" or list_type == "quotation"
     currency = doc.get("currency") or "USD"
 
@@ -434,15 +439,20 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
                 _ident_cell(li),
                 Td(Div(*_desc_parts)),
                 Td(qty_label(li), cls="r"),
-                Td(fmt_rate(price, currency), cls="r"),
-                *([] if not has_disc else [Td(f"{to_decimal(disc_pct).normalize():f}%" if disc_pct else "", cls="r")]),
-                Td(_line_amount(li), cls="r"),
+                *([] if is_transfer else [
+                    Td(fmt_rate(price, currency), cls="r"),
+                    *([] if not has_disc else [Td(f"{to_decimal(disc_pct).normalize():f}%" if disc_pct else "", cls="r")]),
+                    Td(_line_amount(li), cls="r"),
+                ]),
             ))
 
         headers = Tr(
-            Th(_ident_header), Th(tr("th.description")), Th(tr("th.qty"), cls="r"), Th(tr("th.unit_price"), cls="r"),
-            *([] if not has_disc else [Th(tr("print.disc_pct"), cls="r")]),
-            Th(tr("label.amount"), cls="r"),
+            Th(_ident_header), Th(tr("th.description")), Th(tr("th.qty"), cls="r"),
+            *([] if is_transfer else [
+                Th(tr("th.unit_price"), cls="r"),
+                *([] if not has_disc else [Th(tr("print.disc_pct"), cls="r")]),
+                Th(tr("label.amount"), cls="r"),
+            ]),
         )
 
     subtotal = doc.get("subtotal") or 0
@@ -456,7 +466,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
     terms_text = doc.get("terms_text") or ""
     customer_note = doc.get("customer_note") or ""
 
-    if ship_layout == "delivery_note":
+    if ship_layout == "delivery_note" or is_transfer:
         totals_section = None  # no money on the paper that travels with the goods
     elif ship_layout == "commercial_invoice":
         # FedEx-style totals band: packages, net + gross weight, declared value.
@@ -547,7 +557,7 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
         # origins defer to the per-line column (never a guessed single country).
         _origins = {li.get("country_of_origin") for li in line_items if li.get("country_of_origin")}
         _manufacture = next(iter(_origins)) if len(_origins) == 1 else (tr("print.see_line_items") if _origins else "")
-        _refs = " / ".join(x for x in (doc_number, *source_doc_refs) if x)
+        _refs = " / ".join(x for x in (doc_number, *source_refs) if x)
         _carrier_awb = " / ".join(x for x in (doc.get("carrier") or "", doc.get("tracking") or "") if x)
         shipmeta_section = Table(
             Tr(_fx(tr("print.date_of_export"), issue_date), _fx(tr("print.export_references"), _refs)),
@@ -628,6 +638,11 @@ def render_doc_print_html(doc: dict, *, import_url: str | None = None,
             ),
         ) if ship_to_address else None
         parties_section = Div(vendor_box, bill_to_box, ship_to_box, cls="dp-parties")
+    elif is_transfer:
+        parties_section = Div(*[
+            Div(P(tr(label), cls="dp-party-label"), P(doc.get(place) or "--", cls="dp-party-name"))
+            for label, place in (("field.from_location_id", "from_location"), ("field.to_location_id", "to_location"))
+        ], cls="dp-parties")
     else:
         # Sales docs: Bill To = the contact (customer); a list names its party per type, and a
         # list type without a customer prints none.

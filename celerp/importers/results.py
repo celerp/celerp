@@ -19,9 +19,6 @@ FAILED = "failed"
 # The outcomes of a record the import refused, whose message is an error.
 REFUSED_STATUSES = frozenset({"rejected", FAILED})
 
-# The number of error messages a batch route returns, as every batch route always has.
-ROUTE_ERROR_LIMIT = 10
-
 
 class BatchImportResult(BaseModel):
     """What a batch import route answers (ImportOutcome.route_counts): a refused row's
@@ -63,23 +60,15 @@ class ImportOutcome:
     def count(self, *statuses: OutcomeStatus) -> int:
         return sum(1 for r in self.records if r.status in statuses)
 
-    def route_counts(self, *, cap_rejections: bool = True) -> dict:
-        """The batch route response: created, skipped (including rejected), updated, errors.
-
-        Failure messages stop at ROUTE_ERROR_LIMIT. Rejection messages stop there
-        too unless the route has always listed every rejection (`cap_rejections=False`).
-        """
-        errors: list[str | dict] = []
-        for r in self.records:
-            if r.status not in REFUSED_STATUSES or r.message is None:
-                continue
-            if len(errors) < ROUTE_ERROR_LIMIT or (r.status == "rejected" and not cap_rejections):
-                errors.append(r.message)
+    def route_counts(self) -> dict:
+        """The batch route response: created, skipped (including rejected), updated, and the
+        reason of every refused record."""
         return {
             "created": self.count("created"),
             "skipped": self.count("skipped", "rejected"),
             "updated": self.count("updated"),
-            "errors": errors,
+            "errors": [r.message for r in self.records
+                       if r.status in REFUSED_STATUSES and r.message is not None],
         }
 
 

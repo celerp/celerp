@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import date
 
 import pytest
 
@@ -329,6 +330,129 @@ async def test_arrears_period_splits_effective_segments(owner_ui, session, monke
     assert [(li["quantity"], li["line_total"], li["service_start"], li["service_end"]) for li in march["line_items"]] == [
         (1, 32.26, "2026-03-01", "2026-03-10"), (3, 203.23, "2026-03-11", "2026-03-31")]
     assert march["total"] == 235.49
+
+
+@pytest.mark.parametrize("billed_first", [False, True])
+@pytest.mark.parametrize("order", [("A", "B"), ("B", "A")])
+async def test_seat_changes_bill_the_same_whichever_was_entered_first(owner_ui, session, monkeypatch, order, billed_first):
+    """A (100 a month) goes to 2 seats from 11 April and B (30) to 2 from 21 April. April is
+    A 166.67 and B 40, so 206.67, and May 260, whichever change is entered first and whether
+    April was billed before them or after. Billed before, the credit notes and invoices that
+    settle the changes each round to the cent, so April may differ by one."""
+    api = owner_ui.api
+    freeze_day(monkeypatch, "2026-04-01")
+    eid = await agreement(api, {}, start="2026-04-01", billing_timing="advance" if billed_first else "arrears",
+                          line_items=[dict(SEATS, description=d, quantity=1, unit_price=p, line_total=p)
+                                      for d, p in (("A", 100.0), ("B", 30.0))])
+    lines = {li["description"]: li["line_id"] for li in (await template(api, {}, eid))["line_items"]}
+    if billed_first:
+        assert (await generate_due(api, {}, eid)).status_code == 200
+    freeze_day(monkeypatch, "2026-04-05")
+    for name in order:
+        r = await _amend(api, eid, {"A": "2026-04-11", "B": "2026-04-21"}[name], {lines[name]: 2})
+        assert r.status_code == 200, r.text
+
+    async def net() -> float:
+        return round(sum(d["total"] * (-1 if d["doc_type"] == "credit_note" else 1)
+                         for d in await billed_docs(session, eid)), 2)
+
+    if not billed_first:
+        freeze_day(monkeypatch, "2026-05-01")
+        assert (await generate_due(api, {}, eid)).status_code == 200
+    april = await net()
+    assert abs(april - 206.67) <= (0.011 if billed_first else 0)
+    freeze_day(monkeypatch, "2026-05-01" if billed_first else "2026-06-01")
+    assert (await generate_due(api, {}, eid)).status_code == 200
+    assert round(await net() - april, 2) == 260.0
+
+
+async def _change_on_page(ui, eid: str, effective: str, typed: dict[str, int]):
+    """Open the agreement's page, type a new quantity for each line described in ``typed``, choose
+    the date and submit. The form's script posts each box that holds a value
+    (tests/test_browser/test_subscription_quantities_js.py)."""
+    from bs4 import BeautifulSoup
+    page = BeautifulSoup((await ui.get(f"/subscriptions/{eid}")).text, "html.parser")
+    form = page.select_one("form[data-quantities]")
+    boxes = {row.td.get_text(): row.select_one(".amend-qty") for row in form.select("tbody tr")}
+    for name, quantity in typed.items():
+        boxes[name]["value"] = str(quantity)
+    held = {box["data-line"]: box["value"] for box in boxes.values() if box.get("value")}
+    return await ui.post(form["hx-post"], data={
+        "effective": effective, "quantities": json.dumps(held), FIELD: form.select_one(f'[name="{FIELD}"]')["value"]})
+
+
+@pytest.mark.parametrize("changes, april, may", [
+    ([("2026-04-11", {"A": 2}), ("2026-04-21", {"B": 2})], 206.67, 260.0),
+    # A goes back to today's 1 seat from a later date: typing 1 is a change, and B stays at 2.
+    ([("2026-04-11", {"A": 2}), ("2026-04-21", {"B": 2}), ("2026-04-26", {"A": 1})], 190.0, 160.0),
+])
+async def test_scheduled_seat_changes_through_quantities_form(owner_ui, session, monkeypatch, changes, april, may):
+    """Changes planned one after another on the agreement's page, all on 5 April: a line left
+    empty keeps the changes already planned for it, and a line put back to today's quantity from
+    a later date goes back then. A costs 100 a month and B 30, 1 seat each until changed."""
+    api = owner_ui.api
+    freeze_day(monkeypatch, "2026-04-01")
+    eid = await agreement(api, {}, start="2026-04-01", billing_timing="arrears",
+                          line_items=[dict(SEATS, description=d, quantity=1, unit_price=p, line_total=p)
+                                      for d, p in (("A", 100.0), ("B", 30.0))])
+    freeze_day(monkeypatch, "2026-04-05")
+    for effective, typed in changes:
+        r = await _change_on_page(owner_ui, eid, effective, typed)
+        assert r.status_code == 204, r.text
+    billed = []
+    for day in ("2026-05-01", "2026-06-01"):
+        freeze_day(monkeypatch, day)
+        assert (await generate_due(api, {}, eid)).status_code == 200
+        billed.append(round(sum(d["total"] for d in await billed_docs(session, eid)), 2))
+    assert (billed[0], round(billed[1] - billed[0], 2)) == (april, may)
+
+
+async def test_quantities_form_with_nothing_typed_changes_nothing(owner_ui, monkeypatch):
+    """Submitted with every box empty, the form says what to enter and writes no change."""
+    from ui.i18n import t
+    freeze_day(monkeypatch, "2026-04-01")
+    eid = await agreement(owner_ui.api, {}, start="2026-04-01", line_items=[dict(SEATS)])
+    r = await _change_on_page(owner_ui, eid, "2026-04-11", {})
+    assert t("subscriptions.err_amend_none") in json.loads(r.headers["HX-Trigger"])["celerpToast"]["message"]
+    assert not (await template(owner_ui.api, {}, eid)).get("amendments")
+
+
+async def test_an_earlier_seat_change_stops_at_a_later_change_of_the_same_line(owner_ui, monkeypatch):
+    """5 seats from 21 April stay 5 when 2 seats from 11 April are entered afterwards."""
+    from celerp_subscriptions.billing import lines_on
+    api = owner_ui.api
+    freeze_day(monkeypatch, "2026-04-01")
+    eid = await agreement(api, {}, start="2026-04-01", billing_timing="arrears", line_items=[dict(SEATS)])
+    line = await _line_id(api, eid)
+    for effective, seats in (("2026-04-21", 5), ("2026-04-11", 2)):
+        assert (await _amend(api, eid, effective, {line: seats})).status_code == 200
+    state = await template(api, {}, eid)
+    assert [lines_on(state, date(2026, 4, d))[0]["quantity"] for d in (10, 11, 20, 21)] == [3, 2, 2, 5]
+
+
+@pytest.mark.parametrize("recorded, april, may", [(True, 100.0, 150.0), (False, 70.0, 60.0)])
+async def test_correcting_an_earlier_seat_change_keeps_a_later_one_of_the_same_quantity(
+        owner_ui, session, monkeypatch, recorded, april, may):
+    """5 seats at 30 from 21 April were entered on their own, so they stay 5 when 5 seats from
+    11 April are corrected to 2. A change stored without the lines it set (recorded False) is
+    known only by its quantity, and follows the correction."""
+    from celerp_subscriptions import billing
+    api = owner_ui.api
+    freeze_day(monkeypatch, "2026-04-01")
+    eid = await agreement(api, {}, start="2026-04-01", billing_timing="arrears",
+                          line_items=[dict(SEATS, unit_price=30.0, line_total=90.0)])
+    line = await _line_id(api, eid)
+    for effective, seats in (("2026-04-21", 5), ("2026-04-11", 5)):
+        assert (await _amend(api, eid, effective, {line: seats})).status_code == 200
+    if not recorded:
+        read = billing.amendments_of
+        monkeypatch.setattr(billing, "amendments_of", lambda state, **kw: [
+            {k: v for k, v in a.items() if k != "lines_set"} for a in read(state, **kw)])
+    assert (await _amend(api, eid, "2026-04-11", {line: 2})).status_code == 200
+    for today, total in (("2026-05-01", april), ("2026-06-01", may)):
+        freeze_day(monkeypatch, today)
+        assert (await generate_due(api, {}, eid)).status_code == 200
+        assert (await billed_docs(session, eid))[-1]["total"] == total
 
 
 async def test_invoice_snapshot_unchanged_after_amendment(owner_ui, session, monkeypatch):

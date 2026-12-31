@@ -17,7 +17,7 @@ from pathlib import Path
 import click
 
 from celerp.config import config_path as _config_path, read_config as _read_config, write_config as _write_config
-from celerp.db_url import sync_url as _sync_url
+from celerp.db_url import BUNDLED_ENV, sync_url as _sync_url
 from celerp.services.auth import MIN_PASSWORD_LENGTH, validate_password
 from celerp.json_text import SYNC_TEXT, dump_json
 
@@ -289,7 +289,7 @@ def _config_to_env(cfg: dict, root: Path | None = None) -> dict:
     # Tells the API a supervisor (`celerp start`) is there to carry out an update.
     env["CELERP_SUPERVISED"] = "1"
     # Module directories: a writable drop-in for imports FIRST (the importer
-    # installs into MODULE_DIR.split(",")[0]), then the read-only bundled
+    # installs into the first MODULE_DIR entry), then the read-only bundled
     # default (core) and premium (opt-in add-ons) trees. Keeping the writable
     # dir separate means a sideload never lands in default_modules/.
     from celerp.modules.loader import bundled_module_dirs, first_party_names, is_first_party, writable_module_dir
@@ -511,6 +511,7 @@ def ensure_database(cfg: dict, *, own: bool = False) -> None:
     # Re-derive the URI on every boot rather than trusting the stored one: the
     # unix-socket path lives under a runtime dir that a reboot can relocate.
     db["url"] = embedded_pg.ensure_cluster(config_dir, own=own)
+    os.environ[BUNDLED_ENV] = "1"
     bd = embedded_pg.bin_dir()
     if bd:
         cfg.setdefault("backup", {}).setdefault("pg_bin_dir", bd)
@@ -723,7 +724,7 @@ def _migrate_to_head(db_url: str) -> bool:
     System Recovery left the database to the server, so callers do not report it ready.
     """
     from celerp.services.backup_import import recovery_incomplete
-    if recovery_incomplete():
+    if recovery_incomplete(db_url):
         # The database is mid System Recovery: the server's startup recovery replaces
         # it and brings its schema to head, so a migration here would only run on
         # the half-replaced one.
@@ -960,6 +961,53 @@ def main() -> None:
     _run_active_release()
 
 
+def _setup_code_file(config_path: Path) -> Path:
+    return config_path.parent / "setup-code"
+
+
+def _setup_code_digest(code: str) -> str:
+    import hashlib
+
+    return hashlib.sha256(code.encode()).hexdigest()
+
+
+def _mint_setup_code(cfg: dict, config_path: Path) -> str:
+    """Save a new setup code and make `cfg` ask for it. The file is written first and the caller
+    saves `cfg` after, so no saved config ever asks for a code that was not kept."""
+    code = secrets.token_hex(16)
+    code_file = _setup_code_file(config_path)
+    code_file.parent.mkdir(parents=True, exist_ok=True)
+    code_file.write_text(code + "\n")
+    code_file.chmod(0o600)
+    cfg["auth"]["setup_code_hash"] = _setup_code_digest(code)
+    return code
+
+
+def _echo_setup_code(code: str, config_path: Path) -> None:
+    click.echo(
+        f"\nSetup code: {code}\n"
+        f"  Enter it on the first-admin page to claim this instance.\n"
+        f"  (also saved to {_setup_code_file(config_path)})\n"
+    )
+
+
+def _show_setup_code_again(config_path: Path) -> None:
+    """While nobody has claimed this install (its config still asks for the code), show the code,
+    replacing one that was lost or does not match."""
+    cfg = _read_config()
+    wanted = cfg.get("auth", {}).get("setup_code_hash")
+    if not wanted:
+        return
+    try:
+        code = _setup_code_file(config_path).read_text().strip()
+    except FileNotFoundError:
+        code = ""
+    if _setup_code_digest(code) != wanted:
+        code = _mint_setup_code(cfg, config_path)
+        _write_config(cfg)
+    _echo_setup_code(code, config_path)
+
+
 @main.command()
 @click.option("--db-url", default=None, help="PostgreSQL connection URL.")
 @click.option("--api-port", default=None, type=int, help="API server port (default 8000).")
@@ -994,7 +1042,8 @@ def init(db_url, api_port, ui_port, cloud_token, force, assume_yes, no_start, wa
 
     if config_path.exists() and not force:
         click.echo(f"Already initialized. Config: {config_path}")
-        click.echo("Run `celerp migrate` to apply updates, or `celerp init --force` to reconfigure.")
+        click.echo("Run `celerp migrate` to apply updates, or `celerp init --force` to erase all data and start again.")
+        _show_setup_code_again(config_path)
         return
 
     from celerp import embedded_pg
@@ -1071,18 +1120,13 @@ def init(db_url, api_port, ui_port, cloud_token, force, assume_yes, no_start, wa
     # The UI listens on every interface, so the first-admin page shouldn't be claimable
     # by whoever reaches it first. Mint a one-time setup code the operator must present.
     # Headless installs (a process manager runs `start`) also keep the API on loopback.
-    import hashlib
-    setup_code = secrets.token_hex(16)
-    cfg["auth"]["setup_code_hash"] = hashlib.sha256(setup_code.encode()).hexdigest()
     if no_start:
         cfg["server"]["headless"] = True
-
-    # Write config
+    setup_code = _mint_setup_code(cfg, config_path)
+    from celerp.config import settings as _settings
+    if "data_dir" not in _settings.model_fields_set:
+        cfg["data_folder"] = {"path": str(_settings.data_dir)}
     _write_config(cfg)
-
-    code_file = config_path.parent / "setup-code"
-    code_file.write_text(setup_code + "\n")
-    code_file.chmod(0o600)
 
     api_port_val = cfg["server"]["api_port"]
     ui_port_val = cfg["server"]["ui_port"]
@@ -1094,7 +1138,6 @@ def init(db_url, api_port, ui_port, cloud_token, force, assume_yes, no_start, wa
   Modules: none - choose an industry preset in the setup wizard
 """)
 
-    from celerp.config import settings as _settings
     from celerp.gateway.state import build_handoff_url as _handoff
     if _settings.star_cta_enabled:
         click.echo(
@@ -1102,25 +1145,26 @@ def init(db_url, api_port, ui_port, cloud_token, force, assume_yes, no_start, wa
             f"  Back us early: {_handoff('/github', medium='cli')}\n"
         )
 
-    click.echo(
-        f"\nSetup code: {setup_code}\n"
-        f"  Enter it on the first-admin page to claim this instance.\n"
-        f"  (also saved to {code_file})\n"
-    )
+    _echo_setup_code(setup_code, config_path)
     if no_start:
         click.echo("Setup complete. Start the servers with: celerp start")
         return
     _start(cfg)
 
 
-def _wait_ready(api: tuple, ui: tuple, timeout: float = 180.0) -> bool:
+# How long a start may take before it says once that it is still going.
+_STILL_STARTING_SECONDS = 180.0
+
+
+def _wait_ready(api: tuple, ui: tuple, timeout: float | None = None) -> bool:
     """Announce readiness in dependency order: the API when its port accepts
     connections, then one 'Celerp ready' line with the UI URL once BOTH ports
     do. The UI URL is the only one printed at all, because it is the only
-    address a user should visit. Returns False early when either process dies (the
-    supervisor loop reports the crash); after `timeout` prints a still-starting
-    note and returns False rather than blocking forever on a very slow machine.
-    True when both are accepting connections."""
+    address a user should visit. Waits for as long as both processes live, so a
+    slow start still ends with the link; a long one is told once that it is still
+    starting. Returns False when either process dies (the supervisor loop reports
+    the crash) or when ``timeout``, if given, runs out. True when both are
+    accepting connections."""
     import socket
 
     def _accepting(port: int) -> bool:
@@ -1132,27 +1176,25 @@ def _wait_ready(api: tuple, ui: tuple, timeout: float = 180.0) -> bool:
 
     api_proc, api_port = api
     ui_proc, ui_port = ui
-    api_ready = ui_ready = False
-    deadline = time.time() + timeout
-    while not (api_ready and ui_ready) and time.time() < deadline:
+    api_ready = noted = False
+    started = time.monotonic()
+    while timeout is None or time.monotonic() - started < timeout:
         if api_proc.poll() is not None or ui_proc.poll() is not None:
             return False  # crashed; supervisor loop reports it
         if not api_ready and _accepting(api_port):
             api_ready = True
             click.echo(f"  ✓ API ready (internal service, port {api_port})")
-        if api_ready and not ui_ready and _accepting(ui_port):
-            ui_ready = True
+        if api_ready and _accepting(ui_port):
             click.echo(
                 f"  ✓ Celerp ready → http://localhost:{ui_port}"
                 "  (open this link in your browser)"
             )
-        if not (api_ready and ui_ready):
-            time.sleep(0.3)
-    if not api_ready:
-        click.echo(f"  … the API is still starting on port {api_port}, hang tight.")
-    if not ui_ready:
-        click.echo(f"  … the UI is still starting on port {ui_port}, hang tight.")
-    return api_ready and ui_ready
+            return True
+        if not noted and time.monotonic() - started >= _STILL_STARTING_SECONDS:
+            noted = True
+            click.echo("  … Celerp is still starting, hang tight. The link appears here when it is ready.")
+        time.sleep(0.3)
+    return False
 
 
 def _spawn_server(app: str, host: str, env: dict, port: int) -> subprocess.Popen:
@@ -1244,6 +1286,30 @@ def _exit_if_rollback_failed(result: dict | None) -> None:
         sys.exit(1)
 
 
+def _settle_data_dir() -> None:
+    """Say which data folder is in use, and keep one an earlier version made in the folder
+    Celerp is started from for every later start. Files left in another folder are named."""
+    from celerp import config
+
+    used = config.settings.data_dir
+    click.echo(f"Data folder: {used}")
+    if "data_dir" in config.settings.model_fields_set:
+        return  # named by the environment
+    own, configured, here = config.own_data_dir(), config.configured_data_dir(), Path("data").absolute()
+    if used not in (own, configured):
+        try:
+            config._update_config(lambda cfg: cfg.update(data_folder={"path": str(used)}))
+        except OSError:
+            pass  # a start from this folder finds it again
+    elif not configured:
+        click.echo("  If attachments or added modules are missing, start Celerp once from the folder "
+                   "you started it from before. It will then keep using the files there.")
+    for other in {own, here} - {used}:
+        if any(not (used / name).exists() for name in config.stored_files(other)):
+            click.echo(f"  Files in {other} are not in use. To use them, stop Celerp and copy them into "
+                       "the data folder without replacing any.")
+
+
 def _start(cfg: dict) -> None:
     """Launch API and UI servers and block until one exits or Ctrl+C.
 
@@ -1275,6 +1341,7 @@ def _start(cfg: dict) -> None:
     signal.signal(signal.SIGTERM, _stop)
     release_lock = _hold_update_lock("start")
     try:
+        _settle_data_dir()
         ensure_database(cfg, own=True)
         _supervise(cfg, release_lock)
     finally:
@@ -1539,24 +1606,6 @@ def status():
 
 
 @main.command()
-def demo():
-    """Seed the database with demo data."""
-    cfg = _read_config()
-    if not cfg:
-        click.echo("Not initialized. Run `celerp init` first.", err=True)
-        sys.exit(1)
-    ensure_database(cfg)
-    env = _config_to_env(cfg)
-    pkg_root = Path(__file__).parent.parent
-    script = pkg_root / "scripts" / "seed_demo.py"
-    if not script.exists():
-        click.echo(f"Demo script not found at {script}", err=True)
-        sys.exit(1)
-    result = subprocess.run([sys.executable, str(script)], env=env)
-    sys.exit(result.returncode)
-
-
-@main.command()
 def upgrade():
     """Upgrade Celerp to the latest version and run migrations.
 
@@ -1672,6 +1721,7 @@ def module_install(names: tuple[str, ...]) -> None:
         click.echo("Not initialized. Run `celerp init` first.", err=True)
         sys.exit(1)
 
+    os.environ["MODULE_DIR"] = _config_to_env(cfg)["MODULE_DIR"]
     ensure_database(cfg)
     from celerp.migrations.compatibility import mutating_scope
     db_url = cfg["database"]["url"]
@@ -1695,23 +1745,20 @@ def module_install(names: tuple[str, ...]) -> None:
 
 @module.command("list")
 def module_list() -> None:
-    """List installed, enabled, and available modules."""
+    """List the installed modules and whether each is enabled."""
     cfg = _read_config()
     if not cfg:
         click.echo("Not initialized. Run `celerp init` first.", err=True)
         sys.exit(1)
 
+    from celerp.modules.loader import installed_packages, is_core_folded
+    os.environ["MODULE_DIR"] = _config_to_env(cfg)["MODULE_DIR"]
     enabled: set[str] = set(cfg.get("modules", {}).get("enabled", []))
-    _pkg_root = Path(__file__).parent.parent
-    module_dir = _pkg_root / "default_modules"
-    available = sorted(
-        p.name for p in module_dir.iterdir()
-        if p.is_dir() and (p / "__init__.py").exists()
-    ) if module_dir.exists() else []
+    installed = {p.name: p.name in enabled or is_core_folded(p.name) for p in installed_packages()}
 
     click.echo(f"{'Module':<30} {'Status':<12}")
     click.echo("-" * 44)
-    for name in available:
-        status = "enabled" if name in enabled else "disabled"
-        click.echo(f"{name:<30} {status:<12}")
-    click.echo(f"\n{len(enabled)} enabled, {len(available) - len(enabled)} disabled, {len(available)} total available")
+    for name, on in sorted(installed.items()):
+        click.echo(f"{name:<30} {'enabled' if on else 'disabled':<12}")
+    on_count = sum(installed.values())
+    click.echo(f"\n{on_count} enabled, {len(installed) - on_count} disabled, {len(installed)} installed")

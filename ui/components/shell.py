@@ -13,6 +13,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 from fasthtml.common import *
 
 from celerp.services.update import CARD_REASONS, PIP_BLOCKERS, REASON_CODES, reason_key
+from ui.assets import static_url
 from ui.config import COOKIE_NAME, get_role
 from ui.i18n import t, get_lang, language_options, may_take, refusal_text, try_again_pattern
 from ui.components.doc_money import DOC_MONEY_JS
@@ -22,29 +23,36 @@ from ui.components.branding import favicon_links, logo
 from ui.components.preview_confirm import preview_confirm_script
 from ui.components.table import searchable_select
 
-# Cache-bust static assets by hashing app.css content
-def _css_version() -> str:
-    try:
-        path = os.path.join(os.path.dirname(__file__), "..", "static", "app.css")
-        with open(path, "rb") as f:
-            return hashlib.md5(f.read()).hexdigest()[:8]
-    except Exception:
-        return "1"
-
-_CSS_VER = _css_version()
-
 # Idle auto-logout: after N minutes with no user interaction, send the browser to /logout. The
 # effective minutes are decided per render by effective_idle_logout_minutes() so the timer is on only
 # when the installation is exposed as a server (no token-TTL surgery); an active user's interactions
-# keep resetting it, and 0 minutes renders a no-op. _idle_logout_script() gives the script the
+# in any tab of the browser keep it running, as the sign-out ends the session of them all, and 0
+# minutes renders a no-op. _idle_logout_script() gives the script the
 # timeout in milliseconds as its data-cfg value.
 _IDLE_LOGOUT_JS = """
 (function(){
   var IDLE_MS = JSON.parse(document.currentScript.dataset.cfg);
   if (IDLE_MS <= 0) return;
-  var t;
+  var KEY = 'celerp:last-activity', last = 0, shared = 0;
   function out(){ celerpGo('/logout?reason=idle&next=' + encodeURIComponent(location.pathname + location.search)); }
-  function reset(){ clearTimeout(t); t = setTimeout(out, IDLE_MS); }
+  function reset(){
+    // A page that only shows its result has no session of its own to keep in use.
+    if (celerpKeeping() === 'answered') return;
+    last = Date.now();
+    if (Math.abs(last - shared) < 1000) return;
+    shared = last;
+    try { localStorage.setItem(KEY, String(last)); } catch(_) {}
+  }
+  function check(){
+    // A page waiting for a System Recovery counts as in use, for every tab of the browser.
+    if (celerpPageKept()) reset();
+    var now = Date.now(), other = 0;
+    try { other = Number(localStorage.getItem(KEY)) || 0; } catch(_) {}
+    // A time ahead of the clock (the clock was set back) is no activity.
+    var left = Math.max(last > now ? 0 : last, other > now ? 0 : other) + IDLE_MS - now;
+    if (left <= 0) out();
+    setTimeout(check, left > 0 ? left : IDLE_MS);
+  }
   // capture:true so scroll counts as activity: scroll events do not bubble, so a
   // document listener only sees them in the capture phase. Without it, scrolling an
   // inner overflow container (e.g. the reconciliation line panels) never resets the
@@ -54,6 +62,7 @@ _IDLE_LOGOUT_JS = """
   });
   document.addEventListener('htmx:afterRequest', reset);
   reset();
+  check();
 })();
 """
 
@@ -126,10 +135,55 @@ function celerpFetch(url, opts) {
   return fetch(url, opts).then(function(r) {
     var to = r.headers.get('HX-Redirect');
     if (!to) return r;
+    // Its toast is shown on the page that opens.
+    try {
+      var toast = JSON.parse(r.headers.get('HX-Trigger') || '{}').celerpToast;
+      if (toast) _celerpKeepToast(toast);
+    } catch (e) {}
     celerpGo(to);
     return new Promise(function() {});
   });
 }
+// From the moment a System Recovery request is sent until its answer is on the page, nothing
+// else leaves the page (celerpKeepPage). An answer that ended every session stays until the
+// person follows its sign-in link; after any other answer the page is as before.
+function _isRecoveryRequest(e) {
+  var c = e.detail.requestConfig;
+  return !!c && c.verb === 'post' && (['/backup/import', '/backup/import/continue'].indexOf(c.path) >= 0
+                                      || c.path.indexOf('/backup/restore/') === 0);
+}
+function _recoveryAnswered(e) {
+  var xhr = e.detail.xhr;
+  var ended = xhr && xhr.getResponseHeader('X-Session-Ended');
+  celerpKeepPage(ended ? 'answered' : '');
+  var banner = ended && document.getElementById('backup-progress-banner');
+  if (banner) banner.style.display = 'none';
+}
+// One recovery at a time: another one asked for while the page waits is not sent.
+document.addEventListener('htmx:beforeRequest', function(e) {
+  if (!_isRecoveryRequest(e) || celerpKeeping() !== 'waiting') return;
+  e.preventDefault();
+  celerpToast(window.__shellI18n.recoveryRunning, 'error');
+});
+document.addEventListener('htmx:beforeSend', function(e) {
+  if (_isRecoveryRequest(e)) celerpKeepPage('waiting');
+});
+document.addEventListener('htmx:beforeOnLoad', function(e) {
+  if (_isRecoveryRequest(e)) { _recoveryAnswered(e); return; }
+  // htmx follows these itself, whichever request they answer.
+  var xhr = e.detail.xhr;
+  var leaves = ['HX-Redirect', 'HX-Refresh', 'HX-Location'].some(function(h) { return xhr.getResponseHeader(h); });
+  if (leaves && celerpPageKept(e.detail.requestConfig.triggeringEvent)) e.preventDefault();
+});
+// Also sent when no answer came: the connection was lost, or the request was stopped.
+document.addEventListener('htmx:afterRequest', function(e) {
+  if (!_isRecoveryRequest(e)) return;
+  _recoveryAnswered(e);
+  // The answer sits below the button that asked for it, so a short window would not show it.
+  // With no answer, what stands there belongs to the attempt before.
+  var answer = document.getElementById('backup-flash');
+  if (e.detail.xhr.status && answer && answer.textContent) answer.scrollIntoView({block: 'nearest'});
+});
 // Post one line action for the chosen rows (their .li-select checkboxes) as ONE request.
 // Each row is named by its line id. ``fields`` are extra [name, value] pairs. The request carries
 // the operation key the page was rendered with, so the same action sent again after a lost
@@ -305,10 +359,19 @@ function celerpConfirm(question) {
     actions.lastChild.focus();
   });
 }
+function _restoreSelect(select) {
+  Array.prototype.forEach.call(select.options, function(o) { o.selected = o.defaultSelected; });
+}
+// A dropdown that runs what is picked asks the picked option's own question (data-confirm).
 document.addEventListener('htmx:confirm', function(e) {
-  if (!e.detail.question || e.defaultPrevented) return;
+  var elt = e.detail.elt, picked = elt.tagName === 'SELECT' && elt.selectedOptions[0];
+  var question = e.detail.question || (picked && picked.dataset.confirm);
+  if (!question || e.defaultPrevented) return;
   e.preventDefault();
-  celerpConfirm(e.detail.question).then(function(yes) { if (yes) e.detail.issueRequest(true); });
+  celerpConfirm(question).then(function(yes) {
+    if (yes) e.detail.issueRequest(true);
+    else if (picked) _restoreSelect(elt);
+  });
 });
 function celerpToast(message, type, persist, action) {
   var container = document.getElementById('toast-container');
@@ -348,7 +411,9 @@ function _celerpKeepToast(toast) {
 }
 // A toast reports the last action. The user's next action answers for itself, so the
 // toasts that would otherwise linger beside its answer step aside; persistent ones stay.
+// A request that is not sent gets no answer: the toast saying why stays.
 document.addEventListener('htmx:beforeRequest', function(e) {
+  if (e.defaultPrevented) return;
   var cause = e.detail.requestConfig && e.detail.requestConfig.triggeringEvent;
   if (!cause || (cause.type !== 'click' && cause.type !== 'submit')) return;
   document.querySelectorAll('#toast-container .toast:not(.toast--persist)').forEach(_dismissToast);
@@ -370,7 +435,7 @@ document.addEventListener('htmx:afterRequest', function(e) {
       // A refused change made in an always-open control shows the saved value again
       var elt = e.detail.elt;
       if (elt && elt.tagName === 'SELECT') {
-        Array.prototype.forEach.call(elt.options, function(o) { o.selected = o.defaultSelected; });
+        _restoreSelect(elt);
       } else if (elt && (elt.type === 'checkbox' || elt.type === 'radio')) {
         elt.checked = elt.defaultChecked;
       } else if (elt && (elt.tagName === 'INPUT' || elt.tagName === 'TEXTAREA')) {
@@ -582,6 +647,9 @@ function placeFieldPopup(panel, anchor, limit) {
   panel.style.bottom=up?(vh-r.top+2)+'px':'auto';
   panel.style.left=Math.max(gap,Math.min(r.left,vw-gap-panel.offsetWidth))+'px';
 }
+// Text typed in a box when its "search wider" option was picked: the server sends the box
+// again with the wider list, and initCombobox searches that list for the same text.
+var comboScopeSearch = null;
 function initCombobox(wrap) {
   var input = wrap.querySelector('.combobox-input');
   var list = wrap.querySelector('.combobox-list');
@@ -687,7 +755,12 @@ function initCombobox(wrap) {
       var haystack = (opt.dataset.search || opt.textContent).toLowerCase();
       var match = haystack.includes(lower);
       opt.style.display = match ? '' : 'none';
+      // A hidden option keeps no arrow-key focus, so Enter never picks it.
       if (match) visible++;
+      else if (opt.classList.contains('focused')) {
+        opt.classList.remove('focused');
+        input.removeAttribute('aria-activedescendant');
+      }
     });
     var empty = list.querySelector('.combobox-option--empty');
     if (empty) empty.style.display = visible === 0 ? '' : 'none';
@@ -764,11 +837,13 @@ function initCombobox(wrap) {
       toggleOpt(opt, val, label);
       return;
     }
-    // Show human-readable label in the visible input; store actual value in hidden
-    input.value = label;
+    if (val.indexOf('__scope__') === 0) comboScopeSearch = {name: fieldName, text: input.value};
+    // Show human-readable label in the visible input; store actual value in hidden. The
+    // empty choice shows as the placeholder, as the server renders it.
+    input.value = val ? label : '';
     if (hidden) hidden.value = val;
     committedValue = val;
-    committedLabel = label;
+    committedLabel = input.value;
     updateRecordLink();
     list.classList.remove('open');
     currentOpts().forEach(function(o) { o.classList.remove('focused'); });
@@ -862,10 +937,19 @@ function initCombobox(wrap) {
     if (isMulti) input.value = '';
     filterOpts('');
     showList();
+    selectPicked();
+  }
+  // On a fixed list the field shows the pick, not text to edit: select it, so typing
+  // replaces it. A mouse click clears a selection made on focus, so the click selects too.
+  function selectPicked() {
+    if (!isMulti && !allowCustom && input.value === committedLabel) input.select();
   }
   input.addEventListener('focus', openList);
   // A click on the field after Esc closed it opens it again; focus alone would not.
-  input.addEventListener('click', function() { if (!list.classList.contains('open')) openList(); });
+  input.addEventListener('click', function() {
+    if (list.classList.contains('open')) selectPicked();
+    else openList();
+  });
   input.addEventListener('input', function() {
     clearPickNote();
     if (isServerSearch) {
@@ -951,6 +1035,14 @@ function initCombobox(wrap) {
     wrap.addEventListener('htmx:afterSwap', function(e) {
       if (e.target === list) markSelected();
     });
+  }
+  if (comboScopeSearch && comboScopeSearch.name === fieldName) {
+    var typed = comboScopeSearch.text;
+    comboScopeSearch = null;
+    input.focus();
+    input.value = typed;
+    filterOpts(typed);
+    showList();
   }
 }
 document.addEventListener('DOMContentLoaded', function() {
@@ -1167,8 +1259,8 @@ document.addEventListener('DOMContentLoaded', function() {
 _HEALTH_BANNER_HTML = Div(
     Span("", cls="sys-health-banner__msg"),
     Button(
-        "x",
-        cls="sys-health-banner__dismiss",
+        "×",
+        cls="toast__close",
         type="button",
         onclick="this.parentElement.style.display='none'",
     ),
@@ -1255,7 +1347,8 @@ _BACKUP_BANNER_JS = """
   document.addEventListener('DOMContentLoaded', function() {
     var poller = window.celerpPoll('backup', '/backup/active', function(d) {
       var b = document.getElementById('backup-progress-banner');
-      if (!b) return;
+      // After a System Recovery ended the session, a poll says nothing about this page.
+      if (!b || celerpKeeping() === 'answered') return;
       // On an error/unknown state (or a request failure, d === null) hold the
       // banner's last known state and mark it as stale; never flip to inactive on
       // a failed poll, which would read as a false "no backup running".
@@ -1310,7 +1403,7 @@ function _notifItem(n) {
   var label = window.__shellI18n.markAsRead;
   return celerpNode('div', {'class': cls, 'data-id': n.id}, [
     content,
-    celerpNode('button', {'class': 'notif-item__dismiss', type: 'button', title: label, 'aria-label': label}, ['\u00d7'])]);
+    celerpNode('button', {'class': 'notif-item__dismiss', type: 'button', 'aria-label': label}, ['\u00d7'])]);
 }
 
 // A found app update is worth one bell count so the user notices it on the
@@ -1319,19 +1412,24 @@ function _notifItem(n) {
 window._celerpUpdateLit = window._celerpUpdateLit || false;
 window._lastNotifData = window._lastNotifData || { items: [], unread_count: 0 };
 
+// The count is painted once the inbox has answered. Until then the page shows the last
+// page's count, so the badge does not blink on every page.
+window._notifsAnswered = window._notifsAnswered || false;
+
+function _paintBadge(badge, count) {
+  badge.textContent = count > 99 ? '99+' : count;
+  badge.style.display = count > 0 ? '' : 'none';
+}
+
 function _renderNotifs(data) {
   if (data) window._lastNotifData = data;
   data = window._lastNotifData;
   var badge = document.getElementById('notif-badge');
   var list = document.getElementById('notif-list');
-  var count = (data.unread_count || 0) + (window._celerpUpdateLit ? 1 : 0);
-  if (badge) {
-    if (count > 0) {
-      badge.textContent = count > 99 ? '99+' : count;
-      badge.style.display = '';
-    } else {
-      badge.style.display = 'none';
-    }
+  if (badge && window._notifsAnswered) {
+    var count = (data.unread_count || 0) + (window._celerpUpdateLit ? 1 : 0);
+    _paintBadge(badge, count);
+    try { sessionStorage.setItem('celerp_bell_count', count); } catch (e) {}
   }
   if (list) {
     if (!data.items || data.items.length === 0) {
@@ -1353,7 +1451,7 @@ window.celerpSetUpdateBell = function(lit) {
 window._loadNotifs = function() {
   return fetch('/notifications?unread_only=true')
     .then(function(r) { return r.json(); })
-    .then(_renderNotifs)
+    .then(function(data) { window._notifsAnswered = true; _renderNotifs(data); })
     .catch(function() {});
 };
 
@@ -1384,6 +1482,7 @@ document.addEventListener('DOMContentLoaded', function() {
   var panel = document.getElementById('notif-panel');
   var list = document.getElementById('notif-list');
   if (!badge || !panel) return;
+  try { if (!window._notifsAnswered) _paintBadge(badge, +sessionStorage.getItem('celerp_bell_count') || 0); } catch (e) {}
 
   var NOTIF_FLOOR_MS = 60000;   // cap opportunistic refreshes to ~1/min
   var lastNotifFetch = 0;
@@ -1416,6 +1515,7 @@ document.addEventListener('DOMContentLoaded', function() {
   // SSE for real-time updates (muxed: notifications + session-watch)
   (function initEventStream() {
     if (typeof EventSource === 'undefined') return;
+    // The browser reopens a stream that ends, so a page kept for now is told again later.
     var es = new EventSource('/events/stream');
 
     es.addEventListener('notification', function(e) {
@@ -1437,6 +1537,7 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 
     es.addEventListener('evicted', function(e) {
+      if (celerpPageKept()) return;
       es.close();
       try {
         var data = JSON.parse(e.data || '{}');
@@ -1449,12 +1550,18 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 
     es.addEventListener('drain', function(e) {
+      if (celerpPageKept()) return;
       es.close();
       celerpGo('/login?reason=expired');
     });
 
     es.onerror = function() {
-      // Auto-reconnect is built into EventSource
+      // The browser reconnects by itself, except after an answer that is no stream: Celerp
+      // was unavailable, or the session has ended, which a request of the page finds out.
+      if (es.readyState !== EventSource.CLOSED) return;
+      setTimeout(function() {
+        celerpFetch('/notifications?limit=1').catch(function() {}).then(initEventStream);
+      }, 3000);
     };
   })();
 
@@ -1486,14 +1593,23 @@ document.addEventListener('DOMContentLoaded', function() {
   if (langHidden) {
     langHidden.addEventListener('change', function() {
       document.cookie = 'celerp_lang=' + langHidden.value + ';path=/;max-age=' + (86400 * 365) + ';samesite=lax';
-      window.location.reload();
+      celerpReload();
     });
   }
 
-  /* ── Update status card ───────────────────────────────────────────── */
+});
+"""
+
+# The update status card, on the pages with the notifications panel and in the notice on the
+# first setup pages (update_notice).
+_UPDATE_CARD_JS = """
+document.addEventListener('DOMContentLoaded', function() {
   function initUpdateCard() {
     var card = document.getElementById('update-status-card');
     if (!card) return;
+    // On a setup page only the desktop app reports updates: nobody is signed in there.
+    var notice = card.closest('.update-notice');
+    if (notice && !window.celerp) return;
 
     var versionEl = card.querySelector('.update-card__version');
     var stateEl = card.querySelector('.update-card__state');
@@ -1590,6 +1706,11 @@ document.addEventListener('DOMContentLoaded', function() {
         setInstallerLink(s.status === 'error' ? s.releaseUrl : '');
         setHelpLink(s.status === 'error' && s.failure === 'verify');
         setLog(s.log);
+        if (notice) {
+          // Once shown it stays, so an install that fails says so there.
+          if (s.status === 'downloaded') notice.hidden = false;
+          return;
+        }
         window.celerpSetUpdateBell(s.status === 'downloading' || s.status === 'downloaded'
                                    || (s.status === 'error' && s.downloadFailed));
       }
@@ -1726,7 +1847,7 @@ document.addEventListener('DOMContentLoaded', function() {
           setTimeout(function() {
             load('GET', '/system/update').then(function(s) {
               var r = s.last_result;
-              if (!s.installing && r && r.to === target && r.at !== before) { window.location.reload(); return; }
+              if (!s.installing && r && r.to === target && r.at !== before) { celerpReload(); return; }
               poll();
             }).catch(poll);
           }, 3000);
@@ -2286,8 +2407,8 @@ def _update_text_key(key: str) -> str:
 def _shell_js_i18n(lang: str = "en") -> dict:
     """Translated strings the static JS bundle needs (R2): resolved here at render
     time and handed to the client as a single config object, never spliced into
-    the JS source. Read by _CLIENT_JS, _NOTIFICATION_JS, _STAR_CTA_JS and
-    _LIST_HINT_JS; the config is injected by client_scripts, before any of them."""
+    the JS source. Read by _CLIENT_JS, _NOTIFICATION_JS, _UPDATE_CARD_JS,
+    _STAR_CTA_JS and _LIST_HINT_JS; the config is injected by client_scripts, before any of them."""
     return {
         "copied": t("shell.copied", lang),
         "comboPickOrAdd": t("shell.combo_pick_or_add", lang),
@@ -2326,6 +2447,7 @@ def _shell_js_i18n(lang: str = "en") -> dict:
         "demoHint": t("shell.demo_hint", lang),
         "close": t("btn.close", lang),
         "tryAgain": t("btn.try_again", lang),
+        "recoveryRunning": t("error.recovery_running", lang),
     }
 
 
@@ -2399,9 +2521,9 @@ def client_scripts(lang: str = "en", request=None) -> list:
     pattern is a separate script the browser caches, so pages stay small."""
     config = {**_shell_js_i18n(lang), "tryAgainHref": try_again_address(request)}
     return [
-        Script(src="/static/htmx.min.js"),
-        Script(src="/static/celerp-dom.js"),
-        Script(src="/static/celerp-page.js"),
+        Script(src=static_url("htmx.min.js")),
+        Script(src=static_url("celerp-dom.js")),
+        Script(src=static_url("celerp-page.js")),
         Script("window.__shellI18n = JSON.parse(document.currentScript.dataset.cfg);", data_cfg=js_value(config)),
         Script(src=_try_again_script_src(lang)),
         Script(_CLIENT_JS),
@@ -2469,7 +2591,7 @@ def _shell_document(*content, nav: FT, title: str = "Celerp", companies: list[di
         Meta(name="viewport", content="width=device-width, initial-scale=1"),
         Title(title),
         *favicon_links(),
-        Link(rel="stylesheet", href=f"/static/app.css?v={_CSS_VER}"),
+        Link(rel="stylesheet", href=static_url("app.css")),
         *client_scripts(lang, request),
         Script(ESC_BLURS_FIELD),
         preview_confirm_script(),
@@ -2479,6 +2601,7 @@ def _shell_document(*content, nav: FT, title: str = "Celerp", companies: list[di
         Script(_POLL_CONTROLLER_JS),
         Script(_BACKUP_BANNER_JS),
         Script(_NOTIFICATION_JS),
+        Script(_UPDATE_CARD_JS),
         Script(_USER_MENU_JS),
         Script(_BUG_LINK_JS),
         Script(_STAR_CTA_JS),
@@ -2666,6 +2789,21 @@ def search_help(lang: str = "en", panel_id: str = "global-search-help-panel") ->
     )
 
 
+def relay_dot(info: dict, lang: str = "en") -> FT:
+    """The dot beside the email: whether remote access is connected, as its title and its name."""
+    public_url = info.get("public_url") or ""
+    if info.get("connected") and public_url:
+        title, href, target = f"{t('msg.relay_connected', lang)}: {public_url}", public_url, "_blank"
+    else:
+        title, href, target = t("msg.relay_not_connected", lang), "/settings/cloud", "_self"
+    state = "on" if info.get("connected") else "off"
+    return Span(
+        A(Span(cls=f"relay-dot relay-dot--{state}"), href=safe_url(href), target=target, title=title,
+          aria_label=title, cls="relay-dot-link", onclick="event.stopPropagation()"),
+        id="relay-dot-wrap",
+    )
+
+
 def _topbar(companies: list[dict], lang: str = "en", user_email: str | None = None, relay_info: dict | None = None, help_path: str | None = None) -> FT:
     """Top bar with hamburger toggle, global search, and optional company switcher."""
     parts: list[FT] = [
@@ -2688,15 +2826,18 @@ def _topbar(companies: list[dict], lang: str = "en", user_email: str | None = No
             cls="global-search-wrap",
         ),
     ]
-    # Help for this page: lazy-loaded like the company switcher, for the page it sits on.
+    # Help for this page: lazy-loaded like the company switcher, for the page it sits on. Until
+    # it arrives, a link to all of Help holds its place, so the top bar does not move.
     parts.append(
         Div(
+            A(t("help.title", lang), href="/help", cls="topbar-help__btn"),
             id="topbar-help",
             hx_get="/help/for-page",
             hx_vals=json.dumps({"path": help_path}) if help_path else "js:{path: location.pathname + location.search}",
             hx_trigger="load",
             hx_swap="outerHTML",
             data_quiet_error="1",
+            cls="topbar-help",
         ),
     )
     # Company switcher — lazy-loaded so it appears on every page without
@@ -2739,55 +2880,7 @@ def _topbar(companies: list[dict], lang: str = "en", user_email: str | None = No
                 Div(id="notif-list", cls="notif-panel__list"),
                 Button(t("btn.mark_all_read"), cls="notif-panel__mark-all", type="button",
                        onclick="markAllNotifRead()"),
-                Div(
-                    Div(
-                        Span("", cls="update-card__version"),
-                        Span("", cls="update-card__state"),
-                        cls="update-card__info",
-                    ),
-                    Div(
-                        # Progress bar (hidden until download starts)
-                        Div(
-                            Div(cls="update-card__progress-fill"),
-                            cls="update-card__progress-bar",
-                            style="display:none;",
-                        ),
-                        # Scrolling log (hidden until first log line)
-                        Pre(cls="update-card__log", style="display:none;"),
-                        # Shown when an update fails, linking that version's release page.
-                        A(t("btn.download_installer"), href="https://github.com/celerp/celerp/releases/latest",
-                          target="_blank", rel="noopener noreferrer", cls="update-card__installer-link",
-                          style="display:none;"),
-                        # Shown instead when the download failed its security check.
-                        A(t("shell.update_get_help"), href="https://github.com/celerp/celerp/issues",
-                          target="_blank", rel="noopener noreferrer", cls="update-card__help-link",
-                          style="display:none;"),
-                        Button(t("btn.check_for_updates"), cls="update-card__check-btn", type="button"),
-                        Span("", cls="update-card__release"),
-                        Button(t("btn.restart_to_install"), cls="update-card__restart-btn", type="button",
-                               data_confirm=t(_update_text_key("shell.update_restart_confirm")),
-                               style="display:none;"),
-                        Label(
-                            Input(type="checkbox", cls="update-card__auto-input"),
-                            Span(t("shell.update_auto_label")),
-                            cls="update-card__auto",
-                            style="display:none;",
-                        ),
-                        Div(
-                            Code("pip install --upgrade celerp", cls="update-card__cmd"),
-                            Button(t("btn.copy"), cls="update-card__copy-btn", type="button"),
-                            cls="update-card__upgrade-cmd",
-                            # The pip command is shown for these reasons only.
-                            data_reasons=" ".join(("unsupervised", *PIP_BLOCKERS)),
-                            style="display:none;",
-                        ),
-                        A(t("msg.releases"), href="https://github.com/celerp/celerp/releases",
-                          target="_blank", rel="noopener noreferrer", cls="update-card__releases-link"),
-                        cls="update-card__actions",
-                    ),
-                    id="update-status-card",
-                    cls="update-status-card",
-                ),
+                _update_card(),
                 id="notif-panel",
                 cls="notif-panel",
                 style="display:none;",
@@ -2797,28 +2890,12 @@ def _topbar(companies: list[dict], lang: str = "en", user_email: str | None = No
     )
     # User email + relay indicator + logout dropdown
     if user_email:
-        relay_known = relay_info is not None
-        _ri = relay_info or {}
-        connected = bool(_ri.get("connected"))
-        public_url = _ri.get("public_url") or ""
-        dot_cls = "relay-dot relay-dot--on" if connected else "relay-dot relay-dot--off"
-        if connected and public_url:
-            dot_title = f"{t('msg.relay_connected', lang)}: {public_url}"
-            dot_href = public_url
-            dot_target = "_blank"
+        if relay_info is not None:
+            dot = relay_dot(relay_info, lang)
         else:
-            dot_title = t("msg.relay_not_connected", lang)
-            dot_href = "/settings/cloud"
-            dot_target = "_self"
-        if relay_known:
-            relay_dot = Span(
-                A(Span(cls=dot_cls, title=dot_title), href=safe_url(dot_href), target=dot_target,
-                  cls="relay-dot-link", onclick="event.stopPropagation()"),
-                id="relay-dot-wrap",
-            )
-        else:
-            relay_dot = Span(
-                Span(cls="relay-dot relay-dot--off", title=""),
+            # Not known yet: a neutral dot, never the red of "not connected".
+            dot = Span(
+                Span(cls="relay-dot"),
                 id="relay-dot-wrap",
                 hx_get="/topbar-relay-status",
                 hx_trigger="load",
@@ -2871,7 +2948,7 @@ def _topbar(companies: list[dict], lang: str = "en", user_email: str | None = No
                     style="display:none;",
                 ),
                 # Relay dot — separate element to the right of the email pill
-                relay_dot,
+                dot,
                 cls="user-menu",
             )
         )
@@ -2919,6 +2996,11 @@ _USER_MENU_JS = """
     if (panel && !e.target.closest('.user-menu')) {
       panel.style.display = 'none';
     }
+    /* On a narrow screen the menu button opens the side menu; a click outside the menu closes it. */
+    var menu = document.querySelector('.sidebar');
+    if (menu && !menu.contains(e.target)) {
+      menu.classList.toggle('sidebar--open', !!e.target.closest('.sidebar-toggle') && !menu.classList.contains('sidebar--open'));
+    }
   });
 })();
 """
@@ -2949,9 +3031,13 @@ _SIDEBAR_JS = """
       });
     }
   });
-  /* Mobile hamburger */
-  var btn = document.querySelector('.sidebar-toggle');
-  if (btn && sb) btn.addEventListener('click', function() { sb.classList.toggle('sidebar--open'); });
+  /* The menu stays where the person left it from one page to the next. */
+  if (sb) {
+    try { sb.scrollTop = +sessionStorage.getItem('celerp_sidebar_scroll') || 0; } catch (e) {}
+    window.addEventListener('pagehide', function() {
+      try { sessionStorage.setItem('celerp_sidebar_scroll', sb.scrollTop); } catch (e) {}
+    });
+  }
   /* Bring the active nav item into view when its group sits below the fold on a short viewport.
      Adjusts only the sidebar's own scroll (never the window), and only when off-screen. */
   var activeLink = sb && sb.querySelector('.nav-link--active');
@@ -3202,6 +3288,70 @@ def _sidebar(active: str, lang: str = "en", role: str = "owner", request=None, s
     )
 
 
+def _update_card() -> FT:
+    """The update status card, filled in by _UPDATE_CARD_JS. One per page."""
+    return Div(
+        Div(
+            Span("", cls="update-card__version"),
+            Span("", cls="update-card__state"),
+            cls="update-card__info",
+        ),
+        Div(
+            # Progress bar (hidden until download starts)
+            Div(
+                Div(cls="update-card__progress-fill"),
+                cls="update-card__progress-bar",
+                style="display:none;",
+            ),
+            # Scrolling log (hidden until first log line)
+            Pre(cls="update-card__log", style="display:none;"),
+            # Shown when an update fails, linking that version's release page.
+            A(t("btn.download_installer"), href="https://github.com/celerp/celerp/releases/latest",
+              target="_blank", rel="noopener noreferrer", cls="update-card__installer-link",
+              style="display:none;"),
+            # Shown instead when the download failed its security check.
+            A(t("shell.update_get_help"), href="https://github.com/celerp/celerp/issues",
+              target="_blank", rel="noopener noreferrer", cls="update-card__help-link",
+              style="display:none;"),
+            Button(t("btn.check_for_updates"), cls="update-card__check-btn", type="button"),
+            Span("", cls="update-card__release"),
+            Button(t("btn.restart_to_install"), cls="update-card__restart-btn", type="button",
+                   data_confirm=t(_update_text_key("shell.update_restart_confirm")),
+                   style="display:none;"),
+            Label(
+                Input(type="checkbox", cls="update-card__auto-input"),
+                Span(t("shell.update_auto_label")),
+                cls="update-card__auto",
+                style="display:none;",
+            ),
+            Div(
+                Code("pip install --upgrade celerp", cls="update-card__cmd"),
+                Button(t("btn.copy"), cls="update-card__copy-btn", type="button"),
+                cls="update-card__upgrade-cmd",
+                # The pip command is shown for these reasons only.
+                data_reasons=" ".join(("unsupervised", *PIP_BLOCKERS)),
+                style="display:none;",
+            ),
+            A(t("msg.releases"), href="https://github.com/celerp/celerp/releases",
+              target="_blank", rel="noopener noreferrer", cls="update-card__releases-link"),
+            cls="update-card__actions",
+        ),
+        id="update-status-card",
+        cls="update-status-card",
+    )
+
+
+def update_notice() -> tuple[FT, FT]:
+    """The update status card above a first setup form, which has no notifications panel. It is
+    hidden until the desktop app has an update ready to install, and the form works with or
+    without it. Its page needs client_scripts."""
+    return (
+        Div(_update_card(), P(t("setup.update_ready_hint"), cls="update-notice__hint"),
+            cls="update-notice", hidden=True),
+        Script(_UPDATE_CARD_JS),
+    )
+
+
 def auth_shell(*content, title: str = "Celerp") -> FT:
     """Minimal shell for login/register/setup pages."""
     return Html(
@@ -3210,7 +3360,7 @@ def auth_shell(*content, title: str = "Celerp") -> FT:
             Meta(name="viewport", content="width=device-width, initial-scale=1"),
             Title(title),
             *favicon_links(),
-            Link(rel="stylesheet", href=f"/static/app.css?v={_CSS_VER}"),
+            Link(rel="stylesheet", href=static_url("app.css")),
             Script(ESC_BLURS_FIELD),
         ),
         Body(
@@ -3311,6 +3461,11 @@ def toast_header(message: str | dict, kind: str = "success", *, persist: bool = 
     return {"HX-Trigger": json.dumps({"celerpToast": toast, **extra_triggers})}
 
 
+# The page shown while the API cannot answer carries this header (ui.routes.auth._api_error_page),
+# so a script waiting for Celerp to be back goes on only when it is.
+API_UNAVAILABLE_HEADER = "X-Api-Unavailable"
+CELERP_ANSWERS_JS = f'(r.ok && !r.headers.get("{API_UNAVAILABLE_HEADER}"))'
+
 # Reload the page once the server is reachable again after a restart. The first poll
 # waits out the graceful shutdown so a still-dying server cannot answer and trigger a
 # premature reload. On the desktop app the shell reloads the window itself when the
@@ -3320,7 +3475,8 @@ RESTART_POLL_JS = """
   setTimeout(function () {
     var timer = setInterval(function () {
       fetch("/login", { cache: "no-store" }).then(function (r) {
-        if (r.ok) { clearInterval(timer); celerpGo("/"); }
+        if (""" + CELERP_ANSWERS_JS + """) { clearInterval(timer); celerpKeepPage(""); celerpGo("/"); }
+        else return r.text();  // read to its end, so the request is finished
       }).catch(function () { /* still restarting */ });
     }, 1500);
   }, 4000);
@@ -3334,9 +3490,10 @@ def spinner() -> FT:
 
 def load_error(message: str, lang: str = "en", *, href: str | None = None,
                hx_get: str | None = None, target: str | None = None) -> FT:
-    """Recoverable read failure with its retry. Empty-state copy is reserved for successful reads."""
-    if href:
-        retry: FT = A(t("btn.retry", lang), href=safe_url(href), cls="btn btn--secondary btn--sm")
+    """Recoverable read failure with its retry, which opens the page again unless told otherwise.
+    Empty-state copy is reserved for successful reads."""
+    if not hx_get:
+        retry: FT = A(t("btn.retry", lang), href=safe_url(href) if href else "", cls="btn btn--secondary btn--sm")
     else:
         retry = Button(
             t("btn.retry", lang), type="button", cls="btn btn--secondary btn--sm",

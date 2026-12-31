@@ -447,7 +447,7 @@ def _tie_out_view(data: dict, currency: str | None = None) -> FT:
                     Td(d.get("date") or empty_mark()),
                     Td(A(d.get("number") or d["doc_id"], href=f"/docs/{d['doc_id']}", cls="drilldown-link")),
                     Td(display_enum(d.get("doc_type"), "doc_type")),
-                    Td(doc_status_badge(d.get("doc_type"), d.get("status"))),
+                    Td(doc_status_badge(d)),
                     Td(d.get("currency") or empty_mark()),
                     Td(empty_mark() if d.get("amount") is None else fmt_money(d["amount"], d.get("currency")),
                        cls=num),

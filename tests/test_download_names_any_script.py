@@ -101,6 +101,7 @@ async def test_company_backup_named_for_a_company_in_any_script(client, monkeypa
 
     async def export(_company_id, dest, provenance=None):
         dest.write_bytes(b"backup")
+        return {}
 
     monkeypatch.setattr(cb, "export_company_snapshot", export)
     r = await client.post("/auth/register", json={"company_name": name, "email": "names@test.example",

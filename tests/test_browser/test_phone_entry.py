@@ -40,7 +40,7 @@ def test_a_partial_phone_is_refused_and_the_saved_one_kept(page: Page, fresh_com
 
 
 def test_a_phone_typed_when_the_picker_fails_to_start_is_saved(page: Page, fresh_company):
-    page.route("**/vendor/intl-tel-input/*.js", lambda route: route.fulfill(
+    page.route("**/vendor/intl-tel-input/*.js*", lambda route: route.fulfill(
         content_type="application/javascript",
         body="window.intlTelInput = function () { throw new Error('init'); };"))
     cid = fresh_company.post("/crm/contacts", json={"name": "Broken Picker", "phone": "+66811111111"}).json()["id"]

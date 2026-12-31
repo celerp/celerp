@@ -69,6 +69,7 @@ async def test_two_make_selected_at_once_make_the_shortfall_once(committed_engin
     if same_action:
         assert out == held
     else:
-        assert (out["created"], out["skipped"]) == ([], [{"item_id": job["product"], "doc_id": doc,
-                                                          "reason": "nothing to make"}])
+        assert out["created"] == []
+        assert [(s["item_id"], s["doc_id"], s["reason"]) for s in out["skipped"]] == [
+            (job["product"], doc, "nothing to make")]
     assert await _runs(committed_engine, job) == [(5.0, doc)]

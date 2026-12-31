@@ -3,7 +3,7 @@ position), every stored field of the line is compared, and a change no field row
 reads as a summary row."""
 from __future__ import annotations
 
-from ui.components.activity import EMPTY, field_changes, history_rows
+from ui.components.activity import EMPTY, detail_from_entry, field_changes, history_rows
 
 A, B, C = ("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222",
            "33333333-3333-4333-8333-333333333333")
@@ -87,3 +87,11 @@ def test_a_line_fund_change_is_named_never_shown_by_its_id():
     rows = _rows([_line(A, fund_id=f1)], [_line(A, fund_id=f2, quantity=2)])
     assert sorted(rows) == [("Item 1: Ruby · Fund", EMPTY, EMPTY), ("Item 1: Ruby · Qty", "1", "2")]
     assert not any(f in str(rows) for f in (f1, f2))
+
+
+def test_a_line_put_on_another_lot_says_lot_and_never_shows_an_id():
+    old, new = _line(A, entity_id="item:1", item_id="item:1"), _line(A, entity_id="item:2", item_id="item:2")
+    assert _rows([old], [new]) == [("Item 1: Ruby · Lot", EMPTY, EMPTY)]
+    assert _rows([old], [{**new, "quantity": 2}]) == [("Item 1: Ruby · Qty", "1", "2"), ("Item 1: Ruby · Lot", EMPTY, EMPTY)]
+    summary = str(detail_from_entry({"fields_changed": {"line_items": {"old": [old], "new": [new]}}}, "list.updated"))
+    assert "Ruby Lot" in summary and "item:" not in summary

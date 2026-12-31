@@ -230,7 +230,7 @@ async def test_stripe_invoice_import_posts_once(stripe_company):
     assert again.created == 0 and again.updated == 0
     assert await ledger_count(co, "doc.finalized", doc["entity_id"]) == 1
     assert await ledger_count(co, "doc.payment.received", doc["entity_id"]) == 1
-    page = await co.ui.get("/settings/connectors/stripe/first-sync")
+    page = await co.ui.get("/settings/connectors/stripe/first-sync", params={"fragment": "1"})
     assert "Nothing to import since" in page.text or (await sync(co)).created == 0
 
 

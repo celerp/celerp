@@ -34,6 +34,6 @@ async def test_the_receivables_card_shows_the_answer_to_the_cent(client):
 
     kpis = (await client.get("/dashboard/kpis", headers=headers)).json()
     assert kpis["sales"]["ar_outstanding"] == "149999999999999.85"
-    values = _kpi_values(kpis, {}, {}, {}, {}, {}, "USD")
+    values = _kpi_values(kpis, {}, {}, {}, "USD")
     assert "149,999,999,999,999.85" in values["ar_outstanding"]
     assert values["ar_positive"] is True

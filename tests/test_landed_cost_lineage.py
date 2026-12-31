@@ -163,6 +163,8 @@ _SPREADERS = {
     ("celerp/services/landed_cost.py", "allocate_landed_cost"): "a bill's landed cost over its goods lines",
     (_AJE, "_returned_pending"): "a supplier return's cash-basis tax over the accounts it is due on, by what the returned lines charged there",
     ("celerp/compliance/returns.py", "_to_books"): "a document's booked tax on each tax account over the return rows that post to it",
+    ("celerp/compliance/returns.py", "_payment_rows"): "the tax withheld on one payment, as its entry booked it, over the codes withheld",
+    ("default_modules/celerp-docs/celerp_docs/doc_money.py", "drawn_line_money"): "a memo line's amount, over the units a draw bills and the rest",
     ("celerp/compliance/returns.py", "_adjustments"): "a document's later tax movement on a tax account over its own tax lines that post to it",
     ("celerp/compliance/returns.py", "give"): "_adjustments' one spread: movement naming a document line over that line's rows on the role, the rest over the lines on the role when they all place alike",
     ("celerp/compliance/returns.py", "_rerated"): "the tax a re-rated credit note's earlier issue entries moved in the period beyond its rows, over the note's lines on the role by their rate difference",
@@ -230,6 +232,8 @@ _BOOKED_READERS = {
     ("celerp/services/fulfill.py", "returned_cost"): "a lot's relief over the units that come back",
     ("celerp/services/lot_origin.py", "_value_by_fund"): "a bill's landed cost on a lot moved to another stock account, over the funds recorded to hold it there",
     ("celerp/services/landed_cost.py", "landed_received"): "what is left of a bill's charge over a receipt's parcels",
+    ("celerp/services/line_taxes.py", "discounted_line_amounts"): "a document's lines less its header discount, by what each line charges",
+    ("default_modules/celerp-docs/celerp_docs/doc_service.py", "_quickbooks_lines_net_of_tax"): "a QuickBooks invoice's total without its tax, over the lines and discount whose prices hold it",
     (_DOCS, "return_consignment_items"): "a bill line's charge over its units sent back to the supplier",
     (_INV, "restated_return"): "a lot's cost corrections over the goods going back to the supplier, shrinkage booked the other way",
     (_DOCS, "_freight_since_receipt"): "a bill's landed cost sent back, off the other lots of the lineage by what each holds",
@@ -665,6 +669,31 @@ async def test_refinalize_after_revert_puts_the_freight_back_where_it_was(client
     # (0.50 each, capped at what the lot held), so none of it stays on the lot either way.
     assert _doc_pools(await _state(session, auth, lot), doc) == pools == {}
     await assert_settled(client, session, auth)
+
+
+async def test_a_return_booked_without_its_freight_entry_still_lets_the_bill_go_back(client, session, auth):
+    """The same goods where the return's own freight entry was never booked, as an earlier release
+    left it: the bill still goes back to its order, and the freight the return took comes off
+    stock shrinkage."""
+    from sqlalchemy import delete
+
+    from celerp.models.projections import Projection
+
+    await _seed(session, auth)
+    lot = await _opening(client, auth, 2, 1.0)
+    doc = await _po_into(client, auth, lot, 2, 0.25, shipping=1.0)
+    await _sell(client, auth, lot, 1)
+    r = await _return(client, auth, doc, lot, 2)
+    assert r.status_code == 200, r.text
+    gone = await session.execute(delete(Projection).where(
+        Projection.company_id == auth["company_id"], Projection.entity_id.like(f"je:auto:{doc}:landed-rtn:%")))
+    assert gone.rowcount == 1
+    await session.commit()
+    before = await _b(session, auth, "5100", "6970")
+    r = await _post(client, auth, doc, "revert-to-draft")
+    assert r.status_code == 200, r.text
+    after = await _b(session, auth, "5100", "6970")
+    assert (round(before["5100"] - after["5100"], 2), round(before["6970"] - after["6970"], 2)) == (0.25, 0.75)
 
 
 async def _cost_of_sales(session, auth, doc: str) -> float:

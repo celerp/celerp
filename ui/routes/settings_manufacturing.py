@@ -24,6 +24,7 @@ from ui.config import get_token as _token
 from ui.i18n import t
 from ui.routes.manufacturing import _wc_table
 from ui.routes.settings import _check_permission
+from ui.routes.settings_general import _section_breadcrumb
 from ui.routes.settings_sales import _numbering_content
 from ui.components.module_off import can_open
 
@@ -126,6 +127,7 @@ def setup_routes(app):
         prefs = _production_rules_form(require_issued, auto_create, auto_complete)
 
         return await base_shell(
+            _section_breadcrumb(t("page.manufacturing")),
             page_header(t("settings_manufacturing.page_header")),
             prefs,
             await _work_centers_section(token),

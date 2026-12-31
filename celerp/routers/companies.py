@@ -896,8 +896,7 @@ async def batch_import_settings(
         # to the system-event namespace. User/API-key/backup/migration events have
         # different owners and must never be emitted against the company projection.
         if rec.event_type != "sys.company.created":
-            if len(errors) < 10:
-                errors.append(record_refused(rec.entity_id, "not_import_safe", event_type=rec.event_type))
+            errors.append(record_refused(rec.entity_id, "not_import_safe", event_type=rec.event_type))
             skipped += 1
             continue
         if rec.idempotency_key in existing_keys:
@@ -924,8 +923,7 @@ async def batch_import_settings(
             else:
                 created += 1
         except Exception as exc:
-            if len(errors) < 10:
-                errors.append(row_refusal(rec.entity_id, exc))
+            errors.append(row_refusal(rec.entity_id, exc))
 
     await session.commit()
     return BatchImportResult(created=created, skipped=skipped, errors=errors)
@@ -2295,6 +2293,7 @@ async def put_units(
 
 @router.get("/me/modules", openapi_extra={"x-celerp-agent": True, "x-celerp-agent-any-role": True, "x-celerp-agent-result-permissions": ["manage_company_settings"]}, summary="List the installed modules and whether each is turned on for this company.")
 async def list_modules(
+    request: Request,
     company_id=Depends(get_current_company_id),
     role: str = Depends(get_current_role),
     session: AsyncSession = Depends(get_session),
@@ -2303,7 +2302,7 @@ async def list_modules(
 
     Returns installed modules from the module directory, annotated with whether
     each is currently enabled in company settings. Loaded (runtime) modules are
-    also flagged as running=True.
+    also flagged as running=True once Celerp has finished starting and serves them.
     """
     import asyncio
     import os
@@ -2311,8 +2310,10 @@ async def list_modules(
     from pathlib import Path
     from celerp.modules.loader import (
         first_party_names, is_core_folded, is_first_party, is_running, load_errors,
-        loaded_modules, read_manifest_metadata,
+        loaded_modules, read_manifest_metadata, split_module_dirs,
     )
+    from celerp.db import lifecycle_engine
+    from celerp.modules import outcome
     from celerp.modules.meta import read_meta
     from celerp.modules.pack_admission import refusal as pack_refusal
     from celerp.modules.registry import company_modules, dependents
@@ -2321,6 +2322,7 @@ async def list_modules(
     settings_dict: dict = company.settings or {} if company else {}
     enabled_names = company_modules(settings_dict)
     needed_by = dependents(settings_dict)
+    started = await outcome.confirm_ui_report(request.app, lifecycle_engine)
     loaded_by_name: dict[str, dict] = {m["name"]: m for m in loaded_modules()}
     load_errs = load_errors()
     module_dir_raw = os.environ.get("MODULE_DIR", "")
@@ -2329,11 +2331,7 @@ async def list_modules(
         results: list[dict] = []
         seen: set[str] = set()
         lock_names = first_party_names()
-        for d_str in module_dir_raw.split(","):
-            d_str = d_str.strip()
-            if not d_str:
-                continue
-            d = Path(d_str)
+        for d in split_module_dirs(module_dir_raw):
             if not d.exists():
                 continue
             for pkg_path in sorted(d.iterdir()):
@@ -2385,7 +2383,7 @@ async def list_modules(
                     "needed_by": needed_by.get(pkg_name, []),
                     # Core-folded modules (ai/backup/connectors) are wired at app
                     # construction, never in loaded_by_name - is_running() counts them.
-                    "running": is_running(pkg_name),
+                    "running": started and is_running(pkg_name),
                     # Why an enabled module is not running (import error, missing
                     # dependency, license) - the UI shows this instead of silence.
                     "load_error": load_errs.get(pkg_name),

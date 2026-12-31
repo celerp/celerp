@@ -313,3 +313,31 @@ test("every busy state a button sets ends on its own signal and survives unrelat
       expect([start.status, p.el("refusal-update").disabled]).toEqual([start.status, false]);
     }
   });
+
+// An update offered for another reason (a start that failed, a first start): one choice
+// downloads and installs, and there is no installer link when the view has none.
+const OFFER = { ...VIEW, download: "", installs: true };
+const READY = { ...IDLE, status: "downloaded", version: "2.6.0", percent: 100, revision: 4 };
+
+test("an offered update installs by itself once downloaded, after one click",
+  async function test_offer_installs_after_download() {
+    const p = page();
+    await showRefusal(p.doc, p.celerp, OFFER);
+    expect(p.el("refusal-download").hidden).toBe(true);
+    expect(p.calls).toEqual([]);
+    p.el("refusal-update").click();
+    p.on.onUpdateDownloaded(READY);
+    p.on.onUpdateDownloaded({ ...READY, revision: 5 });
+    expect(p.calls).toEqual(["check", "install"]);
+    expect(p.el("refusal-update")).toMatchObject({ textContent: "Restarting...", disabled: true });
+  });
+
+test("an update that finished downloading without a click waits for Restart to install",
+  async function test_offer_waits_for_a_click() {
+    const p = page();
+    await showRefusal(p.doc, p.celerp, OFFER);
+    p.on.onUpdateDownloaded(READY);
+    expect(p.calls).toEqual([]);
+    p.el("refusal-update").click();
+    expect(p.calls).toEqual(["install"]);
+  });

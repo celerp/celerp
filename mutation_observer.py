@@ -78,7 +78,8 @@ _PURE = frozenset({
     "array_position", "convert_to", "encode", "format", "gen_random_uuid", "generate_series",
     "json_array_elements", "json_array_elements_text", "json_array_length", "json_build_array", "json_typeof",
     "json_object_keys", "jsonb_each", "jsonb_object_agg", "jsonb_object_keys", "jsonb_populate_record",
-    "left", "like_escape", "octet_length", "right", "quote_ident", "reverse", "sha256", "strpos", "to_jsonb", "unnest",
+    "left", "like_escape", "octet_length", "right", "quote_ident", "regexp_replace", "replace", "reverse",
+    "sha256", "strpos", "to_jsonb", "unnest",
     # catalog and session information (pg_current_xact_id assigns the transaction an id,
     # which changes no data)
     "current_database", "current_schema", "current_schemas", "has_table_privilege",
@@ -111,6 +112,7 @@ _DDL = ("Create", "Alter", "Drop", "Rename", "Comment", "Grant", "Index", "View"
 _ROW_LOCK = {1: "row share key", 2: "row share", 3: "row update key", 4: "row update"}
 # Tables that hold no company's data, each with the infrastructure that writes it.
 INFRASTRUCTURE: dict[str, str] = {
+    "instance_meta": "the install's own markers, and what the running program loaded, kept across a System Recovery: modules/outcome.py",
     "system_runtime_state": "the install's runtime state (drain flag, star prompt): services/runtime_state.py",
     "users": "user accounts: services/provisioning.py, routers/companies.py create_user, services/session_tracker.py",
     "user_auth_state": "a user's session nonce, under its own row lock: services/session_tracker.py",
@@ -396,7 +398,8 @@ def _held() -> "weakref.WeakKeyDictionary":
     the request lasts. A session that begins later holds none (proofs end with the
     outer transaction)."""
     return weakref.WeakKeyDictionary(
-        {session: {id(p): p for p in session.info.get(_PROOFS, ())} for session in _open_sessions()})
+        {session: {id(p): p for taken in session.info.get(_PROOFS, {}).values() for p in taken}
+         for session in _open_sessions()})
 
 
 def _reads(request: dict) -> bool:
@@ -803,24 +806,25 @@ def _here(request: dict, session, kind: str) -> ValuesView:
     served. It is read after every statement and a long request takes the same lock thousands
     of times, so it reads only the proofs noted since its last read (starting over when the
     list is replaced or a savepoint rollback filtered it) and keeps each key once."""
-    proofs = session.info.get(_PROOFS, ())
+    proofs = session.info.get(_PROOFS, {}).get(kind, ())
     filtered = session.info.get(_PROOFS_FILTERED, 0)
     index = request.setdefault("proofs_read", weakref.WeakKeyDictionary())
-    read = index.get(session)
+    reads = index.setdefault(session, {})
+    read = reads.get(kind)
     if read is None or read["list"] is not proofs or read["filtered"] != filtered or read["upto"] > len(proofs):
-        read = index[session] = {"list": proofs, "filtered": filtered, "upto": 0, "keys": {}}
+        read = reads[kind] = {"list": proofs, "filtered": filtered, "upto": 0, "keys": {}}
     if read["upto"] < len(proofs):
         inherited = request["inherited"].get(session, {})
         for proof in proofs[read["upto"]:]:
             if id(proof) not in inherited:
-                key = proof[1]
+                key = proof[0]
                 try:
                     hash(key)
                 except TypeError:
                     key = id(proof)
-                read["keys"].setdefault(proof[0], {}).setdefault(key, proof[1])
+                read["keys"].setdefault(key, proof[0])
         read["upto"] = len(proofs)
-    return read["keys"].get(kind, {}).values()
+    return read["keys"].values()
 
 
 def _holds(request: dict, session, company) -> bool:

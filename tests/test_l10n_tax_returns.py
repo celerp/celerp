@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import sys
 import uuid
 
 import pytest
@@ -73,16 +74,18 @@ async def _issued(client, auth, doc_type: str, lines: list[dict], on: str, **fie
 
 
 async def _old_invoice(session, auth, on: str, ref: str = "OLD-1", currency: str = "EUR") -> str:
-    """An issued invoice carried from before tax codes: its 7% tax has no code and no category,
-    and the entry that version posted credits it to the output tax account on its issue day."""
+    """An issued invoice carried from before tax codes, 1250 less a discount of 250: its 7% tax
+    has no code, no category and no base, and the entry that version posted credits it to the
+    output tax account on its issue day."""
     from celerp.services.auto_je import _emit_auto_posted_je
 
     doc_id = f"doc:{ref}"
     await _emit_doc(session, auth, doc_id, {
         "doc_type": "invoice", "status": "final", "ref_id": ref, "contact_name": "Buyer", "issue_date": on,
-        "currency": currency, "subtotal": 1000.0, "tax": 70.0, "total": 1070.0, "amount_paid": 0.0,
+        "currency": currency, "subtotal": 1250.0, "discount": 250.0, "discount_type": "flat",
+        "discount_amount": 250.0, "tax": 70.0, "total": 1070.0, "amount_paid": 0.0,
         "amount_outstanding": 1070.0,
-        "line_items": [{"description": "Service", "quantity": 1, "unit_price": 1000.0, "line_total": 1000.0,
+        "line_items": [{"description": "Service", "quantity": 1, "unit_price": 1250.0, "line_total": 1250.0,
                         "taxes": [_old_tax("Old VAT 7%", 7.0, 0)]}]})
     await _emit_auto_posted_je(
         session, company_id=auth["company_id"], user_id=auth["user_id"], je_id=f"je:auto:{doc_id}:fin",
@@ -771,18 +774,37 @@ async def test_return_boxes_reconcile_to_ledger(client, session, zz_modules):
     assert ret["reconciliation"]["tax_input"] == {"boxes": 6.0, "excluded": 0.0, "settled": 0.0, "ledger": 6.0}
 
 
-@pytest.mark.parametrize("discount_type, discount", [("percentage", 10.0), ("flat", 200.0)])
-async def test_return_boxes_hold_the_discounted_base_of_each_rate(client, session, zz_modules, discount_type, discount):
-    """A header discount of 10% (or 200 flat) on 1000 at 12% beside 1000 exempt: each box holds the
-    base its tax was charged on, 900 each, the 12% box 108 of tax, and the boxes reconcile to the
-    108 the ledger posted."""
+@pytest.mark.parametrize("prices, discount, vat, exempt", [
+    # 10% (or 200 flat) off 1000 at 12% and 1000 exempt: 900 each.
+    ((1000.0, 1000.0), {"discount": 10.0, "discount_type": "percentage"}, (900.0, 108.0), (900.0, 0.0)),
+    ((1000.0, 1000.0), {"discount": 200.0, "discount_type": "flat"}, (900.0, 108.0), (900.0, 0.0)),
+    # A discount of fewer cents than lines: the bases still add up to the lines less the discount.
+    ((100.0, 100.0, 1.0), {"discount": 0.01, "discount_type": "flat"}, (199.99, 24.0), (1.0, 0.0)),
+    ((*[100.0] * 100, 0.0), {"discount": 0.5, "discount_type": "flat"}, (9999.5, 1200.0), (0.0, 0.0)),
+    # A line that takes 100 off shares the discount too: 1000 - 100 - 90 = 810.
+    ((1000.0, -100.0, 0.0), {"discount": 10.0, "discount_type": "percentage"}, (810.0, 97.2), (0.0, 0.0)),
+])
+async def test_return_boxes_hold_the_discounted_base_of_each_rate(client, session, zz_modules, prices, discount, vat, exempt):
+    """A header discount over lines at 12% and a last line that is exempt: each box holds the base
+    its tax was charged on, and the boxes reconcile to the tax the ledger posted."""
     auth, c = await _ph(client, session)
-    await _issued(client, auth, "invoice", [line(1000.0, c["vat"]), line(1000.0, c["exempt"])], day(),
-                  discount=discount, discount_type=discount_type)
+    *taxed, last = prices
+    await _issued(client, auth, "invoice", [*(line(price, c["vat"]) for price in taxed), line(last, c["exempt"])], day(),
+                  **discount)
     ret = await _prepare(client, auth, "2550Q", period("zzPH"))
+    assert _box(ret, "31A") == vat
+    assert _box(ret, "32A") == exempt
+    assert ret["reconciliation"]["tax_output"] == {"boxes": vat[1], "excluded": 0.0, "settled": 0.0, "ledger": vat[1]}
+
+
+async def test_return_is_shown_while_documents_has_not_started(client, session, zz_modules, monkeypatch):
+    """The return of a company that used Documents is read from core: 1120 holding 12% less 10%."""
+    auth, c = await _ph(client, session)
+    await _issued(client, auth, "invoice", [line(1120.0, c["vat"])], day(), prices_include_tax=True,
+                  discount=10.0, discount_type="percentage")
+    monkeypatch.setitem(sys.modules, "celerp_docs.doc_money", None)
+    ret = await _return(client, auth, "2550Q", period("zzPH"))
     assert _box(ret, "31A") == (900.0, 108.0)
-    assert _box(ret, "32A") == (900.0, 0.0)
-    assert ret["reconciliation"]["tax_output"] == {"boxes": 108.0, "excluded": 0.0, "settled": 0.0, "ledger": 108.0}
 
 
 async def test_return_places_shipping_and_document_tax(client, session, zz_modules):
@@ -1153,6 +1175,30 @@ async def test_unclassified_lines_listed_in_return(client, session, zz_modules):
     assert page.status_code == 200 and "OLD-1" in page.text and f'href="/docs/{old}"' in page.text
 
 
+@pytest.mark.parametrize("inclusive, goods, fields, unclassified, box", [
+    # 100 at the 21% code beside 100 at a bare 5%: 100/21 in the box, 100/5 to classify.
+    (False, [(100.0, "iva", None), (100.0, None, 5.0)], {}, [(1, 100.0, 5.0)], (100.0, 21.0)),
+    # The same lines less a flat 20 off 200: each base is 90, so 18.90 and 4.50.
+    (False, [(100.0, "iva", None), (100.0, None, 5.0)], {"discount": 20.0, "discount_type": "flat"},
+     [(1, 90.0, 4.5)], (90.0, 18.9)),
+    # Prices holding their tax: 121 / 1.21 = 100 and 105 / 1.05 = 100.
+    (True, [(121.0, "iva", None), (105.0, None, 5.0)], {}, [(1, 100.0, 5.0)], (100.0, 21.0)),
+    # A header rate alone: one tax on the document, 5% of 200.
+    (False, [(100.0, None, None), (100.0, None, None)], {"tax_rate": 5.0}, [(3, 200.0, 10.0)], (0.0, 0.0)),
+])
+async def test_a_line_taxed_by_a_bare_rate_is_listed_never_put_in_another_rates_box(
+        client, session, zz_modules, inclusive, goods, fields, unclassified, box):
+    auth, c = await _es(client, session)
+    lines = [{**line(price, *([c[name]] if name else [])), **({"tax_rate": rate} if rate else {})}
+             for price, name, rate in goods]
+    inv = await _issued(client, auth, "invoice", lines, day(), prices_include_tax=inclusive, **fields)
+    assert inv["tax"] == round(box[1] + sum(tax for *_, tax in unclassified), 2), inv
+    ret = await _prepare(client, auth, "303", period("zzES"))
+    assert [(u["line_index"], u["base"], u["tax"]) for u in ret["unclassified"]] == unclassified
+    assert _box(ret, "03") == box
+    assert ret["fileable"] is False
+
+
 async def test_classify_and_exclude_lines(client, session, zz_modules, data_dir):
     from tax_money_support import roles
 
@@ -1227,6 +1273,55 @@ async def test_certificate_missing_listed(client, session, zz_modules):
     assert [m["doc_id"] for m in ret["certificates_missing"]] == [missing["id"]]
     page = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{per}")
     assert page.status_code == 200 and "Certificate missing" in page.text and missing["ref_id"] in page.text
+
+
+@pytest.mark.parametrize("doc_type, side", [("invoice", "sales"), ("bill", "purchase")])
+async def test_tax_withheld_at_payment_is_in_the_return_of_its_payment(client, session, zz_modules, doc_type, side):
+    """Of 100 issued in one quarter, 90 is paid and 10 withheld in the next: the withholding is in
+    the return of the quarter of the payment, not of the issue, and comes off in the quarter the
+    payment is voided in."""
+    auth, _ = await _ph(client, session)
+    ewt = (await codes(client, auth, [code("EWT 10", 10, side, "withholding", withholding_point="payment",
+                                           report_tags=["ph_exempt"])], side))["EWT 10"]["id"]
+    issued = await _issued(client, auth, doc_type, [line(100.0, ewt)], day(-2))
+
+    async def boxes() -> list[tuple[float, float]]:
+        return [_box(await _prepare(client, auth, "2550Q", period("zzPH", quarter)), "32A") for quarter in (-2, -1, 0)]
+
+    assert await boxes() == [(0.0, 0.0), (0.0, 0.0), (0.0, 0.0)]
+    ok(await pay(client, auth, issued["id"], 90.0, [{"code_id": ewt, "amount": 10.0}], date=day()))
+    assert await boxes() == [(0.0, 0.0), (100.0, 10.0), (0.0, 0.0)]
+    page = await ui(auth, "GET", f"/reports/tax-returns/2550Q/{period('zzPH')}?box=32A")
+    assert page.status_code == 200 and issued["ref_id"] in page.text and t("acct.soa_kind_payment") in page.text, page.text
+    ok(await post(client, auth, f"/docs/{issued['id']}/void-payment", {"payment_index": 0}))
+    assert await boxes() == [(0.0, 0.0), (100.0, 10.0), (-100.0, -10.0)]
+
+
+@pytest.mark.parametrize("kept", [(10.01,), (5.0, 5.01)], ids=["one code", "two codes"])
+@pytest.mark.parametrize("doc_type, side", [("invoice", "sales"), ("bill", "purchase")])
+async def test_tax_withheld_from_a_foreign_payment_is_what_its_entry_booked(
+        client, session, zz_modules, doc_type, side, kept):
+    """100.10 at 1.16 is 116.12 and the 90.09 paid 104.50, so the entry books 11.62 as withheld,
+    where 10.01 converts to 11.61 on its own. The return says 11.62, and gives it back on a void."""
+    from tax_money_support import _moved, roles
+
+    auth, _ = await _ph(client, session)
+    names = [f"EWT {n}" for n in range(len(kept))]
+    saved = await codes(client, auth, [code(name, 10, side, "withholding", withholding_point="payment",
+                                            report_tags=["ph_exempt"]) for name in names], side)
+    issued = await _issued(client, auth, doc_type, [line(100.1)], day(-2), currency="EUR", conversion_rate=1.16)
+    before = await roles(session, auth)
+    ok(await pay(client, auth, issued["id"], 90.09, [{"code_id": saved[name]["id"], "amount": amount}
+                                                     for name, amount in zip(names, kept)], date=day()))
+    booked = _moved(before, await roles(session, auth))
+    assert 11.62 in [round(abs(v), 2) for v in booked.values()], booked
+
+    async def tax(quarter) -> float:
+        return _box(await _prepare(client, auth, "2550Q", period("zzPH", quarter)), "32A")[1]
+
+    assert await tax(-1) == 11.62
+    ok(await post(client, auth, f"/docs/{issued['id']}/void-payment", {"payment_index": 0}))
+    assert (await tax(-1), await tax(0)) == (11.62, -11.62)
 
 
 def test_return_projection_refuses_an_event_it_does_not_know():

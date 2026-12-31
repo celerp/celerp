@@ -93,22 +93,19 @@ async def test_audit_page_shows_a_failed_location_load():
     assert t("documents.audit_no_locations") not in body
 
 
-# ── Contact create duplicate check (X4a) ───────────────────────────────────
+# ── Contact create (X4a) ───────────────────────────────────────────────────
 
 
-async def test_contact_create_shows_a_failed_duplicate_check():
-    create = AsyncMock(return_value={"entity_id": "contact:new"})
-    with patch("ui.api_client.list_contacts", new=AsyncMock(side_effect=APIError(500, "Contacts could not be read."))), \
-         patch("ui.api_client.create_contact", new=create):
-        r = await _ui("post", "/contacts/create?type=customer", headers={"HX-Request": "true"})
-    assert r.status_code == 500
-    assert r.text == "Contacts could not be read."
-    create.assert_not_called()
-    with patch("ui.api_client.list_contacts", new=AsyncMock(side_effect=APIError(401, "Session expired"))), \
-         patch("ui.api_client.create_contact", new=create):
-        r = await _ui("post", "/contacts/create?type=customer", headers={"HX-Request": "true"})
+async def test_contact_create_shows_a_refusal_at_the_form():
+    async def post(error):
+        with patch("ui.api_client.create_contact", new=AsyncMock(side_effect=error)):
+            return await _ui("post", "/contacts/create?type=customer", headers={"HX-Request": "true"},
+                             data={"name": "Harbor Supply"})
+
+    r = await post(APIError(500, "Contacts could not be saved."))
+    assert "Contacts could not be saved." in r.text and 'class="cell-error"' in r.text
+    r = await post(APIError(401, "Session expired"))
     assert _signed_out(r), (r.status_code, dict(r.headers))
-    create.assert_not_called()
 
 
 # ── Journal form settings read (X4b) ───────────────────────────────────────
@@ -235,7 +232,7 @@ async def test_contact_default_credit_limit_is_sent_as_typed_or_refused_naming_i
     one it would change is refused naming it, and nothing is saved."""
     patch_defaults = AsyncMock(return_value={})
     with patch("ui.api_client.patch_contact_defaults", new=patch_defaults), \
-         patch("ui.api_client.get_price_lists", new=AsyncMock(return_value=[])), \
+         patch("ui.api_client.get_contact_defaults", new=AsyncMock(return_value={})), \
          patch("ui.api_client.get_payment_terms", new=AsyncMock(return_value=[])):
         kept = await _ui("patch", "/settings/contacts/defaults", data={"default_credit_limit": "1234567.89"})
         refused = await _ui("patch", "/settings/contacts/defaults", data={"default_credit_limit": "99999999999999.99"})
@@ -646,7 +643,7 @@ async def test_a_figure_too_large_to_store_is_refused_in_money_words_by_each_rea
     from ui.routes.csv_import import cell_number
     from ui.routes.docs_import import _group_row
     for read in (lambda: cell_number({"total": typed}, "total"),
-                 lambda: _group_row(OrderedDict(), ("invoice", "D-1"), {"total": typed}),
+                 lambda: _group_row(OrderedDict(), ("invoice", "D-1"), {"doc_number": "D-1", "total": typed}),
                  lambda: documents._picked_quantity(typed, "Line 1")):
         with pytest.raises(ValueError) as refused:
             read()

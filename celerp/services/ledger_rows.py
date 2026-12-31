@@ -64,10 +64,11 @@ async def journal_rows(
     else:
         rows = (await session.execute(query)).scalars().all()
     out: list[tuple[str, dict, str]] = []
-    # Posting order (the first event's time, rebuilt alike on replay), then the id: a
-    # reader sorting these by date alone lists entries of one day in the order they
-    # were posted, the same on every read and in every copy of the books.
-    for row in sorted(rows, key=lambda r: (r.created_at is None, r.created_at or 0, r.entity_id)):
+    # Posting order (the first event's time, rebuilt alike on replay; entries posted in one
+    # transaction share that time, so then the event number): a reader sorting these by date
+    # alone lists entries of one day in the order they were posted, the same on every read
+    # and in every copy of the books.
+    for row in sorted(rows, key=lambda r: (r.created_at is None, r.created_at or 0, r.version, r.entity_id)):
         out.extend(entry_rows(row.entity_id, row.state, include_void=include_void))
     return out if days is None else [r for r in out if days[0] <= r[2] <= days[1]]
 

@@ -33,8 +33,8 @@ from ui.components.report_kit import (
 )
 from ui.components.journal import (
     journal_bulk_toolbar, journal_csv_rows, journal_export_name, journal_filter_bar,
-    journal_filter_qs, journal_filter_words, journal_filters, journal_print_subtitle,
-    FUND_CHANGE_PATH, JOURNAL_TABLE_ID, journal_rows, journal_table, journal_void_toast,
+    entry_url, journal_filter_qs, journal_filter_words, journal_filters, journal_print_subtitle,
+    FUND_CHANGE_PATH, JOURNAL_TABLE_ID, journal_rows, journal_table, journal_url, journal_void_toast,
 )
 from ui.components.table import (
     EMPTY, PARTY_PRELOAD, PARTY_SEARCH_URL, empty_state_cta, fmt_money, party_options,
@@ -319,21 +319,24 @@ def setup_routes(app):
 
         if error is None:
             try:
-                await api.create_journal_entry(token, {
+                posted = await api.create_journal_entry(token, {
                     "ts": ts,
                     "memo": memo,
                     "entries": entries,
                     "idempotency_token": idem_token,
                 })
-                # Land on the journal with the entry guaranteed visible: keep the
-                # filter the user came from, widened to include the posted date.
-                if ts:
+                # Land on the journal at the entry: keep the period the user came
+                # from, widened to include the posted date. With no period the journal
+                # would open on this fiscal year, so it opens on the entry's own date.
+                if ts and not (d_from or d_to):
+                    d_from = d_to = ts
+                elif ts:
                     if d_from and ts < d_from:
                         d_from = ts
                     if d_to and ts > d_to:
                         d_to = ts
                 return RedirectResponse(
-                    _href("/accounting", {"tab": "journal", "from": d_from, "to": d_to}),
+                    entry_url(posted["je_id"], d_from, d_to),
                     status_code=303)
             except APIError as e:
                 api.raise_if_signed_out(e)
@@ -621,6 +624,13 @@ function celerpJeFmt(v, cur) {
     return v.toLocaleString(undefined, {minimumFractionDigits: celerpJeDpOf(cur),
                                         maximumFractionDigits: celerpJeDpOf(cur)});
 }
+// A refusal and the live balance message share one place under the lines. The refusal
+// stands until the lines are worked on again.
+function celerpJeEdited() {
+    var refusal = document.getElementById('je-error');
+    if (refusal) refusal.remove();
+    celerpJeTotals();
+}
 function celerpJeAddLine() {
     var tpl = document.getElementById('je-line-tpl').content.cloneNode(true);
     tpl.querySelectorAll('[name]').forEach(function(el) {
@@ -641,11 +651,11 @@ function celerpJeAddLine() {
     // row's own visible cells and can be changed there like any other line.
     var lead = celerpJeLeadFx();
     if (lead) celerpJeSpreadFx(lead.currency, lead.rate);
-    celerpJeTotals();
+    celerpJeEdited();
 }
 function celerpJeRemoveLine(btn) {
     btn.closest('tr').remove();
-    celerpJeTotals();
+    celerpJeEdited();
 }
 function celerpJeRows() {
     return Array.prototype.slice.call(document.querySelectorAll('#je-lines tr'));
@@ -745,7 +755,7 @@ function celerpJeTotals() {
     // to an even amount is the user's own line to write, not a silent posting.
     var note = document.getElementById('je-imbalance-note');
     var gap = Math.abs(totalDebit - totalCredit);
-    if (gap && (totalDebit > 0 || totalCredit > 0)) {
+    if (gap && !document.getElementById('je-error')) {
         var short = totalDebit > totalCredit ? _celerpJeCfg.credit : _celerpJeCfg.debit;
         note.textContent = _celerpJeCfg.imbalanceNote
             .replace('{currency}', celerpJeBase)
@@ -761,14 +771,13 @@ function celerpJeInit() {
     // line's currency back to blank is the case that needs it: the combobox
     // empties its hidden input without firing change, and a stale conversion
     // left on screen is worse than no conversion at all.
-    document.getElementById('je-lines').addEventListener('input', celerpJeTotals);
+    document.getElementById('je-lines').addEventListener('input', celerpJeEdited);
     celerpJeFxToggle(document.getElementById('je-fx-reveal'));
 }
 if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', celerpJeInit); } else { celerpJeInit(); }
 """
 
     return Div(
-        Div(error, cls="error-banner") if error else None,
         Form(
             Div(
                 Div(
@@ -800,7 +809,6 @@ if (document.readyState === 'loading') { document.addEventListener('DOMContentLo
                 # that looks like it was never touched.
                 open=any_fx,
             ),
-            Div("", id="je-imbalance-note", cls="report-section"),
             Template(_je_line_row("__IDX__", {}, acct_opts, contact_opts, fund_opts), id="je-line-tpl"),
             Table(
                 Thead(Tr(
@@ -835,13 +843,18 @@ if (document.readyState === 'loading') { document.addEventListener('DOMContentLo
                 ),
                 cls="flex-row flex-between mt-md",
             ),
+            Div(
+                Div(error, id="je-error", cls="error-banner") if error else None,
+                Div("", id="je-imbalance-note"),
+                cls="je-message",
+            ),
             Input(type="hidden", name="idempotency_token", value=idem_token),
             Input(type="hidden", name="date_from", value=date_from),
             Input(type="hidden", name="date_to", value=date_to),
             Div(
                 Button(t("btn.post"), type="submit", cls="btn btn--primary"),
                 A(t("btn.cancel"),
-                  href=safe_url(_href("/accounting", {"tab": "journal", "from": date_from, "to": date_to})),
+                  href=safe_url(journal_url(date_from, date_to)),
                   cls="btn btn--secondary"),
                 cls="flex-row gap-sm",
             ),

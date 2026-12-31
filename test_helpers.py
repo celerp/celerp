@@ -178,7 +178,10 @@ def make_test_token(
     NOT cryptographically signed - only used so that get_role() can decode
     the role claim from the base64 payload. Signature verification never runs in tests.
     """
-    payload_dict: dict = {"sub": user_id, "company_id": company_id, "role": role, "exp": 9999999999}
+    from celerp.services.auth import AUTH_TOKEN_VERSION
+
+    payload_dict: dict = {"sub": user_id, "company_id": company_id, "role": role, "exp": 9999999999,
+                          "type": "access", "auth_ver": AUTH_TOKEN_VERSION}
     if modules is not None:
         payload_dict["modules"] = modules
     payload = json.dumps(payload_dict)
@@ -267,7 +270,7 @@ async def ui_signed_in(token: str):
         return AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
                            headers={"Authorization": f"Bearer {tok}"}, follow_redirects=True)
 
-    with patch("ui.api_client._client", _bridged):
+    with patch("ui.api_client._client", _bridged), patch("ui.api_client._bulk_api_client", _bridged):
         async with AsyncClient(transport=ASGITransport(app=ui_app), base_url="http://ui",
                                follow_redirects=False, cookies={"celerp_token": token}) as ui, \
                 _bridged(token) as api:
@@ -966,3 +969,19 @@ def fastest_cpu_seconds(*runs, times: int = 3) -> list[float]:
             finally:
                 gc.enable()
     return took
+
+
+# The countries whose tax catalog has no default, and why. Every other country has exactly one.
+NO_DEFAULT_TAX = {
+    "AF": "no value added tax in force; the seller's own receipts are taxed, not the invoice line",
+    "IQ": "sales tax falls on listed goods and services only",
+    "LY": "no general sales tax or value added tax",
+    "SY": "a consumption levy on listed goods and services, at a rate for each",
+}
+
+
+def assert_default_tax(country: str, taxes: list[dict]) -> None:
+    """Assert the one default rule: the default is the country's standard code, and a country
+    named in NO_DEFAULT_TAX has none, so its new lines carry no tax until the user picks one."""
+    found = [tax["category"] for tax in taxes if tax.get("is_default")]
+    assert found == ([] if country in NO_DEFAULT_TAX else ["standard"]), (country, found)

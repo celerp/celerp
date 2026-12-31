@@ -14,6 +14,7 @@ from urllib.parse import quote, urlencode
 from fasthtml.common import *
 
 from celerp.accounting_roles import account_label
+from celerp.importers.tabular import SOURCE_CHOICES
 from celerp.output.doc_print import money_step
 from ui.components.attrs import hx_vals
 from ui.components.encode import EVENT, THIS, call, safe_url
@@ -21,7 +22,7 @@ from ui.components.funds import UNRESTRICTED, fund_options
 from ui.components.icons import import_icon
 from ui.components.shell import flash
 from ui.components.table import EMPTY, PARTY_SEARCH_URL, display_enum, searchable_select
-from ui.i18n import t
+from ui.i18n import refusal_text, t
 from celerp.services.money import money_display, to_decimal
 
 VIEWS = ("open", "suggested", "questions", "posted", "all")
@@ -456,7 +457,7 @@ def drop_zone(bank_id: str) -> FT:
     return Div(
         H2(t("bank.drop_title")),
         P(t("bank.drop_hint"), cls="text-muted"),
-        Form(Input(type="file", name="files", multiple=True, accept=".pdf,.csv,.ofx,.qfx,.xlsx",
+        Form(Input(type="file", name="files", multiple=True, accept=".pdf,.csv,.tsv,.txt,.ofx,.qfx,.xlsx,.xlsm",
                    cls="form-input", data_drop="1", aria_label=t("bank.drop_title")),
              _key_input(),
              action=bank_url(bank_id, "drop"), method="post", enctype="multipart/form-data", cls="bank-drop__form"),
@@ -469,10 +470,10 @@ def preview_loading(bank_id: str, job_id: str) -> FT:
                hx_trigger="load delay:1s", hx_swap="outerHTML", data_testid="statement-loading")
 
 
-def preview_state(headers: list[dict], column_map: dict | None) -> str:
+def preview_state(headers: list[dict], column_map: dict | None, reading: dict | None) -> str:
     """What the preview carries between re-checks and into Import: each statement's header
-    figures and the columns a tabular file is read by."""
-    return json.dumps({"headers": headers, "column_map": column_map})
+    figures, the columns a tabular file is read by and the answers to what it leaves open."""
+    return json.dumps({"headers": headers, "column_map": column_map, "reading": reading})
 
 
 def header_cell(bank_id: str, job_id: str, idx: int, field: str, value, state: str) -> FT:
@@ -513,14 +514,54 @@ def column_mapper(bank_id: str, job_id: str, columns: list[str], state: str) -> 
         cls="bank-preview__mapper", data_testid="column-mapper")
 
 
+# What a person can answer about a tabular file (the API's Reading).
+READING_FIELDS = ("encoding", "sheet", "header_row", "date_order")
+
+
+def reading_question(bank_id: str, job_id: str, question: dict, state: str) -> FT:
+    """What a tabular file leaves open, asked before its lines are shown: its letters, sheet or
+    header row, or for dates that fit with the day or the month first, one date of the file read
+    each way. Escape leaves for the bank page."""
+    from ui.routes.csv_import import source_choices
+
+    def answer(order: str) -> FT:
+        year, month, day = question[order].split("-")
+        return Button(t("bank.date_read_as", day=int(day), month=int(month), year=year), type="submit",
+                      name="date_order", value=order, cls="btn btn--primary")
+    dates = question["kind"] == "date_order"
+    pickers = [] if dates else source_choices(*(question.get(k) or [] for k in SOURCE_CHOICES))
+    submits = [answer("day"), answer("month")] if dates else [Button(t("btn.continue"), type="submit", cls="btn btn--primary")]
+    return Form(
+        P(refusal_text(question["refusal"])), *pickers,
+        Input(type="hidden", name="state", value=state),
+        Input(type="hidden", name="file_id", value=question["file_id"]),
+        Div(*submits, A(t("btn.cancel"), href=bank_url(bank_id), cls="btn btn--secondary"),
+            cls="form-actions"),
+        hx_post=bank_url(bank_id, "preview", job_id), hx_target="closest [data-testid=statement-preview]",
+        hx_swap="outerHTML", onkeydown=call("celerpGoOnEscape", EVENT, bank_url(bank_id)), data_testid="reading-question")
+
+
+_AMOUNT_NOTES = {"amount_derived": "bank.preview_amount_derived", "amount_conflict": "bank.preview_amount_conflict",
+                 "debit_negative": "bank.preview_debit_negative"}
+
+
 def _import_form_id(job_id: str) -> str:
     return f"statement-import-{job_id}"
 
 
+def _preview_figure(line: dict, shown: str, notes: dict[str, str], cls: str = "") -> FT:
+    """A line's date or amount with the note of each of its flags: worked out because the file
+    states none, or stated twice and not the same."""
+    marks = [note for flag, note in notes.items() if flag in (line.get("flags") or [])]
+    return Span(shown, *[part for note in marks for part in (Br(), Small(t(note), cls="text-muted"))], cls=cls)
+
+
 def _preview_status(job_id: str, idx: int, j: int, line: dict) -> FT:
-    """Why a line is left out of the import: already imported, or a possible repeat (of a line
+    """Why a line is left out of the import: no amount, already imported, or a possible repeat (of a line
     of an earlier statement, or of an entry already in the books) with a box tied to the
     Import form that ticks it in."""
+    if line.get("amount") is None:
+        return Span(t("bank.preview_no_amount"))
     if line.get("duplicate"):
         return Span(t("bank.preview_duplicate"))
     if not line.get("probable"):
@@ -531,41 +572,74 @@ def _preview_status(job_id: str, idx: int, j: int, line: dict) -> FT:
                  Span(reason), cls="bank-preview__tick")
 
 
+def partial_import(out: dict) -> FT | None:
+    """How many statements an import brought in and each file it left out with the reason;
+    None when it left none out."""
+    refused = out.get("refused") or []
+    if not refused:
+        return None
+    done = len(out["sessions"])
+    return Div(P(t("bank.import_partial", done=done, total=done + len(refused))),
+               *[P(f"{r['filename']}: {r['reason']}") for r in refused], cls="flash flash--warning")
+
+
 def statement_preview(bank_id: str, job_id: str, preview: dict) -> FT:
     """The statements a reading job found, each with its header figures (click to edit),
     whether it ties, what blocks Import, and its lines. A tabular file whose columns were
-    not recognised asks for them first. Import confirms first."""
-    headers = [{f: st["header"].get(f) for f, _ in PREVIEW_FIELDS} for st in preview["statements"]]
-    state = preview_state(headers, preview.get("column_map"))
-    if preview.get("needs_mapping"):
-        return Div(H2(t("bank.preview_title")), column_mapper(bank_id, job_id, preview.get("headers") or [], state),
+    not recognised asks for them first, then for what else it leaves open. Import confirms
+    first."""
+    # An opening balance that was worked out is not carried as given: every check works it out again.
+    headers = [{f: None if f == "opening_balance" and h.get("opening_derived") else h.get(f)
+                for f, _ in PREVIEW_FIELDS} for h in (st["header"] for st in preview["statements"])]
+    state = preview_state(headers, preview.get("column_map"), preview.get("reading"))
+    steps = preview.get("failed_steps") or []
+    failed = [Div(P(t("bank.failed_steps", n=len(steps))), *[P(s["text"]) for s in steps],
+                  cls="flash flash--warning")] if steps else []
+    if preview.get("needs_mapping") or preview.get("question"):
+        ask = (column_mapper(bank_id, job_id, preview.get("headers") or [], state) if preview.get("needs_mapping")
+               else reading_question(bank_id, job_id, preview["question"], state))
+        notices = dict.fromkeys(n for st in preview["statements"] for n in st.get("notices") or [])
+        return Div(H2(t("bank.preview_title")), *failed, *[P(n, cls="text-muted") for n in notices], ask,
                    cls="bank-preview settings-card", data_testid="statement-preview")
     blocks = []
+    several = len(preview["statements"]) > 1
     for idx, st in enumerate(preview["statements"]):
-        cur = st["header"].get("currency")
+        name = H3(st["filename"]) if several and st.get("filename") else None
+        if st.get("imported"):
+            blocks.append(Div(name, P(t("bank.preview_duplicate"), " ", A(
+                t("bank.preview_show_lines"), href=bank_url(bank_id) + "?view=all"), cls="flash flash--success"),
+                cls="bank-preview__statement"))
+            continue
+        header = st["header"]
+        cur = header.get("currency")
         tie = st.get("tie") or {}
         blocks.append(Div(
+            name,
             Div(*[Div(Span(t(label), cls="form-label"),
-                      header_cell(bank_id, job_id, idx, f, st["header"].get(f), state), cls="form-field")
+                      header_cell(bank_id, job_id, idx, f, header.get(f), state),
+                      Small(t("bank.preview_amount_derived"), cls="text-muted")
+                      if f == "opening_balance" and header.get("opening_derived") else None, cls="form-field")
                   for f, label in PREVIEW_FIELDS], cls="bank-preview__header"),
             P(t("bank.preview_ties") if tie.get("ok") else t("bank.preview_not_tied"),
               cls="flash flash--success" if tie.get("ok") else "flash flash--warning"),
             *[P(b["text"], cls="flash flash--error") for b in st.get("blocking") or []],
             *[P(n, cls="text-muted") for n in st.get("notices") or []],
             Div(_head(_PREVIEW_HEAD, "bank-row--preview"),
-                *[_row(Span(l.get("line_date") or EMPTY), Span(l.get("description") or EMPTY, cls="bank-cell--text"),
-                       Span(money(l.get("amount"), cur), cls="bank-cell--money"),
+                *[_row(_preview_figure(l, l.get("line_date") or EMPTY, {"date_derived": "bank.preview_date_derived"}),
+                       Span(l.get("description") or EMPTY, cls="bank-cell--text"),
+                       _preview_figure(l, money(l.get("amount"), cur), _AMOUNT_NOTES, "bank-cell--money"),
                        Span(money(l.get("raw_balance"), cur), cls="bank-cell--money"),
                        _preview_status(job_id, idx, j, l),
                        cls="bank-row bank-row--preview", heads=_PREVIEW_HEAD) for j, l in enumerate(st["lines"])],
                 cls="bank-preview__lines"),
             cls="bank-preview__statement"))
-    failed = preview.get("failed_steps") or []
-    importable = preview["statements"] and not any(st.get("blocking") for st in preview["statements"])
+    left = [st for st in preview["statements"] if not st.get("imported")]
+    importable = [st for st in left if not st.get("blocking")]
     return Div(
         H2(t("bank.preview_title")),
-        P(t("bank.failed_steps", n=len(failed)), cls="flash flash--warning") if failed else None,
+        *failed,
         *blocks,
+        P(t("bank.preview_others_stay"), cls="text-muted") if importable and len(importable) < len(left) else None,
         Form(Input(type="hidden", name="state", value=state), _key_input(),
              Button(import_icon(), t("btn.import"), type="submit", cls="btn btn--primary"), id=_import_form_id(job_id),
              hx_post=bank_url(bank_id, "preview", job_id, "import"), hx_confirm=t("bank.import_confirm"),

@@ -28,7 +28,8 @@ async def _auth_company(session, currency: str = "USD") -> dict:
     cid, uid = uuid.uuid4(), uuid.uuid4()
     session.add(User(id=uid, email=f"inv-{uid.hex[:8]}@example.test", name="Admin", auth_hash="x", is_active=True))
     await session.flush()
-    session.add(Company(id=cid, name="InvariantCo", slug=f"inv-{cid.hex[:8]}", settings={"currency": currency}))
+    session.add(Company(id=cid, name="InvariantCo", slug=f"inv-{cid.hex[:8]}", settings={
+        "currency": currency, "address": {"line1": "1 Fixture Street", "city": "Madrid", "country": "Spain"}}))
     await session.flush()
     session.add(UserCompany(id=uuid.uuid4(), user_id=uid, company_id=cid, role="admin", is_active=True))
     await provision_company_books(session, cid)

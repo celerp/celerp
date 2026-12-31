@@ -149,3 +149,235 @@ async def test_an_open_run_from_the_release_settles_at_what_its_issue_booked(cli
     assert await _value(session, old, "BIG") == Decimal("100000000000000.1")
     await assert_books_carry_stock(session, old["company_id"])
     await assert_wip_carried(session, old["company_id"])
+
+
+async def _many_items(session, cid, items: int) -> dict[str, dict]:
+    """``items`` lots of company ``cid``, each created and renamed, every other one booked at
+    a figure this build's arithmetic does not give; their stored state by id."""
+    from celerp.events.engine import emit_event
+
+    for n in range(items):
+        for event_type, data in (("item.created", {"sku": f"M-{n}", "name": "Part", "quantity": 1, "cost_price": 5}),
+                                 ("item.updated", {"fields_changed": {"name": {"old": "Part", "new": f"Part {n}"}}})):
+            await emit_event(session, company_id=cid, entity_id=f"item:many-{n}", entity_type="item",
+                             event_type=event_type, data=data, actor_id=None, location_id=None, source="test",
+                             idempotency_key=f"{event_type}:{n}", metadata_={})
+    rows = (await session.scalars(select(Projection).where(
+        Projection.company_id == cid, Projection.entity_id.startswith("item:many-")))).all()
+    for row in rows[::2]:
+        row.state = {**row.state, "cost_total": 5.25}
+    await session.commit()
+    return {r.entity_id: r.state for r in rows}
+
+
+async def test_a_rebuild_of_any_size_reads_and_asks_in_batches(session, monkeypatch):
+    """A company's size never sets how much a rebuild holds or asks for at once: at most two
+    batches of ledger entries are in memory, and no query names more records than a batch,
+    since a database driver refuses a query with too many. Every record still keeps what it
+    held, noted on its last ledger entry only."""
+    from weakref import WeakSet
+
+    from sqlalchemy import event
+
+    from celerp.models.company import Company
+    from celerp.models.ledger import LedgerEntry
+    from celerp.projections.engine import BOOKED_KEY, ProjectionEngine
+    from celerp.services.company_lock import lock_company
+
+    batch, items = 10, 60
+    monkeypatch.setattr("celerp.projections.engine.REPLAY_BATCH", batch, raising=False)
+    cid = uuid.uuid4()
+    session.add(Company(id=cid, name="Many items", slug=f"many-{cid.hex[:8]}"))
+    await session.flush()
+    before = await _many_items(session, cid, items)
+    rows = select(Projection).where(Projection.company_id == cid)
+    session.expunge_all()
+    await lock_company(session, cid)
+
+    held, most, asked = WeakSet(), 0, 0
+
+    def loaded(entry, _context):
+        nonlocal most
+        held.add(entry)
+        most = max(most, len(held))
+
+    def executed(_conn, _cursor, _statement, parameters, _context, executemany):
+        nonlocal asked
+        asked = max(asked, *map(len, parameters)) if executemany else max(asked, len(parameters))
+
+    connection = (await session.connection()).sync_connection
+    event.listen(LedgerEntry, "load", loaded)
+    event.listen(connection, "before_cursor_execute", executed)
+    try:
+        await ProjectionEngine.rebuild(session, cid, keep_booked=True)
+    finally:
+        event.remove(LedgerEntry, "load", loaded)
+        event.remove(connection, "before_cursor_execute", executed)
+
+    assert most <= 2 * batch + 1, f"{most} of {2 * items} ledger entries held at once"
+    assert asked < items, f"one query carried {asked} values for {items} records"
+    session.expunge_all()
+    assert {r.entity_id: r.state for r in await session.scalars(rows)} == before
+    noted = [(e.entity_id, e.event_type) for e in await session.scalars(
+        select(LedgerEntry).where(LedgerEntry.company_id == cid)) if BOOKED_KEY in (e.metadata_ or {})]
+    assert sorted(noted) == sorted((k, "item.updated") for k, s in before.items() if s["cost_total"] == 5.25)
+    assert len(noted) == items // 2
+
+
+async def test_a_rebuild_reads_and_writes_its_records_a_batch_at_a_time(session, monkeypatch):
+    """How many statements a rebuild sends grows with the batches it reads, never with the
+    ledger entries in them, each of which would wait for the database several times over."""
+    from sqlalchemy import event
+
+    from celerp.models.company import Company
+    from celerp.projections.engine import ProjectionEngine
+    from celerp.services.company_lock import lock_company
+
+    batch, items = 20, 60
+    monkeypatch.setattr("celerp.projections.engine.REPLAY_BATCH", batch)
+    cid = uuid.uuid4()
+    session.add(Company(id=cid, name="Many items", slug=f"many-{cid.hex[:8]}"))
+    await session.flush()
+    await _many_items(session, cid, items)
+    session.expunge_all()
+    await lock_company(session, cid)
+    sent = []
+
+    def executed(_conn, _cursor, statement, *_):
+        sent.append(statement)
+
+    connection = (await session.connection()).sync_connection
+    event.listen(connection, "before_cursor_execute", executed)
+    try:
+        await ProjectionEngine.rebuild(session, cid)
+    finally:
+        event.remove(connection, "before_cursor_execute", executed)
+
+    batches = 2 * items // batch
+    assert len(sent) <= 6 * batches + 6, f"{len(sent)} statements for {batches} batches"
+
+
+async def test_a_rebuild_follows_a_code_from_one_item_to_another(session):
+    """A database that still holds an earlier release's unique index on barcodes: a code one
+    item gave up and another took is replayed as it happened, and a code two items hold is
+    refused as the same conflict a live write reports."""
+    from sqlalchemy import text
+
+    from celerp.events.engine import emit_event
+    from celerp.inventory_codes import BARCODE_UNIQUE_INDEX, BarcodeConflictError
+    from celerp.models.company import Company
+    from celerp.projections.engine import ProjectionEngine
+    from celerp.services.company_lock import lock_company
+
+    cid = uuid.uuid4()
+    session.add(Company(id=cid, name="Codes", slug=f"codes-{cid.hex[:8]}"))
+    await session.flush()
+
+    async def wrote(name: str, event_type: str, data: dict) -> None:
+        await emit_event(session, company_id=cid, entity_id=f"item:code-{name}", entity_type="item",
+                         event_type=event_type, data=data, actor_id=None, location_id=None, source="test",
+                         idempotency_key=str(uuid.uuid4()), metadata_={})
+
+    def item(name: str, barcode: str) -> dict:
+        return {"sku": f"C-{name}", "name": "Part", "quantity": 1, "cost_price": 5, "barcode": barcode}
+
+    def recoded(old, new) -> dict:
+        return {"fields_changed": {"barcode": {"old": old, "new": new}}}
+
+    async def codes() -> dict:
+        session.expire_all()
+        return {r.entity_id: r.state.get("barcode") for r in await session.scalars(
+            select(Projection).where(Projection.company_id == cid))}
+
+    await wrote("a", "item.created", item("a", "111"))
+    await wrote("b", "item.created", item("b", "222"))
+    await wrote("a", "item.updated", recoded("111", "333"))
+    await wrote("b", "item.updated", recoded("222", "111"))
+    await wrote("c", "item.created", item("c", "222"))
+    before = await codes()
+    assert before == {"item:code-a": "333", "item:code-b": "111", "item:code-c": "222"}
+    await session.execute(text(f"CREATE UNIQUE INDEX {BARCODE_UNIQUE_INDEX} ON projections "
+                               "(company_id, (state ->> 'barcode')) WHERE entity_type = 'item'"))
+    await lock_company(session, cid)
+    await ProjectionEngine.rebuild(session, cid)
+    assert await codes() == before
+
+    await session.execute(text(f"DROP INDEX {BARCODE_UNIQUE_INDEX}"))
+    await wrote("d", "item.created", item("d", "444"))
+    await session.execute(text("UPDATE ledger SET data = jsonb_set(data::jsonb, '{barcode}', '\"111\"') "
+                               "WHERE entity_id = 'item:code-d'"))
+    await session.execute(text(f"CREATE UNIQUE INDEX {BARCODE_UNIQUE_INDEX} ON projections "
+                               "(company_id, (state ->> 'barcode')) WHERE entity_type = 'item'"))
+    await session.commit()
+    await lock_company(session, cid)
+    with pytest.raises(BarcodeConflictError):
+        await ProjectionEngine.rebuild(session, cid)
+
+
+async def test_an_interrupted_first_start_of_a_large_company_finishes_on_the_next(client, session, monkeypatch):
+    """The first start after an update stops half way through rebuilding the records: nothing
+    of it is kept, the update is not marked done and changes are refused. The next start does
+    the whole update, although the company holds more records than one query may name (the
+    driver's limit, lowered here), and changes are accepted again."""
+    from sqlalchemy import event
+
+    from celerp import __version__
+    from celerp.main import app
+    from celerp.projections.engine import ProjectionEngine
+    from celerp.services.dev_release_guard import PROJECTION_SEMANTICS
+    from test_projection_semantics_upgrade import _meta
+
+    async def markers() -> tuple:
+        session.expire_all()
+        return await _meta(session, "projection_version"), await _meta(session, "projection_semantics")
+
+    async def states() -> dict:
+        session.expire_all()
+        return {r.entity_id: r.state for r in await session.scalars(
+            select(Projection).where(Projection.company_id == old["company_id"]))}
+
+    async def adjusted():
+        return await client.post(f"/items/{old['items']['A']}/adjust", json={"new_qty": 1}, headers=old["headers"])
+
+    items, most_values = 120, 100
+    monkeypatch.setattr("celerp.projections.engine.REPLAY_BATCH", 10, raising=False)
+    old = await pre366.load(session)
+    booked = await _many_items(session, old["company_id"], items)
+    await pre366.last_started_on_older_release(session)
+    before, older = await states(), await markers()
+
+    replay, replayed = ProjectionEngine.replay, 0
+
+    def stops_half_way(state, entry):
+        nonlocal replayed
+        replayed += 1
+        if replayed > items:
+            raise ConnectionError("the computer went off")
+        return replay(state, entry)
+
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(ProjectionEngine, "replay", staticmethod(stops_half_way))
+        await pre366.start()
+    assert replayed > items, "the start must have been stopped inside the rebuild"
+    assert app.state.data_current is False
+    assert await states() == before
+    assert await markers() == older
+    assert (await adjusted()).status_code == 503
+
+    def limited(_conn, _cursor, statement, parameters, _context, executemany):
+        if not executemany and statement.startswith("SELECT") and len(parameters) > most_values:
+            raise ValueError(f"the number of query arguments cannot exceed {most_values}")
+
+    connection = (await session.connection()).sync_connection
+    event.listen(connection, "before_cursor_execute", limited)
+    try:
+        await pre366.start()
+    finally:
+        event.remove(connection, "before_cursor_execute", limited)
+    assert app.state.data_current is True
+    assert await markers() == (__version__, str(PROJECTION_SEMANTICS))
+    after = await states()
+    assert {k: after[k]["cost_total"] for k in booked} == {k: s["cost_total"] for k, s in booked.items()}
+    assert {k: after[k]["name"] for k in booked} == {k: s["name"] for k, s in booked.items()}
+    response = await adjusted()
+    assert response.status_code == 200, response.text

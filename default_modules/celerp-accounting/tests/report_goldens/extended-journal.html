@@ -54,6 +54,7 @@
     for(var i=0;i<acts.length;i++){if(acts[i].value===val)return acts[i];}return null;}
   function runAction(bar,a){
     var t=table(bar);if(!t||!a)return;var ids=checkedIds(t);if(!ids.length)return;
+    // Always asked: what a row can take may have changed since the page was drawn.
     if(a.confirm){var q=a.confirm.replace('{n}',ids.length);a=Object.assign({},a,{confirm:null});
       celerpConfirm(q).then(function(yes){if(yes)runAction(bar,a);});return;}
     if(a.method==='open'){celerpOpen(a.url+(a.url.indexOf('?')>=0?'&':'?')+'ids='+encodeURIComponent(ids.join(',')),'_blank');return;}
@@ -147,6 +148,7 @@
     for(var i=0;i<acts.length;i++){if(acts[i].value===val)return acts[i];}return null;}
   function runAction(bar,a){
     var t=table(bar);if(!t||!a)return;var ids=checkedIds(t);if(!ids.length)return;
+    // Always asked: what a row can take may have changed since the page was drawn.
     if(a.confirm){var q=a.confirm.replace('{n}',ids.length);a=Object.assign({},a,{confirm:null});
       celerpConfirm(q).then(function(yes){if(yes)runAction(bar,a);});return;}
     if(a.method==='open'){celerpOpen(a.url+(a.url.indexOf('?')>=0?'&':'?')+'ids='+encodeURIComponent(ids.join(',')),'_blank');return;}
@@ -224,7 +226,7 @@
           <td>Manual</td>
           <td>--</td>
           <td>1120 Accounts Receivable</td>
-          <td class="cell--muted">Late delivery charge</td>
+          <td class="cell--muted cell--note">Late delivery charge</td>
           <td class="cell--mono">THB</td>
           <td class="cell--number">--</td>
           <td class="cell--number">--</td>
@@ -237,7 +239,7 @@
           <td>Manual</td>
           <td>--</td>
           <td>4100 Sales Revenue</td>
-          <td class="cell--muted">Late delivery charge</td>
+          <td class="cell--muted cell--note">Late delivery charge</td>
           <td class="cell--mono">THB</td>
           <td class="cell--number">--</td>
           <td class="cell--number">--</td>
@@ -253,7 +255,7 @@
 <a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>          </td>
           <td>--</td>
           <td>1120 Accounts Receivable</td>
-          <td class="cell--muted">Auto JE for INV-<ref> finalized</td>
+          <td class="cell--muted cell--note">Auto JE for INV-<ref> finalized</td>
           <td class="cell--mono">THB</td>
           <td class="cell--number">--</td>
           <td class="cell--number">--</td>
@@ -267,7 +269,7 @@
 <a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>          </td>
           <td>Widget</td>
           <td>4100 Sales Revenue</td>
-          <td class="cell--muted">Auto JE for INV-<ref> finalized</td>
+          <td class="cell--muted cell--note">Auto JE for INV-<ref> finalized</td>
           <td class="cell--mono">THB</td>
           <td class="cell--number">1</td>
           <td class="cell--number">฿30.00</td>
@@ -282,7 +284,7 @@
           <td>Manual</td>
           <td>--</td>
           <td>6200 Rent</td>
-          <td class="cell--muted">February rent</td>
+          <td class="cell--muted cell--note">February rent</td>
           <td class="cell--mono">THB</td>
           <td class="cell--number">--</td>
           <td class="cell--number">--</td>
@@ -295,7 +297,7 @@
           <td>Manual</td>
           <td>--</td>
           <td>1111 Default Bank Account (Checking)</td>
-          <td class="cell--muted">February rent</td>
+          <td class="cell--muted cell--note">February rent</td>
           <td class="cell--mono">THB</td>
           <td class="cell--number">--</td>
           <td class="cell--number">--</td>
@@ -311,7 +313,7 @@
 <a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>          </td>
           <td>--</td>
           <td>1111 Default Bank Account (Checking)</td>
-          <td class="cell--muted">Auto JE for INV-<ref> payment</td>
+          <td class="cell--muted cell--note">Auto JE for INV-<ref> payment</td>
           <td class="cell--mono">THB</td>
           <td class="cell--number">--</td>
           <td class="cell--number">--</td>
@@ -325,7 +327,7 @@
 <a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>          </td>
           <td>--</td>
           <td>1120 Accounts Receivable</td>
-          <td class="cell--muted">Auto JE for INV-<ref> payment</td>
+          <td class="cell--muted cell--note">Auto JE for INV-<ref> payment</td>
           <td class="cell--mono">THB</td>
           <td class="cell--number">--</td>
           <td class="cell--number">--</td>
@@ -341,7 +343,7 @@
 <a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>          </td>
           <td>--</td>
           <td>1120 Accounts Receivable</td>
-          <td class="cell--muted">Auto JE for INV-<ref> finalized</td>
+          <td class="cell--muted cell--note">Auto JE for INV-<ref> finalized</td>
           <td class="cell--mono">THB</td>
           <td class="cell--number">--</td>
           <td class="cell--number">--</td>
@@ -355,7 +357,7 @@
 <a href="/docs/doc:<id>" class="drilldown-link">INV-<ref></a>          </td>
           <td>Widget</td>
           <td>4100 Sales Revenue</td>
-          <td class="cell--muted">Auto JE for INV-<ref> finalized</td>
+          <td class="cell--muted cell--note">Auto JE for INV-<ref> finalized</td>
           <td class="cell--mono">THB</td>
           <td class="cell--number">1</td>
           <td class="cell--number">฿100.00</td>

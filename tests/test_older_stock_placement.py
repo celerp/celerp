@@ -130,11 +130,13 @@ async def _notices(session, auth, title: str) -> list:
 
 
 async def _entries(session, auth, prefix: str) -> list[dict]:
-    """The posted entries whose id starts with ``prefix``, oldest first."""
+    """The posted entries whose id starts with ``prefix``, oldest first; entries of one day in
+    the order they were posted (``version`` is the ledger row that posted them)."""
     session.expire_all()
     rows = (await session.execute(select(Projection).where(
         Projection.company_id == auth["company_id"], Projection.entity_type == "journal_entry",
-        Projection.entity_id.like(f"{prefix}%")).order_by(Projection.created_at))).scalars().all()
+        Projection.entity_id.like(f"{prefix}%")).order_by(
+            Projection.created_at, Projection.version))).scalars().all()
     return [{**r.state, "id": r.entity_id} for r in rows if r.state.get("status") == "posted"]
 
 

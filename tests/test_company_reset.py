@@ -324,7 +324,7 @@ async def test_a_connected_store_must_be_disconnected_first(real_engine, real_cl
     r = await real_client.post(RESET, json={"company_name": "Harbor Goods Ltd"}, headers=auth(tok))
 
     assert r.status_code == 409
-    assert refusal_text(r.json()["detail"]) == ("Disconnect shopify before resetting this company. Nothing was deleted.")
+    assert refusal_text(r.json()["detail"]) == ("Disconnect Shopify in Remote Access before resetting or replacing this company. Nothing was deleted.")
     assert await snapshot(real_engine) == before
 
 

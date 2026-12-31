@@ -632,3 +632,37 @@ def test_the_prompt_names_the_books_currency_from_the_company_settings_only():
     assert "THB" in agent_system_prompt("en", {}, {"currency": "THB"})
     unset = agent_system_prompt("en", {}, {})
     assert "not set" in unset and "USD" not in unset
+
+
+@pytest.mark.parametrize("arguments, named", [
+    ({"body": {"currency": "usd", "total": "88"}}, ["USD"]),
+    ({"body": {"entries": [{"currency": "EUR"}, {"currency": "THB"}, {"currency": "USD"}]}}, ["EUR", "USD"]),
+    ({"records": [{"body": {"currency": "USD"}}, {"body": {"currency": "USD"}}]}, ["USD"]),
+    ({"body": {"currency": "THB"}}, []),
+    ({"body": {"currency": None, "total": "88"}}, []),
+])
+def test_a_change_in_another_currency_than_the_books_says_so(arguments, named):
+    assert service.other_currency_warnings(arguments, {"currency": "THB"}) == [
+        t("ai.warn_other_currency", currency=currency, base="THB") for currency in named]
+
+
+@pytest.mark.asyncio
+async def test_a_card_in_another_currency_warns_and_can_still_be_confirmed(monkeypatch, real_app):
+    """The company keeps its books in THB: a bill in USD is proposed, and its card says so
+    before the person confirms it."""
+    from celerp_ai.ui_routes import _action_card
+    from fasthtml.common import to_xml
+
+    caps = ai_tools.compile_agent_capabilities(real_app, {}, "owner", caller_gates=frozenset())
+    create = next(n for n, c in caps.items() if (c["method"], c["path"]) == ("POST", "/docs"))
+    _script(monkeypatch, [
+        _turn(calls=[(LIST_TOOLS, {"area": "celerp-docs"}, "c1")]),
+        _turn(calls=[(OPEN_TOOLS, {"names": [create]}, "c2")]),
+        _turn(calls=[(create, {"body": {"doc_type": "bill", "currency": "USD"}}, "c3")]),
+    ], caps=caps)
+    [card] = (await _run()).pending_actions
+    notice = t("ai.warn_other_currency", currency="USD", base="THB")
+    assert notice in [w["text"] for w in card.warnings]
+    html = to_xml(_action_card("conv", "msg", {"id": card.id, "name": create, "shown": card.shown, "title": card.title,
+                                               "warnings": card.warnings, "status": "pending"}, "en"))
+    assert html.index(notice) < html.index("/ai/confirm-action-ui")

@@ -169,6 +169,7 @@ BOOKS_CURRENCY_READERS = {
     ("donors.py", "donor_history"): "a donor's gifts as the gift income postings booked them, books currency",
     ("fund_reports.py", "check_fund_reconciliation"): "each fund's balances against the ledger, books currency, every account",
     ("recognition.py", "roll_forward"): "the deferred revenue accounts, books currency",
+    ("csv_parser.py", "parse_bank_csv"): "which column of a bank's file holds its debits, not a journal line",
 }
 _AMOUNTS = {"debit", "credit", "fx_debit", "fx_credit"}
 _BANK_READING = {"_bank_amounts", "_bank_line_amounts", "bank_balance"}

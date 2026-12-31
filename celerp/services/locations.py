@@ -16,6 +16,7 @@ imported or restored.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 
 from fastapi import HTTPException
 from sqlalchemy import select, update
@@ -87,6 +88,14 @@ def event_location_references(location_id, data: dict | None) -> list:
 async def require_event_locations(session, company_id, location_id, data: dict | None) -> None:
     for ref in event_location_references(location_id, data):
         await require_company_location(session, company_id, ref)
+
+
+def default_location(locations: Sequence[Location]) -> Location | None:
+    """Where stock goes when nothing names a place: the company's only location, else the one
+    marked as its default."""
+    if len(locations) == 1:
+        return locations[0]
+    return next((loc for loc in locations if loc.is_default), None)
 
 
 async def make_default_location(session, company_id, location: Location) -> None:

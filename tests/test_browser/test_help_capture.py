@@ -129,6 +129,20 @@ _SHOWS_EMPTY_STATE: dict[str, str] = {
     "fixed-assets.settings#3": _NO_TAX_REGIME,
     "core.settings-tax-compliance#2": "the step adds the obligation, which a company without one does from this message",
 }
+# Days the capture company's own agreements and filings fall on, which a step shows whichever day it
+# runs: "<page id>#<step>": the days. A run on one of them is no sign of the run's own date.
+_FILING_DUE = frozenset({date(2027, 7, 20)})
+_MEMBERSHIPS_NEXT = frozenset({date(2027, 1, 1), date(2027, 2, 15), date(2027, 5, 11)})
+_OWN_DAYS: dict[str, frozenset[date]] = {
+    "core.settings-tax-compliance#1": _FILING_DUE,
+    "core.settings-tax-compliance#3": _FILING_DUE,
+    "core.settings-tax-compliance#4": _FILING_DUE,
+    # The next yearly bills of the memberships.
+    "subscriptions.overview#1": _MEMBERSHIPS_NEXT,
+    "subscriptions.overview#2": _MEMBERSHIPS_NEXT,
+    # The yearly billing periods.
+    "subscriptions.overview#4": frozenset({date(2026, 12, 31), date(2027, 1, 1), date(2027, 12, 31)}),
+}
 # Labels a step names that its picture leaves out, because they are not on the part of the
 # screen the step works in: "<page id>#<step>": {label name: why}. A label listed here that the picture does show
 # fails the capture, so the list holds only what it must.
@@ -140,7 +154,10 @@ _NAMED_ELSEWHERE: dict[str, dict[str, str]] = {
     "core.web-access#3": {"access": _SETTINGS_MENU},
     "backup.cloud-backup#1": {"access": _SETTINGS_MENU},
     "backup.cloud-backup#3": {"recovery": "the installation owner's recovery page, where the step sends the reader to restore"},
-    "connectors.connect-store#1": {"access": _SETTINGS_MENU},
+    "connectors.connect-store#1": {"access": _SETTINGS_MENU, "shopify": "the Shopify card on the Website Sync tab, which the step names"},
+    "connectors.connect-store#4": {
+        "sync_now": "the QuickBooks or Xero page, where the picture shows a store's preview",
+        "invoices": "the directions on the QuickBooks or Xero page"},
     "connectors.accountant-access#2": {"grants": "the list under the pictured form, below the first screen"},
     "accounting.funds#9": {"reports": _SIDE_MENU},
     "accounting.reconcile#1": {"rec": _SIDE_MENU},
@@ -166,9 +183,9 @@ _NAMED_ELSEWHERE: dict[str, dict[str, str]] = {
 # Pages whose steps add records (a sample import, a dropped bank statement, an AI conversation and
 # the item it adds): each is taken on a company of its own.
 _ADDS_RECORDS = {"core.imports", "accounting.reconcile", "ai.ask-questions", "ai.review-proposals"}
-# Pages open to the installation owner only, which show no company or person: taken as the
+# Pages that show something to the installation owner only, and no company or person: taken as the
 # suite's user, who owns the installation; the capture refuses a picture that names it.
-_INSTALLATION_PAGES = {"backup.local-backup"}
+_INSTALLATION_PAGES = {"backup.local-backup", "core.web-access"}
 # Steps about what an active Celerp Connect subscription or Celerp AI account shows: the
 # installation is given one through the seams the Connect and AI browser tests use, for that
 # step only, so the steps about the sales pages still show them.
@@ -878,7 +895,8 @@ def _dated(value, started: datetime, until: datetime):
 def _date_records(company_id: str, started: datetime) -> None:
     """Dates what the seed wrote at the run's real time (record times, upload, receipt and
     approval times in the records' data) on _CAPTURE_DAY, so no picture depends on the day the
-    capture ran. Record times keep their order: the n-th becomes noon plus n seconds."""
+    capture ran. Record times keep their order: the n-th becomes noon plus n seconds, and records
+    of one time keep sharing it, so the app orders them as it does for a person."""
     until = datetime.now(timezone.utc)
     conn = _test_db()
     try:
@@ -896,7 +914,7 @@ def _date_records(company_id: str, started: datetime) -> None:
                     aware = kind.endswith("with time zone")
                     noon, start, end = ((t if aware else t.replace(tzinfo=None)) for t in (_CAPTURE_NOON, started, until))
                     cur.execute(f"UPDATE {table} SET {column} = %s + n * interval '1 second' FROM"
-                                f" (SELECT ctid AS row, row_number() OVER (ORDER BY {column}, ctid) AS n"
+                                f" (SELECT ctid AS row, rank() OVER (ORDER BY {column}) AS n"
                                 f"  FROM {table} WHERE {where} AND {column} BETWEEN %s AND %s) d"
                                 f" WHERE {table}.ctid = d.row", (noon, company_id, start, end))
                 elif kind == "date":
@@ -1276,8 +1294,8 @@ def _put_pictures_in_place():
 # Chromium anti-aliases some thin lines (a dotted underline at a fractional pixel offset) a
 # little differently from one page load to the next, the same page and data giving one of a few
 # pictures that differ by a few shades. A pixel counts as changed past this many shades of 255
-# (the noise measured stays under 30; any changed text, line or colour is far past it).
-_RENDER_NOISE = 40
+# (the noise measured reaches 42; any changed text, line or colour is far past it).
+_RENDER_NOISE = 48
 
 
 # The read-only check compares 2x2 pixel averages: a font hinted a shade differently on another
@@ -1363,7 +1381,7 @@ def _capture_step(demo_page, help_page, step: dict, step_id: str, foreign: set[s
     if step_id not in _SHOWS_EMPTY_STATE and (shown := _empty_state_shown(target)):
         return shown
     text = _pictured_text(target)
-    if dated := _run_day_shown(text, _run_days(datetime.now(timezone.utc))):
+    if dated := _run_day_shown(text, _run_days(datetime.now(timezone.utc)) - _OWN_DAYS.get(step_id, frozenset())):
         return [f"the day the capture ran: {dated}"]
     if named := sorted(n for n in foreign if n in text):
         return [f"not the capture company or user: {named}"]
@@ -1573,6 +1591,31 @@ def test_text_drawn_in_a_font_outside_the_pin_is_refused(page):
       <p style="font-family: 'Liberation Serif'">Serif text</p></main>""")
     assert _unpinned_fonts(page, page.locator("#t")) == ["Liberation Serif"]
     assert _unpinned_fonts(page, page.locator("#t p").first) == []
+
+
+def test_records_written_together_still_share_one_time_once_dated(api_server):
+    """Entries of one transaction share their time and the journal lists them by event number: dating
+    them apart by where the database happens to keep the rows gave the same data two pictures."""
+    company_id, started = str(uuid.uuid4()), datetime.now(timezone.utc)
+    together, later = started + timedelta(microseconds=1), started + timedelta(microseconds=2)
+    conn = _test_db()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("INSERT INTO companies (id, name, slug, settings, is_active, created_at)"
+                        " VALUES (%s, 'Dated together', %s, '{}', true, %s)", (company_id, company_id, started))
+            for version, (name, at) in enumerate((("first", together), ("second", together), ("third", later)), 1):
+                cur.execute("INSERT INTO projections (company_id, entity_id, entity_type, state, version, created_at,"
+                            " updated_at) VALUES (%s, %s, 'journal_entry', '{}', %s, %s, %s)",
+                            (company_id, name, version, at, at))
+            _date_records(company_id, started)
+            cur.execute("SELECT entity_id, created_at FROM projections WHERE company_id = %s", (company_id,))
+            dated = dict(cur.fetchall())
+            cur.execute("DELETE FROM projections WHERE company_id = %s", (company_id,))
+            cur.execute("DELETE FROM companies WHERE id = %s", (company_id,))
+    finally:
+        conn.close()
+    assert dated["first"] == dated["second"] < dated["third"]
+    assert dated["third"].astimezone(timezone.utc).date() == _CAPTURE_DAY
 
 
 def test_a_month_inside_another_date_is_not_the_day_the_capture_ran():

@@ -108,18 +108,35 @@ def _socket_dir(pgdata: Path) -> Path:
     return Path("/tmp") / f"celerp-pg-{h}"
 
 
-def _win_port(pgdata: Path) -> int:
-    """Windows: loopback TCP port, chosen once and persisted in the data dir so
-    the stored URI stays valid across restarts."""
-    pf = pgdata / "celerp.port"
-    if pf.exists():
-        return int(pf.read_text().strip())
+def _bind_loopback(port: int) -> int:
+    """The loopback port the system grants for `port` (0 = any free one); raises when it is taken."""
     import socket
 
     with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-    pf.write_text(str(port))
+        s.bind(("127.0.0.1", port))
+        return s.getsockname()[1]
+
+
+def _win_port(pgdata: Path, running: bool) -> int:
+    """Windows: the cluster's loopback TCP port. A running cluster's own postmaster.pid says it
+    (line 4). A stopped one starts on the port saved in the data dir, or on a new one, saved in its
+    place, when the saved one is missing, damaged or in use by another program: every boot reads
+    the connection address again (cli.ensure_database), so the port may change between starts."""
+    if running:
+        return int((pgdata / "postmaster.pid").read_text().splitlines()[3])
+    pf = pgdata / "celerp.port"
+    try:
+        saved = int(pf.read_text())
+    except (OSError, ValueError):
+        saved = 0
+    try:
+        port = _bind_loopback(saved)
+    except (OSError, OverflowError):
+        port = _bind_loopback(0)
+    if port != saved:
+        from celerp.config_store import atomic_write_text
+
+        atomic_write_text(str(pf), str(port))
     return port
 
 
@@ -181,9 +198,10 @@ def _initdb(pgdata: Path) -> None:
 def _start(pgdata: Path) -> tuple[str, int | None]:
     """Start the postmaster (idempotent); returns (host, port) — host is the
     socket dir on POSIX (port None), 127.0.0.1 on Windows."""
+    running = _is_running(pgdata)
     if os.name == "nt":
         host: str = "127.0.0.1"
-        port: int | None = _win_port(pgdata)
+        port: int | None = _win_port(pgdata, running)
         opts = f"-c listen_addresses=127.0.0.1 -c port={port}"
     else:
         sock = _socket_dir(pgdata)
@@ -191,7 +209,7 @@ def _start(pgdata: Path) -> tuple[str, int | None]:
         host, port = str(sock), None
         opts = f"-c listen_addresses='' -c unix_socket_directories='{sock}'"
 
-    if not _is_running(pgdata):
+    if not running:
         log = pgdata / "server.log"
         # Owned before pg_ctl forks it: a stop that lands while pg_ctl start is
         # still waiting must not leave the new postmaster running.

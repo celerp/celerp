@@ -9,13 +9,15 @@ from datetime import datetime, timedelta, timezone
 import pytest
 import sqlalchemy as sa
 
-from celerp.connectors.outbound_queue import enqueue_item_change, process_outbound_queue_once
+from celerp.connectors.outbound_queue import (
+    enqueue_item_change, enqueue_outbound, process_outbound_queue_once, queued_outbound,
+)
 from celerp.models.company import Company
 from celerp.models.connector_config import ConnectorConfig, OutboundQueue
 from celerp.models.connector_first_sync import ConnectorFirstSync
 from celerp.models.ledger import LedgerEntry
 from celerp.models.projections import Projection
-from connector_test_support import connect, stand_in_connector
+from connector_test_support import connect, connector_session, stand_in_connector  # noqa: F401
 from pacing_guard import seeding_pacing
 from test_helpers import remove_company
 
@@ -615,3 +617,12 @@ async def test_legacy_sku_lookup_is_case_insensitive_in_database(session):
         )
     )).scalars().all())
     assert identities == {"30"}
+
+
+@pytest.mark.asyncio
+async def test_no_stock_is_queued_for_a_company_that_is_gone(connector_session):  # noqa: F811
+    """The connection's row can outlive its company for a moment: nothing is queued for it."""
+    gone = str(uuid.uuid4())
+    await connect(connector_session, gone, "woocommerce", {"stock": "outbound"}, first_sync="completed")
+    await enqueue_outbound(gone, "woocommerce", "inventory", "1")
+    assert await queued_outbound(gone, "woocommerce", "inventory") == []

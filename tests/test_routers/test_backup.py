@@ -482,7 +482,7 @@ async def test_export_local_returns_422_when_pg_dump_fails(auth_client, monkeypa
     from celerp.services.backup import BackupFailed
     from ui.i18n import t
 
-    async def fake_export_full():
+    async def fake_export_full(**_):
         raise BackupFailed(t("error.backup_tool_missing"))
 
     monkeypatch.setattr(
@@ -524,7 +524,7 @@ async def test_export_names_the_download_as_a_backup(auth_client, monkeypatch, t
     archive = tmp_path / "tmp7yuwpdhh.celerp-backup"
     archive.write_bytes(b"archive")
 
-    async def fake(*_a):
+    async def fake(*_a, **_):
         return archive
 
     monkeypatch.setattr(target, fake)

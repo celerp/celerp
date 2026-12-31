@@ -101,8 +101,8 @@ async def test_reports_unit_branches_heavy():
         _proj("doc:2", "doc", {"doc_type": "invoice", "status": "final", "contact_id": "c2", "customer_name": "C2", "total": 50, "due_date": (today - timedelta(days=70)).isoformat(), "date": (today - timedelta(days=40)).isoformat(), "line_items": [{"entity_id": "i2", "description": "Item2", "quantity": 1, "price": 50}], "cost_total": 10}),
         _proj("doc:3", "doc", {"doc_type": "purchase_order", "status": "final", "contact_id": "s1", "contact_name": "S1", "total": 80, "expected_delivery": (today - timedelta(days=100)).isoformat(), "date": (today - timedelta(days=100)).isoformat(), "line_items": [{"item_id": "p1", "name": "P1", "quantity": 4, "line_total": 80}]}),
         _proj("doc:4", "doc", {"doc_type": "purchase_order", "status": "void", "total": 99}),
-        _proj("item:1", "item", {"sku": "E1", "name": "Exp", "expires_at": (today + timedelta(days=5)).isoformat(), "status": "ok"}),
-        _proj("item:2", "item", {"sku": "E2", "name": "Bad", "expires_at": "not-a-date", "status": "ok"}),
+        _proj("item:1", "item", {"sku": "E1", "name": "Exp", "quantity": 3, "expires_at": (today + timedelta(days=5)).isoformat(), "status": "ok"}),
+        _proj("item:2", "item", {"sku": "E2", "name": "Bad", "quantity": 3, "expires_at": "not-a-date", "status": "ok"}),
     ]
     session = _FakeSession(rows)
     cid = uuid.uuid4()
@@ -197,8 +197,8 @@ def test_aging_drilldown_links_ar():
     assert f"due_from={(today - timedelta(days=90)).isoformat()}" in html
     # d90plus: due_to=today-91, no due_from
     assert f"due_to={(today - timedelta(days=91)).isoformat()}" in html
-    # doc_type=invoice for AR
-    assert "doc_type=invoice" in html
+    # the invoices awaiting payment, whatever their age
+    assert "type=invoice&amp;awaiting_only=1&amp;preset=all" in html
     # contact_id embedded
     assert "contact_id=cust-123" in html
     # zero bucket (d60=0) must NOT be a link
@@ -206,7 +206,7 @@ def test_aging_drilldown_links_ar():
 
 
 def test_aging_drilldown_links_ap():
-    """AP aging cells link with doc_type=purchase_order."""
+    """AP aging cells link to every document owed to the vendor: bills and purchase orders alike."""
     from datetime import date
     from ui.routes.reports import _aging_view
     today = date.today()
@@ -227,7 +227,7 @@ def test_aging_drilldown_links_ap():
         "buckets": {},
     }
     html = str(_aging_view(data, "AP"))
-    assert "doc_type=purchase_order" in html
+    assert "?awaiting_only=1&amp;preset=all" in html and "type=" not in html
     assert f"due_from={today.isoformat()}" in html
     assert "contact_id=sup-456" in html
 
@@ -270,7 +270,7 @@ def test_aging_drilldown_unlinked_contact_no_contact_id():
     }
     html = str(_aging_view(data, "AR"))
     assert "contact_id=unlinked" not in html
-    assert "doc_type=invoice" in html
+    assert "type=invoice&amp;awaiting_only=1" in html
 
 
 # ---------------------------------------------------------------------------

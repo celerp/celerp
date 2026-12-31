@@ -11,6 +11,7 @@ from fasthtml.common import *
 from ui.i18n import t, t_or, field_label
 from ui.components.encode import call, EVENT, html_response, js_value, safe_url, THIS
 from ui.components.icons import icon
+from celerp.services.doc_balance import credit_memo_status
 from celerp.services.field_schema import MIXED_VALUE
 from celerp.services.units import plain_number
 # Canonical definitions live with the shared document renderer; re-exported
@@ -97,14 +98,15 @@ _DEFAULT_COL_WIDTHS: dict[str, int] = {  # px
 _DOC_STATUS_SHOWN_AS = {("invoice", "final"): "awaiting_payment", ("invoice", "draft"): "pro_forma"}
 
 
-def doc_status_shown(doc_type: str | None, status: str | None) -> str:
+def doc_status_shown(doc: dict) -> str:
     """The status a document reads as on screen (badge label and colour)."""
-    return _DOC_STATUS_SHOWN_AS.get((doc_type or "", status or ""), status or "")
+    status = credit_memo_status(doc)
+    return _DOC_STATUS_SHOWN_AS.get((doc.get("doc_type") or "", status), status)
 
 
-def doc_status_badge(doc_type: str | None, status: str | None) -> str | FT:
+def doc_status_badge(doc: dict) -> str | FT:
     """A document's status badge, in the user's language."""
-    return format_value(doc_status_shown(doc_type, status), "badge", domain="doc_status")
+    return format_value(doc_status_shown(doc), "badge", domain="doc_status")
 
 
 def format_value(v, fmt: str = "text", currency: str | None = None, domain: str | None = None) -> str | FT:
@@ -196,7 +198,7 @@ def status_cards(cards: list[dict], base_url: str, active_status: str | None = N
             active_key=c.get("_active_key"),
             title=c.get("title"),
         ))
-    return Div(*els, cls="status-cards")
+    return Div(*els, cls="status-cards", style=f"--cards: {len(els)}")
 
 
 # Shared bulk-action toolbar: [N selected] [Action ▾] [Clear]. Reused across list pages so bulk
@@ -235,6 +237,7 @@ BULK_TOOLBAR_JS = """
     for(var i=0;i<acts.length;i++){if(acts[i].value===val)return acts[i];}return null;}
   function runAction(bar,a){
     var t=table(bar);if(!t||!a)return;var ids=checkedIds(t);if(!ids.length)return;
+    // Always asked: what a row can take may have changed since the page was drawn.
     if(a.confirm){var q=a.confirm.replace('{n}',ids.length);a=Object.assign({},a,{confirm:null});
       celerpConfirm(q).then(function(yes){if(yes)runAction(bar,a);});return;}
     if(a.method==='open'){celerpOpen(a.url+(a.url.indexOf('?')>=0?'&':'?')+'ids='+encodeURIComponent(ids.join(',')),'_blank');return;}
@@ -702,8 +705,10 @@ def empty_state_cta(
     icon: FT | None = None,
     hint: str | None = None,
     more: tuple = (),
+    name_first: bool = False,
 ) -> FT:
-    """Centered card with message + optional action button for empty pages. ``icon``
+    """Centered card with message + optional action button for empty pages. With
+    ``name_first`` the button is a ``name_first_button`` for ``action_url``. ``icon``
     goes on the button's left (an import action passes the spreadsheet icon); ``hint``
     is a line under the message saying what the page is for; ``more`` are further
     actions beside the button."""
@@ -712,7 +717,9 @@ def empty_state_cta(
     if hint:
         inner.append(P(hint, cls="empty-state-cta-hint"))
     if action_label:
-        if hx_post and action_url:
+        if name_first:
+            inner.append(name_first_button(action_label, action_url, cls="empty-state-cta-btn"))
+        elif hx_post and action_url:
             inner.append(
                 Button(*label, hx_post=action_url, hx_swap="none", cls="empty-state-cta-btn")
             )
@@ -721,6 +728,34 @@ def empty_state_cta(
     if more:
         inner.append(Div(inner.pop(), *more, cls="empty-state-cta-actions"))
     return Div(*inner, cls="empty-state-cta")
+
+
+NAME_FIRST_SLOT = "name-first-slot"
+
+
+def name_first_button(label: str, url: str, cls: str = "btn btn--primary") -> FT:
+    """A New button that asks for the name before anything is saved: it opens
+    ``name_first_form`` (GET ``url``) in the page's ``name_first_slot``."""
+    return Button(label, type="button", hx_get=url, hx_target=f"#{NAME_FIRST_SLOT}", hx_swap="innerHTML", cls=cls)
+
+
+def name_first_slot() -> FT:
+    return Div(id=NAME_FIRST_SLOT)
+
+
+def name_first_form(url: str, label: str) -> FT:
+    """The unsaved new record: a name, Save (POST ``url``) and Cancel. The POST answers with
+    HX-Redirect once saved, or with the reason it was not, shown under the name."""
+    return Form(
+        Input(type="text", name="name", placeholder=t("th.name"), aria_label=f"{label}: {t('th.name')}",
+              autofocus=True, autocomplete="off", cls="form-input form-input--sm cat-add-input"),
+        Button(t("btn.save"), type="submit", cls="btn btn--primary btn--sm"),
+        Button(t("btn.cancel"), type="button", onclick="this.closest('form').remove()", cls="btn btn--secondary btn--sm"),
+        Div(id="name-first-result", cls="cat-add-result"),
+        hx_post=url, hx_target="#name-first-result", hx_swap="innerHTML", hx_disabled_elt="find button[type=submit]",
+        onkeydown="if(event.key==='Escape')this.remove()",
+        cls="cat-add-form mb-md",
+    )
 
 
 def period_empty_text(period: tuple[str, str, str] | None, lang: str | None = None) -> str:
@@ -767,7 +802,7 @@ def party_options(contacts: list[dict]) -> list[tuple[str, str]]:
 
 def searchable_select(
     name: str,
-    options: list[str | tuple[str, str]],
+    options: list[str | tuple[str, ...]],
     value: str = "",
     placeholder: str = "",
     cls_extra: str = "",
@@ -788,7 +823,8 @@ def searchable_select(
     Renders a visible text input + hidden value input + floating option list.
     Works with the initCombobox() JS in shell.py (no build step).
 
-    options: list of strings OR list of (value, label) tuples.
+    options: list of strings OR list of (value, label) tuples. A third element is the text
+        typing searches in place of the label.
     allow_custom: if True, user can type a value not in the list (saved as-is).
     custom_hint: the note shown when typed text still matches several options, for a box
         whose custom values follow a rule; defaults to offering Enter to add the text as typed.
@@ -816,6 +852,8 @@ def searchable_select(
     ]
     selected = list(values or [])
     label_by_value = {val: lbl for val, lbl in normalized}
+    # The empty choice is shown as the placeholder, so typing never adds to its text.
+    placeholder = label_by_value.get("") or placeholder
     # Current label for display
     if multiple:
         if len(selected) == 1:
@@ -825,7 +863,7 @@ def searchable_select(
         else:
             display_label = ""
     else:
-        display_label = next((lbl for val, lbl in normalized if val == value), value)
+        display_label = label_by_value.get(value, value) if value else ""
 
     def _opt_cls(val: str) -> str:
         # "__"-prefixed values are action options (add-new, scope toggles): pinned so they
@@ -846,7 +884,9 @@ def searchable_select(
             for val, label in normalized
         ]
     else:
-        opt_els = [Div(label, cls=_opt_cls(val), data_value=val, role="option") for val, label in normalized]
+        searched = {o[0]: o[2] for o in options if not isinstance(o, str) and len(o) > 2}
+        opt_els = [Div(label, cls=_opt_cls(val), data_value=val, role="option", data_search=searched.get(val))
+                   for val, label in normalized]
     opt_els.append(Div(t("msg.no_results"), cls="combobox-option combobox-option--empty", style="display:none"))
 
     record_type = record_type or ({"contact_id": "contact", "customer_id": "contact", "supplier_id": "contact",
@@ -1537,7 +1577,6 @@ def data_row(
         )
     ]
     status_val = str(row.get("status", "") or "").lower()
-    row_read_only = bool(row.get("_row_read_only"))
     # autocomplete off: the stored selection decides the tick, never the browser
     # restoring a form on Back or Forward.
     checkbox_td = [Td(Input(type="checkbox", cls="row-select", name="selected", value=entity_id,
@@ -1550,7 +1589,6 @@ def data_row(
                  data_weight_unit=row.get("weight_unit", ""),
                  data_sell_by=row.get("sell_by", ""),
                  data_status=status_val,
-                 disabled=row_read_only,
            ), cls="col-checkbox")] if show_checkboxes else []
     row_cls = "data-row data-row--inactive" if status_val in INACTIVE_ITEM_STATUSES else "data-row"
     if str(row.get("inventory_type") or "") == "component":
@@ -1583,7 +1621,7 @@ def data_row(
                 value=row.get(f["key"], ""),
                 cell_type=f.get("type", "text"),
                 options=f.get("options"),
-                editable=(f.get("editable", True) or f["key"] in row_editable) and not row_read_only,
+                editable=(f.get("editable", True) or f["key"] in row_editable),
                 currency=currency,
                 link_href=(link_fn[f["key"]].format(id=entity_id) if link_fn and f["key"] in link_fn else None),
                 edit_url=(edit_url_tpl.format(id=entity_id, field=f["key"]) if edit_url_tpl else None),
@@ -2012,6 +2050,17 @@ var CelerpSelection=(function(){
     all:function(){return Object.assign({},_map)},
     syncCheckboxes:function(){
       document.querySelectorAll('.row-select').forEach(function(cb){cb.checked=!!_map[cb.value]});
+    },
+    // The bar's count. A selection outlives a page or view change, so selected rows this
+    // list does not show are named: an action from the bar acts on them too.
+    label:function(){
+      var shown={};
+      document.querySelectorAll('.row-select').forEach(function(cb){shown[cb.value]=true});
+      var ids=Object.keys(_map),off=ids.filter(function(id){return !shown[id]});
+      var text=I18N_N_SELECTED.replace('{n}',ids.length);
+      if(!off.length) return text;
+      var names=off.slice(0,5).map(function(id){return _map[id].sku||_map[id].name||id}).join(', ')+(off.length>5?', ...':'');
+      return text+' ('+_CELERP_BULK_CFG.nNotShown.replace('{n}',off.length).replace('{names}',function(){return names})+')';
     }
   };
 })();
@@ -2337,7 +2386,7 @@ function sendToTypeChanged(docType, docLabel){
     var toolbar=document.getElementById('bulk-toolbar');
     var countEl=document.getElementById('bulk-count');
     var clearBtn=document.getElementById('bulk-clear-btn');
-    if(countEl) countEl.textContent=I18N_N_SELECTED.replace('{n}',n);
+    if(countEl) countEl.textContent=CelerpSelection.label();
     if(toolbar){if(n>0){toolbar.classList.add('is-active')}else{toolbar.classList.remove('is-active')}}
     if(clearBtn){clearBtn.style.display=n>0?'':'none'}
     var all=CelerpSelection.all();
@@ -2353,6 +2402,12 @@ function sendToTypeChanged(docType, docLabel){
     if(revertOpt) revertOpt.hidden=!hasNonDraft;
     var deleteOpt=document.querySelector('#bulk-action-select option[value="delete"]');
     if(deleteOpt) deleteOpt.hidden=!(deleteOpt.hasAttribute('data-samples')||((hasDraft||hasDeleted)&&!hasNonDraft));
+    // An action some selected row cannot take stays in the list, off, and says why.
+    document.querySelectorAll('#bulk-action-select option[data-blocked-statuses]').forEach(function(o){
+      var no=o.dataset.blockedStatuses.split(' ');
+      o.disabled=Object.keys(all).some(function(id){return no.indexOf(all[id].status)>=0});
+      o.textContent=o.disabled?o.dataset.blockedLabel:o.dataset.label;
+    });
   }
   var table=document.getElementById('data-table');
   if(!table) return;
@@ -2505,6 +2560,7 @@ function sendToTypeChanged(docType, docLabel){
             "aNewSku": t("table.a_new_sku"),
             "newDocType": t("table.new_doc_type"),
             "nSelected": t("label.n_selected"),
+            "nNotShown": t("label.n_not_shown"),
             "selectionKey": selection_key,
             "confirmArchive": t("table.confirm_archive_selected"),
             "confirmRestore": t("table.confirm_restore_selected"),

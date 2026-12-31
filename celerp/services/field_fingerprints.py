@@ -22,6 +22,13 @@ LINK_KEY = "field_fingerprints"
 HELD_KEY = "fields_held"
 
 
+def outgoing_fields(state: dict) -> dict:
+    """The value a store is sent for each of PRODUCT_FIELDS from an item's ``state``: its own,
+    and for the price the Retail list's when the item has no sale price of its own."""
+    return {**{key: state.get(key) for key in PRODUCT_FIELDS},
+            "sale_price": state.get("sale_price", state.get("retail_price"))}
+
+
 def _normal(value):
     if value is None:
         return ""

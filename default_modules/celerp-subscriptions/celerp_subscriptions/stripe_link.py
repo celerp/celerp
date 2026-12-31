@@ -31,8 +31,18 @@ _FREQUENCIES = {("month", 1): "monthly", ("month", 3): "quarterly", ("month", 12
                 ("year", 1): "annually", ("week", 1): "weekly", ("week", 2): "biweekly"}
 
 
+# The subscription statuses under which Stripe charges its periods (a trial is a modifier of
+# its own), and the final ones, after which it charges none. Any other (paused, unpaid,
+# incomplete) charges nothing until the customer or the business acts in Stripe.
+BILLING_STATUSES = frozenset({"active", "past_due", "trialing"})
+_ENDED_STATUSES = frozenset({"canceled", "incomplete_expired"})
+
+
 def _status(sub: dict) -> str:
-    return {"canceled": "cancelled", "paused": "paused"}.get(sub.get("status"), "active")
+    """The agreement status of a subscription's Stripe status: active only while Stripe charges
+    its periods, cancelled once it ended, else paused."""
+    held = sub.get("status")
+    return "active" if held in BILLING_STATUSES else "cancelled" if held in _ENDED_STATUSES else "paused"
 
 
 def _schedule_terms(sub: dict) -> dict:
@@ -108,9 +118,6 @@ MODIFIERS = ("discount", "tax", "trial", "pending_update", "stripe_schedule")
 # lines charge: collection paused (any behaviour), invoicing early at a usage threshold, and
 # invoicing pending items on an interval of their own. Celerp mirrors none.
 BILLING_BEHAVIOURS = ("pause_collection", "billing_thresholds", "pending_invoice_item_interval")
-# The subscription statuses under which Stripe charges its periods (a trial is a modifier of
-# its own). Any other (paused, unpaid, incomplete) bills nothing as usual: "status".
-BILLING_STATUSES = frozenset({"active", "past_due", "trialing"})
 
 
 def _period_items(sub: dict) -> list[dict]:
@@ -176,12 +183,12 @@ def terms_differ(state: dict, terms: dict) -> str | None:
 
 
 def _ends(sub: dict, tz, today: date) -> date | None:
-    """The day Stripe's billing stops: the day it was cancelled or ends (``today`` when Stripe
+    """The day Stripe's billing stops: the day it ended or ends (``today`` when Stripe
     names no day), else the day after the period an end-of-period cancel keeps; None while it
     runs on."""
     from celerp_docs.doc_service import _stripe_day
 
-    if sub.get("status") == "canceled":
+    if sub.get("status") in _ENDED_STATUSES:
         moment = sub.get("ended_at") or sub.get("canceled_at")
         return _stripe_day(moment, tz, "end_date") if moment else today
     if sub.get("cancel_at"):
@@ -197,7 +204,7 @@ def last_period(schedule: Schedule, sub: dict, ends: date | None) -> int | None:
     ``ends`` (_ends), the day Stripe's billing stops; None while Stripe bills on, or once the
     subscription ended (its status says so). The sync (_follow) and a takeover (_stripe_terms)
     both carry this one value."""
-    if ends is None or sub.get("status") == "canceled":
+    if ends is None or sub.get("status") in _ENDED_STATUSES:
         return None
     return schedule.current(ends - timedelta(days=1))
 
@@ -364,9 +371,10 @@ async def _follow(session, cid, row, sub: dict, terms: dict, ends: date | None,
 
 async def place_stripe_invoices(session, company_id, agreement_id: str) -> None:
     """Place each imported Stripe invoice of the agreement's subscription that is not placed
-    yet: on the period starting the day its service starts, while that period is open, stamped
-    with the agreement and period as a bill the agreement issues is; otherwise it waits in
-    history review (a period it starts and that is already claimed is its candidate). Caller
+    yet: on the period its service covers from its first day to its last, while that period is
+    open, stamped with the agreement and period as a bill the agreement issues is; otherwise it
+    waits in history review (a period it starts, covered in part or already claimed, is its
+    candidate). Caller
     holds the locks and commits."""
     from celerp_docs.doc_service import link_stripe_invoice
 
@@ -391,7 +399,8 @@ async def place_stripe_invoices(session, company_id, agreement_id: str) -> None:
         start = date.fromisoformat(starts[0]) if starts else None
         k = schedule.current(start) if start is not None else None
         aligned = k is not None and schedule.start(k) == start
-        if aligned and not periods.get(str(k)):
+        ends = max((str(li["service_end"]) for li in doc.get("line_items") or [] if li.get("service_end")), default=None)
+        if aligned and ends == schedule.end(k).isoformat() and not periods.get(str(k)):
             periods[str(k)] = {"state": BILLED, "doc_id": row.entity_id, "release_count": 0}
             await link_stripe_invoice(session, company_id, row.entity_id, {
                 "source_agreement": agreement_id, "period_index": k,

@@ -50,10 +50,13 @@ from starlette.staticfiles import StaticFiles
 from starlette.requests import Request
 from starlette.responses import Response
 
-from ui.config import COOKIE_NAME, REFRESH_COOKIE_NAME, clear_session_cookies, cookie_domain, is_stale_cookie
+from ui.config import (
+    COOKIE_NAME, REFRESH_COOKIE_NAME, clear_session_cookies, cookie_domain, get_claims, is_stale_cookie,
+    token_needs_refresh as _token_needs_refresh,
+)
 from ui.security import NoticeMiddleware, hx_redirect
 from ui.routes import (
-    auth, setup, search, settings, settings_import,
+    auth, setup, search, settings, settings_import, import_progress,
     settings_general, settings_cloud, settings_connectors, settings_payments, notifications, events, stars,
     modules_page, account, commercial, system_update, migrations, company_backup, doctor, firm_view,
     sync_accounts, help, settings_menu, tax_compliance, tax_returns,
@@ -113,52 +116,52 @@ def _auth_guard(req: Request):
     return RedirectResponse(f"/login?{nxt[1:]}" if nxt else "/login", status_code=302)
 
 
-def _token_needs_refresh(access_token: str) -> bool:
-    """Return True if the access token has consumed more than half its lifetime.
+def _use_renewed_session(scope, access_token: str, refresh_token: str) -> None:
+    """Put the renewed session in the request's Cookie header, so the route runs on it
+    and not on a token about to lapse. Every other cookie stays exactly as it was sent."""
+    session = (COOKIE_NAME, REFRESH_COOKIE_NAME)
+    pairs = [pair.strip() for name, value in scope["headers"] if name.lower() == b"cookie"
+             for pair in value.decode("latin-1").split(";")]
+    kept = [pair for pair in pairs if pair and pair.split("=", 1)[0].strip() not in session]
+    header = "; ".join([f"{COOKIE_NAME}={access_token}", f"{REFRESH_COOKIE_NAME}={refresh_token}", *kept])
+    scope["headers"] = [h for h in scope["headers"] if h[0].lower() != b"cookie"] + [
+        (b"cookie", header.encode("latin-1"))]
 
-    Decodes the JWT payload without signature verification (the API already
-    verified it). If decoding fails for any reason, returns False (safe default:
-    let the route handler deal with it).
-    """
-    import base64
-    import json as _json
+
+def _unavailable(request: Request, message: str, status_code: int) -> Response:
+    """Celerp could not be reached before the route ran. A page keeps its address, and Retry
+    sends the same request again, a submitted form with everything typed in it. An htmx request
+    gets the message as its error text, which the shell shows without touching the page.
+    No company was read, so the page carries no menu built from guesses."""
+    if request.headers.get("hx-request"):
+        return PlainTextResponse(message, status_code=status_code)
+    from ui.components.shell import minimal_shell, page_header
+    from ui.i18n import t
+    page = minimal_shell(
+        page_header(t("page.api_unavailable")),
+        Div(P(message, cls="flash flash--error"),
+            Button(t("btn.retry"), type="button", onclick="location.reload()", cls="btn btn--primary"),
+            cls="content-area"),
+        title=t("page.api_unavailable"),
+        request=request,
+    )
+    return html_response(page, status_code=status_code)
+
+
+def _access_usable(request: Request) -> bool:
+    """Whether the API can still accept the access token this request carries."""
     import time
-
-    try:
-        # JWT: header.payload.signature — payload is base64url-encoded
-        payload_b64 = access_token.split(".")[1]
-        # Pad to a multiple of 4
-        padding = 4 - len(payload_b64) % 4
-        payload_bytes = base64.urlsafe_b64decode(payload_b64 + "=" * (padding % 4))
-        claims = _json.loads(payload_bytes)
-        exp = claims.get("exp")
-        if not isinstance(exp, (int, float)):
-            return False
-        now = time.time()
-        # iat is not always present; estimate iss time from settings TTL
-        from celerp.config import settings as _settings
-        total_ttl = int(_settings.access_token_expire_minutes) * 60
-        issued_at = exp - total_ttl
-        elapsed = now - issued_at
-        return elapsed > total_ttl / 2
-    except Exception:
-        return False
+    exp = get_claims(request).get("exp")
+    return isinstance(exp, (int, float)) and exp > time.time() and not is_stale_cookie(request)
 
 
 class TokenRefreshMiddleware:
     """Pure ASGI sliding-window JWT refresh middleware.
 
-    Two refresh scenarios handled on every authenticated request:
-
-    1. Access token absent, refresh token present:
-       Exchange immediately before the route handler runs (proactive).
-       Patches the cookie header in-scope so the route sees a valid token.
-
-    2. Access token present but past half its lifetime (sliding window):
-       Exchange after the route handler returns. The route succeeds with the
-       current token; the response silently carries fresh cookies.
-
-    In both cases, new cookies are set on the response.
+    A request whose access token is absent, stale or past half its lifetime
+    exchanges its refresh token before the route handler runs. The route runs on
+    the renewed session, and the response carries the new cookies. When Celerp cannot
+    be reached to renew it, the route runs only on an access token that still works.
     """
 
     def __init__(self, app):
@@ -180,65 +183,34 @@ class TokenRefreshMiddleware:
         new_access: str | None = None
         new_refresh: str | None = None
 
-        # Case 1: no access token — try proactive exchange before route
-        if not access_token and refresh_token:
-            from ui.api_client import refresh_access_token, APIError as _APIError
-            try:
-                new_access, new_refresh = await refresh_access_token(refresh_token)
-            except _APIError as exc:
-                if exc.status == 401:
-                    # The refresh credential is dead or revoked, so no session can
-                    # be minted: converge to login now and drop the rejected
-                    # cookies, rather than letting the route bounce on its own 401.
-                    resp = _401_redirect("Refresh token rejected", request)
-                    await resp(scope, receive, send)
-                    return
-                # A transient upstream failure (5xx) is not a revoked session:
-                # leave the request unauthenticated and let the route's own guard
-                # decide, without discarding a still-usable credential.
-            except Exception:
-                pass
-            else:
-                existing = dict(request.cookies)
-                existing[COOKIE_NAME] = new_access
-                existing[REFRESH_COOKIE_NAME] = new_refresh
-                cookie_header = "; ".join(f"{k}={v}" for k, v in existing.items())
-                scope["headers"] = [
-                    (k, v) for k, v in scope.get("headers", [])
-                    if k.lower() != b"cookie"
-                ] + [(b"cookie", cookie_header.encode())]
-
         # A pre-v2 / wrong-type access cookie is rejected outright by the API, so
-        # it must converge to login now rather than waiting for its expiry.
-        stale_access = bool(access_token) and is_stale_cookie(request)
-
-        # Case 2: access token present and either past half-life or a stale
-        # pre-v2 token - exchange it for a v2 pair.
-        if not new_access and access_token and refresh_token and (
-            _token_needs_refresh(access_token) or stale_access
+        # it is exchanged now rather than at its half-life.
+        if refresh_token and (
+            not access_token or _token_needs_refresh(access_token) or is_stale_cookie(request)
         ):
             from ui.api_client import refresh_access_token, APIError as _APIError
             try:
                 new_access, new_refresh = await refresh_access_token(refresh_token)
             except _APIError as exc:
                 if exc.status == 401:
-                    # A revoked refresh credential means this session is over even
-                    # though the access token has not expired yet: converge to
-                    # login and clear the cookies instead of serving on borrowed
-                    # time. A transient 5xx keeps the still-valid access cookie.
+                    # The refresh credential is dead or revoked, so this session is
+                    # over even if the access token has not expired yet: converge to
+                    # login now and drop the rejected cookies.
                     resp = _401_redirect("Refresh token rejected", request)
                     await resp(scope, receive, send)
                     return
+                failed = True
             except Exception:
-                pass
-
-        # A stale pre-v2 cookie that could not be exchanged is NOT cleared here:
-        # the route runs with it, the API rejects it, and the 401 handler
-        # (_401_redirect) is the single place that clears the rejected cookies
-        # and redirects to login. Clearing on the response here instead would
-        # clobber the Set-Cookie of any route that legitimately mints fresh
-        # cookies (login, company switch) whenever the incoming cookie happened
-        # to be stale.
+                failed = True
+            else:
+                failed = False
+                _use_renewed_session(scope, new_access, new_refresh)
+            # Any other failure (5xx, timeout, no connection) says nothing about the
+            # session: its cookies stay, and nobody is sent to sign in for it.
+            if failed and not _access_usable(request):
+                from ui.i18n import t
+                await _unavailable(request, t("api.unreachable"), 503)(scope, receive, send)
+                return
 
         if new_access and new_refresh:
             from ui.config import ACCESS_COOKIE_MAX_AGE, REFRESH_COOKIE_MAX_AGE, session_cookie_secure
@@ -373,24 +345,13 @@ async def _module_refusal(request: Request, module: str) -> Response | None:
     token = request.cookies.get(COOKIE_NAME)
     if not token:
         return _auth_guard(request)
-    from ui.components.shell import minimal_shell, page_header
-    from ui.i18n import t
     try:
         company = await api.get_company(token)
     except _APIError as exc:
         if exc.status == 401:
             return _401_redirect(str(exc.detail or ""), request)
         # Celerp could not say whether the module is on: report that, never "off".
-        # No company was read, so the page carries no menu built from guesses.
-        page = minimal_shell(
-            page_header(t("page.api_unavailable")),
-            Div(P(str(exc.detail or ""), cls="flash flash--error"),
-                A(t("btn.retry"), href=safe_url(str(request.url.replace(scheme="", netloc=""))), cls="btn btn--primary"),
-                cls="content-area"),
-            title=t("page.api_unavailable"),
-            request=request,
-        )
-        return html_response(page, status_code=exc.status)
+        return _unavailable(request, str(exc.detail or ""), exc.status)
     from celerp.modules.loader import reads_when_off
     if reads_when_off(request.scope, module):
         return None
@@ -628,7 +589,7 @@ async def ui_api_error_handler(request: Request, exc: _APIError):
     page, anything else the 500 page. A route never renders a record it could not read.
     The Connect session gate's 401 is no ended sign-in (signed_out): signing in again
     would land back on the same refusal."""
-    from ui.api_client import signed_out
+    from ui.api_client import recovery_running, signed_out
     if signed_out(exc):
         return _401_redirect(str(exc.detail or ""), request)
     if exc.status == 403:
@@ -636,6 +597,9 @@ async def ui_api_error_handler(request: Request, exc: _APIError):
         return not_permitted_redirect(request)
     if exc.status == 404:
         return await ui_404_handler(request, exc)
+    if recovery_running(exc):
+        # The page's event stream goes on to sign-in when the recovery ends.
+        return _unavailable(request, exc.detail, 503)
     raise exc
 
 
@@ -657,10 +621,11 @@ async def proxy_attachment(request: Request, path: str) -> Response:
     if not token:
         return RedirectResponse("/login", status_code=302)
     import ui.api_client as api
+    from celerp.services.attachments import LOCAL_URL_PREFIX
     # Attachments can be large binaries, so they ride the small bulk transport and
     # never contend with interactive page traffic for a connection.
     async with api._local_client(token=token, timeout=30.0, follow_redirects=False, bulk=True) as c:
-        r = await c.get(f"/static/attachments/{path}")
+        r = await c.get(f"{LOCAL_URL_PREFIX}{path}")
     return Response(content=r.content, media_type=inert_media_type(r.headers.get("content-type", "application/octet-stream")),
                     status_code=r.status_code)
 
@@ -684,34 +649,33 @@ from celerp.modules.loader import with_writable_module_dir as _with_writable_mod
 os.environ["MODULE_DIR"] = _with_writable_module_dir(os.environ.get("MODULE_DIR"))
 _MODULE_DIR = os.environ["MODULE_DIR"]
 
-# Determine enabled modules from env (set by cli.py _config_to_env).
-# Fall back to config.toml when env is absent (e.g. Electron binary restart, a dev run).
-_ENABLED_MODULES: set[str] = set(
-    m.strip() for m in os.environ.get("ENABLED_MODULES", "").split(",") if m.strip()
-)
-if not _ENABLED_MODULES and _MODULE_DIR:
-    try:
-        from celerp.config import read_config as _read_config
-        _cfg = _read_config()
-        _ENABLED_MODULES = set(_cfg.get("modules", {}).get("enabled") or [])
-    except Exception:
-        pass
-
-# The API process decides which modules run. Offer only the ones it reports as
-# running; every other enabled module, and anything depending on it, is skipped
-# with the API's reason. Blocks until the API has finished starting.
+# The API process decides which modules run, and on a new install it also turns on the
+# first ones while it starts. So wait until it has finished starting, and only then read
+# the enabled list: from the env (set by cli.py _config_to_env), or from config.toml when
+# the env names none (e.g. a first start, an Electron binary restart, a dev run). Offer
+# only the modules the API reports as running; every other enabled module, and anything
+# depending on it, is skipped with the API's reason.
+_ENABLED_MODULES: set[str] = set()
 _admission = None
 _OFFERED_MODULES: set[str] = set()
-if _MODULE_DIR and _ENABLED_MODULES:
+if _MODULE_DIR:
     from celerp.config import settings as _settings
     from celerp.modules.outcome import admission_as_reported, reported_by_api
     from ui.config import API_BASE as _API_BASE
     _api_record = reported_by_api(_API_BASE, _settings.database_url)
-    _admission = admission_as_reported(_MODULE_DIR, _ENABLED_MODULES, _api_record)
-    _OFFERED_MODULES = {m.name for m in _admission.admitted}
+    _ENABLED_MODULES = {m.strip() for m in os.environ.get("ENABLED_MODULES", "").split(",") if m.strip()}
+    if not _ENABLED_MODULES:
+        try:
+            from celerp.config import read_config as _read_config
+            _ENABLED_MODULES = set(_read_config().get("modules", {}).get("enabled") or [])
+        except Exception:
+            pass
+    if _ENABLED_MODULES:
+        _admission = admission_as_reported(_MODULE_DIR, _ENABLED_MODULES, _api_record)
+        _OFFERED_MODULES = {m.name for m in _admission.admitted}
 
 # Kernel UI routes — always registered
-for mod in (auth, setup, search, settings, settings_import,
+for mod in (auth, setup, search, settings, settings_import, import_progress,
             settings_general, settings_cloud, settings_connectors, settings_payments,
             notifications, events, stars, modules_page, account, commercial, system_update, doctor,
             firm_view, sync_accounts, help, settings_menu, tax_compliance, tax_returns):

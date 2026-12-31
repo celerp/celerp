@@ -22,6 +22,7 @@ async def test_handoff_export_is_owned_and_company_scoped(real_engine, real_clie
     async def export(cid, destination, provenance=None):
         captures.append(("export", cid))
         destination.write_bytes(b"synthetic company archive")
+        return {}
 
     async def send(**kwargs):
         captures.append(("send", kwargs["company_id"]))
@@ -142,6 +143,7 @@ async def test_send_link_without_connect_is_refused_with_account_needed(real_eng
     async def export(cid, destination, provenance=None):
         exported.append(cid)
         destination.write_bytes(b"synthetic company archive")
+        return {}
 
     async def no_account(*a, **kw):
         return None
@@ -174,6 +176,7 @@ async def test_send_form_remembers_firm(real_engine, real_client, monkeypatch, t
 
     async def export(cid, destination, provenance=None):
         destination.write_bytes(b"synthetic company archive")
+        return {}
 
     async def send(**kwargs):
         if refuse:

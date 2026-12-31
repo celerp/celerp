@@ -16,25 +16,16 @@ from ui.components.shell import base_shell, page_header, page_title
 from ui.config import COOKIE_NAME
 
 from ui.routes.settings import _token, _check_permission, _terms_tab, _price_lists_tab
-from ui.routes.settings_general import _section_breadcrumb
+from ui.routes.settings_general import _section_breadcrumb, _settings_tabs
 from ui.i18n import t, get_lang
 
 
-def _contacts_tabs(active: str) -> FT:
-    tabs: list[tuple[str, str]] = [
-        ("payment-terms", t("settings.tab_terms")),
-        ("price-lists", t("page.price_lists")),
-        ("tags", t("page.tags")),
-        ("defaults", t("settings_contacts.tab_defaults")),
-    ]
-    return Div(
-        *[
-            A(label, href=f"/settings/contacts?tab={key}",
-              cls=f"tab {'tab--active' if key == active else ''}")
-            for key, label in tabs
-        ],
-        cls="settings-tabs",
-    )
+_CONTACTS_TABS = {
+    "payment-terms": "settings.tab_terms",
+    "price-lists": "page.price_lists",
+    "tags": "page.tags",
+    "defaults": "settings_contacts.tab_defaults",
+}
 
 
 def _tags_tab(tags: list[dict]) -> FT:
@@ -58,8 +49,8 @@ def _tags_tab(tags: list[dict]) -> FT:
                        cls="btn btn--ghost btn--xs"),
                 Button(t("btn.delete"),
                        hx_delete=f"/settings/contacts/tags/{name}",
-                       hx_target="#tags-table-container",
-                       hx_swap="innerHTML",
+                       hx_target="#tags-table-container table", hx_select="#tags-table-container table",
+                       hx_swap="outerHTML",
                        hx_confirm=t("settings_contacts.confirm_delete_tag", name=name),
                        cls="btn btn--ghost btn--xs btn--danger"),
             ),
@@ -68,36 +59,30 @@ def _tags_tab(tags: list[dict]) -> FT:
 
     table = Table(
         Thead(Tr(Th(t("th.name")), Th(t("th.color")), Th(t("th.category")), Th(t("th.actions")))),
-        Tbody(*rows) if rows else Tbody(Tr(Td(t("label.no_tags_defined_yet"), colspan="4", cls="empty-state-msg"))),
+        Tbody(*rows) if rows else Tbody(Tr(Td(t("label.no_tags_defined_yet"), colspan="4", cls="empty-state"))),
         cls="data-table data-table--compact",
     )
 
     add_form = Form(
         Div(
             Div(Label(t("th.name"), cls="form-label"), Input(type="text", name="name", required=True, cls="form-input"), cls="form-group"),
-            Div(Label(t("th.color"), cls="form-label"), Input(type="color", name="color", value="#6366f1", cls="form-input"), cls="form-group"),
+            Div(Label(t("th.color"), cls="form-label"), Input(type="color", name="color", value="#6366f1", cls="form-input form-input--sm input--narrow"), cls="form-group"),
             Div(Label(t("th.category"), cls="form-label"), Input(type="text", name="category", placeholder=t("settings_contacts.tag_category_placeholder"), cls="form-input"), cls="form-group"),
-            Button(t("btn.add_tag"), type="submit", cls="btn btn--primary btn--sm"),
-            cls="form-row",
+            Div(Button(t("btn.add_tag"), type="submit", cls="btn btn--primary"), cls="form-actions"),
+            cls="form-card",
         ),
         hx_post="/settings/contacts/tags",
         hx_target="#tags-table-container",
-        hx_swap="innerHTML",
+        hx_swap="outerHTML",
     )
 
-    return Div(table, H3(t("btn.add_tag"), cls="section-title"), add_form, id="tags-table-container")
+    return Div(table, H3(t("btn.add_tag"), cls="settings-section-title"), add_form, id="tags-table-container", cls="settings-card")
 
 
-def _defaults_tab(defaults: dict, price_lists: list[dict], payment_terms: list[dict]) -> FT:
+def _defaults_tab(defaults: dict, payment_terms: list[dict]) -> FT:
     """Render the contact defaults settings form."""
-    cur_pl = defaults.get("default_price_list") or ""
     cur_pt = defaults.get("default_payment_terms") or ""
     cur_cl = defaults.get("default_credit_limit")
-
-    pl_options = [Option(t("label._none"), value="")]
-    for pl in price_lists:
-        name = pl.get("name", "")
-        pl_options.append(Option(name, value=name, selected=(name == cur_pl)))
 
     pt_options = [Option(t("label._none"), value="")]
     for term in payment_terms:
@@ -106,11 +91,7 @@ def _defaults_tab(defaults: dict, price_lists: list[dict], payment_terms: list[d
 
     form = Form(
         Div(
-            Div(
-                Label(t("page.default_price_list"), cls="form-label"),
-                Select(*pl_options, name="default_price_list", cls="form-input"),
-                cls="form-group",
-            ),
+            A(t("page.default_price_list"), href="/settings/contacts?tab=price-lists#default-price-list-select"),
             Div(
                 Label(t("label.default_payment_terms"), cls="form-label"),
                 Select(*pt_options, name="default_payment_terms", cls="form-input"),
@@ -124,15 +105,15 @@ def _defaults_tab(defaults: dict, price_lists: list[dict], payment_terms: list[d
                       cls="form-input"),
                 cls="form-group",
             ),
-            Button(t("btn.save_defaults"), type="submit", cls="btn btn--primary btn--sm"),
-            cls="form-row",
+            Div(Button(t("btn.save_defaults"), type="submit", cls="btn btn--primary"), cls="form-actions"),
+            cls="form-card",
         ),
         hx_patch="/settings/contacts/defaults",
         hx_target="#defaults-tab-container",
-        hx_swap="innerHTML",
+        hx_swap="outerHTML",
     )
 
-    return Div(form, id="defaults-tab-container")
+    return Div(form, id="defaults-tab-container", cls="settings-card")
 
 
 def setup_routes(app):
@@ -167,13 +148,12 @@ def setup_routes(app):
         elif tab == "defaults":
             try:
                 defaults = await api.get_contact_defaults(token)
-                price_lists = await api.get_price_lists(token)
                 terms = await api.get_payment_terms(token)
             except APIError as e:
                 if e.status == 401:
                     return RedirectResponse("/login", status_code=302)
-                defaults, price_lists, terms = {}, [], []
-            content = _defaults_tab(defaults, price_lists, terms)
+                defaults, terms = {}, []
+            content = _defaults_tab(defaults, terms)
         else:
             tab = "payment-terms"
             try:
@@ -185,9 +165,9 @@ def setup_routes(app):
             content = _terms_tab(terms, prefix="terms")
 
         return await base_shell(
-            _section_breadcrumb(t("dashboard.contacts")),
+            _section_breadcrumb("dashboard.contacts", request, tab),
             page_header(t("settings_contacts.page_header")),
-            _contacts_tabs(tab),
+            _settings_tabs("contacts", _CONTACTS_TABS, tab),
             content,
             title=page_title("settings_contacts.page_header"),
             nav_active="settings",
@@ -230,21 +210,19 @@ def setup_routes(app):
         tag = next((tag for tag in tags if tag.get("name") == tag_name), {})
         return Tr(
             Td(Input(type="text", name="name", value=tag.get("name", ""), cls="form-input form-input--sm", required=True)),
-            Td(Input(type="color", name="color", value=tag.get("color") or "#6366f1", cls="form-input form-input--sm")),
+            Td(Input(type="color", name="color", value=tag.get("color") or "#6366f1", cls="form-input form-input--sm input--narrow")),
             Td(Input(type="text", name="category", value=tag.get("category") or "", cls="form-input form-input--sm")),
             Td(
-                Button(t("btn.save"), type="submit", cls="btn btn--primary btn--xs"),
+                Button(t("btn.save"), type="button", cls="btn btn--primary btn--xs",
+                       hx_patch=f"/settings/contacts/tags/{tag_name}", hx_include="closest tr",
+                       hx_target="#tags-table-container table", hx_select="#tags-table-container table",
+                       hx_swap="outerHTML"),
                 Button(t("btn.cancel"),
                        hx_get="/settings/contacts?tab=tags",
-                       hx_target="#tags-table-container",
-                       hx_swap="innerHTML",
-                       hx_select="#tags-table-container",
+                       hx_target="#tags-table-container table", hx_select="#tags-table-container table",
+                       hx_swap="outerHTML",
                        cls="btn btn--secondary btn--xs"),
             ),
-            hx_patch=f"/settings/contacts/tags/{tag_name}",
-            hx_target="#tags-table-container",
-            hx_swap="innerHTML",
-            hx_include="closest tr",
             id=f"tag-row-{tag_name.replace(' ', '-')}",
         )
 
@@ -285,10 +263,10 @@ def setup_routes(app):
         form = await request.form()
         try:
             defaults = {
-                "default_price_list": form.get("default_price_list") or None,
                 "default_payment_terms": form.get("default_payment_terms") or None,
                 "default_credit_limit": api.typed_amount(form.get("default_credit_limit") or 0) or None,
             }
+            defaults = {**await api.get_contact_defaults(token), **defaults}
             await api.patch_contact_defaults(token, defaults)
         except APIError as e:
             return api.refusal_response(e)
@@ -297,8 +275,7 @@ def setup_routes(app):
                 "acct.err_not_a_number", where=t("label.default_credit_limit"),
                 value=form.get("default_credit_limit", ""))))
         try:
-            price_lists = await api.get_price_lists(token)
             terms = await api.get_payment_terms(token)
         except Exception:
-            price_lists, terms = [], []
-        return _defaults_tab(defaults, price_lists, terms)
+            terms = []
+        return _defaults_tab(defaults, terms)

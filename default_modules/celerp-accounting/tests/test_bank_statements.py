@@ -476,17 +476,135 @@ async def test_saved_column_map_reused_for_identical_headers(client):
     assert again["statements"][0]["lines"][0]["amount"] == "-6.00"
 
 
-async def test_a_tabular_file_that_would_lose_values_says_why_and_reads_nothing(client):
-    """Two columns with one name would drop a value: the file is a failed step with the
-    shared table reader's refusal, never a statement."""
-    from ui.i18n import t
+async def test_a_statement_with_two_amount_columns_asks_which_one_holds_the_amount(client):
     co, bk = await _co_bank(client)
     preview = await B.read(client, co, [(b"Date,Description,Amount,Amount\n2026-01-01,x,-5000,123\n", "d.csv",
                                          "text/csv")], bank_id=bk["id"])
-    assert preview["statements"] == []
-    (step,) = preview["failed_steps"]
-    assert step["filename"] == "d.csv" and step["retry"] is False
-    assert step["reason"] == t("import.err_header_duplicate", first="C", column="D", header=repr("Amount"))
+    assert preview["failed_steps"] == [] and preview["needs_mapping"] is True
+    assert preview["headers"] == ["Date", "Description", "Amount", "Amount (2)"]
+    assert "Amount (2)" in preview["statements"][0]["notices"][0]
+
+
+async def test_a_statement_with_an_unnamed_column_is_read(client):
+    co, bk = await _co_bank(client)
+    preview = await B.read(client, co, [(b"Date,Description,Amount,\n2026-01-01,x,-5000,123\n", "d.csv",
+                                         "text/csv")], bank_id=bk["id"])
+    assert preview["failed_steps"] == [] and preview["needs_mapping"] is False
+    assert [l["amount"] for l in preview["statements"][0]["lines"]] == ["-5000.00"]
+
+
+async def _answered(client, co, preview, **answers):
+    body = {"statements": [{"header": {}}], "reading": {preview["question"]["file_id"]: answers}}
+    r = await client.post(f"{B.API}/statement-preview/{preview['job_id']}", json=body, headers=co["h"])
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+@pytest.mark.parametrize("name,content", [
+    ("s.csv", "Account statement\nAccount,12-34\n\nDate,Description,Amount\n2026-01-13,ค่าเช่า,-5.50\n"),
+    ("s.txt", "Date\tDescription\tAmount\n2026-01-13\tค่าเช่า\t-5.50\n"),
+    ("s.csv", "Date;Description;Amount\n13/01/2026;ค่าเช่า;-5,50\n"),
+], ids=["title_lines", "tabs", "semicolons_decimal_comma"])
+async def test_a_statement_text_is_read_whatever_its_layout(client, name, content):
+    co, bk = await _co_bank(client)
+    preview = await B.read(client, co, [(content.encode(), name, "text/plain")], bank_id=bk["id"])
+    assert preview["failed_steps"] == [] and preview["question"] is None, preview
+    st = preview["statements"][0]
+    assert [(l["line_date"], l["description"], l["amount"]) for l in st["lines"]] == [("2026-01-13", "ค่าเช่า", "-5.50")]
+    assert any("5,50" in n for n in st["notices"]) is ("5,50" in content)
+
+
+async def test_a_statement_in_another_alphabet_asks_for_its_letters(client):
+    co, bk = await _co_bank(client)
+    content = "Date,Description,Amount\n2026-01-13,ค่าเช่า,-5.50\n".encode("cp874")
+    asked = await B.read(client, co, [(content, "s.csv", "text/csv")], bank_id=bk["id"])
+    assert "ค่าเช่า" in asked["question"]["encodings"]["cp874"]
+    send = {"job_id": asked["job_id"], "bank_id": bk["id"], "idempotency_key": B.key(), "statements": [{"header": {}}]}
+    refused = await client.post(f"{B.API}/import-statement", json=send, headers=co["h"])
+    assert refused.status_code == 422
+    read = await _answered(client, co, asked, encoding="cp874")
+    assert read["question"] is None and read["statements"][0]["lines"][0]["description"] == "ค่าเช่า"
+
+
+async def test_a_statement_workbook_with_two_sheets_asks_which_one(client):
+    import io
+
+    from openpyxl import Workbook
+    co, bk = await _co_bank(client)
+    wb = Workbook()
+    wb.active.append(["Date", "Description", "Amount"])
+    wb.active.append(["2026-01-13", "ค่าเช่า", -5.5])
+    wb.create_sheet("Notes").append(["Kept by", "Accounts"])
+    buf = io.BytesIO()
+    wb.save(buf)
+    asked = await B.read(client, co, [(buf.getvalue(), "s.xlsx", "application/octet-stream")], bank_id=bk["id"])
+    assert asked["question"]["sheets"] == ["Sheet", "Notes"]
+    read = await _answered(client, co, asked, sheet="Sheet")
+    assert [(l["description"], l["amount"]) for l in read["statements"][0]["lines"]] == [("ค่าเช่า", "-5.50")]
+
+
+async def test_a_statement_without_a_clear_heading_row_asks_for_it(client):
+    co, bk = await _co_bank(client)
+    asked = await B.read(client, co, [(b"Statement\nPosted,Narrative,Value\n2026-01-13,Fee,-5.50\n", "s.csv",
+                                       "text/csv")], bank_id=bk["id"])
+    assert asked["question"]["header_lines"][1] == ["Posted", "Narrative", "Value"]
+    read = await _answered(client, co, asked, header_row="1")
+    assert read["needs_mapping"] is True and read["headers"] == ["Posted", "Narrative", "Value"]
+
+
+async def test_day_first_dates_are_asked_then_import_as_dates(client):
+    """A mapped file whose dates fit both ways: the columns, then the dates, then the lines,
+    each re-check sent with the empty header figures the page carries."""
+    co, bk = await _co_bank(client)
+    content = b"Posted,Narrative,Value\n03/02/2026,A,-5.00\n05/02/2026,B,-6.00\n"
+    preview = await B.read(client, co, [(content, "feb.csv", "text/csv")], bank_id=bk["id"])
+    header = {"opening_balance": None, "closing_balance": None, "period_start": None, "period_end": None}
+    body = {"statements": [{"header": header}],
+            "column_map": {"date": "Posted", "description": "Narrative", "amount": "Value"}}
+    url = f"{B.API}/statement-preview/{preview['job_id']}"
+    asked = (await client.post(url, json=body, headers=co["h"])).json()
+    assert asked["question"]["date"] == "03/02/2026" and "feb.csv" in str(asked["question"]["refusal"])
+    body["statements"][0]["header"] = {**header, "opening_balance": "11.00", "closing_balance": "0.00"}
+    send = {**body, "job_id": preview["job_id"], "bank_id": bk["id"], "idempotency_key": B.key()}
+    r = await client.post(f"{B.API}/import-statement", json=send, headers=co["h"])
+    assert r.status_code == 422 and r.json()["detail"]["message_key"] == "bank.date_order_question", r.text
+    body["reading"] = {asked["question"]["file_id"]: {"date_order": "day"}}
+    read = (await client.post(url, json=body, headers=co["h"])).json()
+    st = read["statements"][0]
+    assert read["question"] is None and read["reading"] == body["reading"] and st["blocking"] == []
+    assert (st["header"]["period_start"], st["header"]["period_end"]) == ("2026-02-03", "2026-02-05")
+    r = await client.post(f"{B.API}/import-statement", json={**send, **body, "idempotency_key": B.key()}, headers=co["h"])
+    assert r.status_code == 200 and r.json()["sessions"][0]["statement_date"] == "2026-02-05", r.text
+
+
+async def test_a_newest_first_file_imports_and_a_line_left_out_by_its_place_in_the_file_is_that_line(client):
+    """The review turns the file round; what is sent in the file's own order keeps its choice."""
+    co, bk = await _co_bank(client)
+    content = (b"Date,Description,Amount,Balance\n2026-01-20,C,30.00,115.00\n2026-01-10,B,-5.00,85.00\n"
+               b"2026-01-05,A,-10.00,90.00\n")
+    preview = await B.read(client, co, [(content, "new.csv", "text/csv")], bank_id=bk["id"])
+    shown = preview["statements"][0]
+    assert [l["description"] for l in shown["lines"]] == ["A", "B", "C"] and shown["header"]["closing_balance"] == "115.00"
+    lines = [{"line_date": d, "description": x, "amount": a, "raw_balance": b, "ticked": x != "C"} for d, x, a, b in (
+        ("2026-01-20", "C", "30.00", "115.00"), ("2026-01-10", "B", "-5.00", "85.00"),
+        ("2026-01-05", "A", "-10.00", "90.00"))]
+    r = await client.post(f"{B.API}/import-statement", json={
+        "job_id": preview["job_id"], "bank_id": bk["id"], "idempotency_key": B.key(),
+        "statements": [{"header": {"opening_balance": "100.00"}, "lines": lines}]}, headers=co["h"])
+    assert r.status_code == 200, r.text
+    assert sorted(l["description"] for l in B.all_lines(await B.groups(client, co, bk["id"], view="all"))) == ["A", "B"]
+
+
+async def test_a_file_without_an_opening_balance_imports_with_the_one_its_running_balances_prove(client):
+    co, bk = await _co_bank(client)
+    content = (b"Date,Description,Amount,Balance\n2026-01-05,A,-10.00,90.00\n2026-01-10,B,-5.00,85.00\n"
+               b"2026-01-20,C,30.00,115.00\n")
+    preview = await B.read(client, co, [(content, "jan.csv", "text/csv")], bank_id=bk["id"])
+    header = preview["statements"][0]["header"]
+    assert header["opening_balance"] == "100.00" and header["opening_derived"] is True
+    await B.import_statement(client, co, preview, bank_id=bk["id"], header={"opening_balance": None})
+    (held,) = (await B.groups(client, co, bk["id"], view="all"))["statements"]
+    assert (float(held["opening_balance"]), float(held["closing_balance"])) == (100.0, 115.0), held
 
 
 async def test_a_file_with_a_header_and_no_rows_is_named_as_holding_no_transactions(client):
@@ -724,6 +842,42 @@ def _account_total(projections: dict, account: str) -> Decimal:
     return sum((Decimal(str(e.get("debit") or 0)) - Decimal(str(e.get("credit") or 0))
                 for s in projections.values() if s.get("entries") and s.get("status") == "posted"
                 for e in s["entries"] if e.get("account") == account), Decimal(0))
+
+
+async def test_unmatch_last_fx_installment_voids_rounded_entry(client, session):
+    """In JPY books the second half of a USD 202 invoice posts the 15,200 left, not the 15,201
+    it converts to. Undoing its line takes that entry off the books and leaves the first half;
+    the line then pays the invoice again."""
+    co = await B.company(client)
+    r = await client.patch("/companies/me/books", headers=co["h"], json={"currency": "JPY"})
+    assert r.status_code == 200, r.text
+    bk = await B.bank(client, co["h"], currency="USD", rate=150.5)
+    inv = await _invoice(client, co["h"], 202.0, currency="USD", rate=150.5)
+    await _one_month(client, co, bk, [("2026-01-05", "ACME FIRST", "101.00"), ("2026-01-20", "ACME SECOND", "101.00")])
+    lines = sorted(B.all_lines(await B.groups(client, co, bk["id"])), key=lambda line: str(line["line_date"]))
+
+    async def pay(line):
+        r = await B.resolve(client, co, bk["id"], decisions=[{
+            "line_ids": [line["id"]], "kind": "pay_doc", "docs": [{"doc_id": inv, "amount": 101.0}]}])
+        assert r.json()["results"][0]["ok"], r.text
+
+    bank_code = bk["chart_account_code"]
+    for line in lines:
+        await pay(line)
+    assert _account_total(await _projections(session, co), bank_code) == Decimal("30401")
+
+    r = await client.post(f"{B.API}/bank/{bk['id']}/unmatch", json={"line_ids": [lines[1]["id"]],
+                                                                    "idempotency_key": B.key()}, headers=co["h"])
+    assert r.status_code == 200, r.text
+    after = await _projections(session, co)
+    assert after[f"je:auto:{inv}:pay:0"]["status"] == "posted"
+    assert after[f"je:auto:{inv}:pay:1"]["status"] == "void"
+    assert _account_total(after, bank_code) == Decimal("15201")
+    assert await _open_balance(client, co["h"], inv) == Decimal("101")
+
+    await pay(lines[1])
+    assert _account_total(await _projections(session, co), bank_code) == Decimal("30401")
+    assert await _open_balance(client, co["h"], inv) == Decimal("0")
 
 
 async def test_undo_of_a_document_payment_line_restores_everything(client, session):
@@ -1156,10 +1310,12 @@ async def test_a_statement_spans_its_earliest_to_latest_date_and_an_entry_names_
     a blank date is not one of them), and an entry's party is the first non-bank entry that
     names one."""
     from celerp_accounting.bank_statements import _contact, _parse_structured
+    from celerp_accounting.statement_reader import review_statement
 
     rows = [("", "NOTE", "1.00"), ("2026-01-20", "WIRE", "50.00"), ("2026-01-05", "FEE", "-5.00"),
             ("2026-01-12", "FEE", "-5.00")]
-    header = _parse_structured(B.csv_bytes(rows), {"filename": "jan.csv", "content_type": "text/csv"}, None)["header"]
+    read = _parse_structured(B.csv_bytes(rows), {"filename": "jan.csv", "content_type": "text/csv"}, None)
+    header = review_statement(read["header"], read["lines"], bank_currency="USD")["header"]
     assert (header["period_start"], header["period_end"]) == ("2026-01-05", "2026-01-20")
     state = {"entries": [{"account": "1010", "contact": "bank-side"}, {"account": "4000", "contact": "first"},
                          {"account": "5000", "contact": "second"}]}
@@ -1167,6 +1323,49 @@ async def test_a_statement_spans_its_earliest_to_latest_date_and_an_entry_names_
 
 
 # ── Every refusal of the bank routes ────────────────────────────────────────
+async def test_one_statement_that_cannot_be_imported_does_not_stop_the_others(client):
+    """Two files in one upload, one of which does not tie: the other is imported, the answer
+    names the file left out and why, and the review then shows which is which. With its figure
+    corrected, Import brings in the one left out and leaves the first as it was."""
+    co, bk = await _co_bank(client)
+    files = [(B.csv_bytes([("2026-01-05", "FEE", "-5.00"), ("2026-01-31", "WIRE", "50.00")]), "jan.csv", "text/csv"),
+             (B.csv_bytes([("2026-02-03", "RENT", "-30.00"), ("2026-02-28", "SALE", "75.00")]), "feb.csv", "text/csv")]
+    read = await B.read(client, co, files, bank_id=bk["id"])
+    assert [st["filename"] for st in read["statements"]] == ["jan.csv", "feb.csv"]
+    jan = {"opening_balance": "0.00", "closing_balance": "99.00", "period_start": "2026-01-01", "period_end": "2026-01-31"}
+    feb = {"opening_balance": "45.00", "closing_balance": "90.00", "period_start": "2026-02-01", "period_end": "2026-02-28"}
+
+    async def send(first, expect=200):
+        r = await _import(co, {"job_id": read["job_id"], "statements": [
+            {"header": first, "lines": read["statements"][0]["lines"]},
+            {"header": feb, "lines": read["statements"][1]["lines"]}]}, bank_id=bk["id"])(client)
+        assert r.status_code == expect, r.text
+        return r.json()
+
+    out = await send(jan)
+    assert [s["statement_date"] for s in out["sessions"]] == ["2026-02-28"]
+    assert [r["filename"] for r in out["refused"]] == ["jan.csv"] and out["refused"][0]["reason"]
+    again = (await client.get(f"{B.API}/statement-preview/{read['job_id']}", headers=co["h"])).json()
+    assert [st["imported"] for st in again["statements"]] == [False, True]
+    out = await send({**jan, "closing_balance": "45.00"})
+    assert [s["statement_date"] for s in out["sessions"]] == ["2026-01-31"] and out["refused"] == []
+    lines = B.all_lines(await B.groups(client, co, bk["id"], view="all"))
+    assert sorted(l["description"] for l in lines) == ["FEE", "RENT", "SALE", "WIRE"]
+    # Everything is in: another press changes nothing and says so.
+    refused = await send({**jan, "closing_balance": "45.00"}, expect=409)
+    assert refused["detail"]["message_key"] == "acct.err_import_period_exists"
+
+
+async def test_the_review_names_a_period_the_bank_already_has(client):
+    co, bk = await _co_bank(client)
+    await _one_month(client, co, bk, [("2026-01-05", "FEE", "-5.00"), ("2026-01-31", "WIRE", "50.00")])
+    other = await B.read(client, co, [(B.csv_bytes([("2026-01-09", "RENT", "-30.00"), ("2026-01-31", "SALE", "75.00")],
+                                                   balance=True), "again.csv", "text/csv")], bank_id=bk["id"])
+    st = other["statements"][0]
+    assert st["imported"] is False and [b["code"] for b in st["blocking"]] == ["period_exists"], st["blocking"]
+    assert "31 Jan 2026" in st["blocking"][0]["text"]
+
+
 # Each case sets a company up, then returns the one request that must be refused, with the
 # answer it must get. Where no route can bring the stored rows to the refused state (an entry
 # gone or changed under a posted line, a chart from elsewhere, a suspense account remapped
@@ -1478,20 +1677,6 @@ async def test_a_search_past_ascii_finds_only_the_lines_that_hold_it():
     assert _searched(rent, "ค่าเช่า") and not _searched(rent, "ค่าไฟ")
 
 
-async def test_a_spreadsheet_statement_keeps_text_past_ascii():
-    import io
-
-    from openpyxl import Workbook
-
-    from celerp_accounting.bank_statements import _statement_csv_bytes
-    wb = Workbook()
-    wb.active.append(["Date", "Description", "Amount"])
-    wb.active.append(["2026-01-05", "ค่าเช่า มกราคม", -200])
-    buf = io.BytesIO()
-    wb.save(buf)
-    assert "ค่าเช่า มกราคม" in _statement_csv_bytes(buf.getvalue(), "statement.xlsx", None).decode("utf-8")
-
-
 async def test_a_bank_kept_in_another_currency_is_refused_where_a_statement_line_or_rule_chooses_it(client, session):
     """A reclassified line and a rule's target post the line's amount in the books' currency
     only, so a bank kept in EUR is refused when it is chosen, naming the account, its currency
@@ -1522,3 +1707,29 @@ async def test_a_bank_kept_in_another_currency_is_refused_where_a_statement_line
     assert made.status_code == 200, made.text
     refused(await client.patch(f"/accounting/rules/{made.json()['id']}", json={"target_account_code": eur},
                                headers=co["h"]))
+
+
+async def test_a_statement_file_is_read_beside_other_requests(client, monkeypatch):
+    """Reading a large statement leaves the app answering: the reader finishes only once
+    another task has run."""
+    import asyncio
+    import threading
+
+    from celerp_accounting import bank_statements
+
+    real, started, other, answered = bank_statements._parse_structured, threading.Event(), threading.Event(), []
+
+    def slow(*args, **kw):
+        started.set()
+        answered.append(other.wait(3))
+        return real(*args, **kw)
+
+    monkeypatch.setattr(bank_statements, "_parse_structured", slow)
+    co, bk = await _co_bank(client)
+    reading = asyncio.ensure_future(B.read(
+        client, co, [(B.csv_bytes([("2026-01-05", "FEE", "-5.00")]), "jan.csv", "text/csv")], bank_id=bk["id"]))
+    while not started.is_set() and not reading.done():
+        await asyncio.sleep(0.01)
+    other.set()
+    assert (await reading)["statements"][0]["lines"]
+    assert answered and all(answered)
